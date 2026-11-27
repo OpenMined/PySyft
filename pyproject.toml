@@ -27,6 +27,9 @@ dependencies = [
     "google-api-python-client>=2.95.0",
     "google-auth[pyjwt]>=2.22.0",
     "google-auth-oauthlib>=1.0.0",
+    # The OpenPubkey checks of WebRTC mode: an issuer list needs PyJWT 2.9.
+    "pyjwt>=2.9.0",
+    "cryptography>=38.0.3",
     "rich>=13.0.0",
     "pydantic-settings>=2.11.0",
     "portalocker>=2.8.0",

@@ -1,10 +1,11 @@
-"""Peering through the Realtime Database: peer requests, acl/, key bundles and
+"""Peering through the Realtime Database: peer requests, acl/, key records and
 peer info.
 
 infra/firebase/database.rules.json has the paths and who may read and write them.
 The peer list stays on local disk.
 """
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,6 +18,13 @@ from syft.sync.connections.webrtc.firebase.database import (
     email_key,
     email_of_key,
 )
+from syft.sync.connections.webrtc.firebase.key_attestation import (
+    KeyAttestation,
+    KeyAttestationError,
+    KeyAttestor,
+    pk_token_claims,
+    pk_token_expired,
+)
 from syft.sync.peers.peer import PeerState
 from syft.sync.sync.caches.persisted_dict import PersistedDict
 from syft.sync.sync.constants import CACHE_DIR
@@ -27,6 +35,8 @@ from syft.sync.version.peer_info import PeerInfo
 PEER_REGISTRY_PATH = Path(CACHE_DIR) / "webrtc" / "SYFT_peers.json"
 # A request from a peer in one of these states needs no decision.
 DECIDED_STATES = (PeerState.ACCEPTED.value, PeerState.REJECTED.value)
+# The peer manager publishes {PUBLIC_BUNDLE_KEY: bundle} as the bundle JSON.
+PUBLIC_BUNDLE_KEY = "public_encryption_bundle"
 
 
 def requests_path(receiver: str) -> str:
@@ -39,8 +49,14 @@ def acl_path(owner: str) -> str:
     return f"acl/{email_key(owner)}"
 
 
-def key_bundle_path(email: str) -> str:
+def key_record_path(email: str) -> str:
+    """Return the node of the key record of ``email``."""
     return f"keys/{email_key(email)}"
+
+
+def bundle_json_of(bundle: dict) -> str:
+    """Return ``bundle`` as the bundle JSON of the peer manager."""
+    return json.dumps({PUBLIC_BUNDLE_KEY: bundle})
 
 
 def peer_info_path(owner: str, reader: str) -> str:
@@ -53,20 +69,37 @@ class DatabasePeeringConfig:
     # The email of this client. Peers see it as spelled here.
     email: str
     syftbox_folder: Path
+    # The proof of the key bundle of this client, from its Google sign-in.
+    attestation: KeyAttestation
 
     def __post_init__(self) -> None:
         if not self.email:
             raise ValueError("email must not be empty")
+        attested_email = pk_token_claims(self.attestation.pk_token)["email"]
+        if attested_email.lower() != self.email.lower():
+            raise ValueError(
+                f"Expected a key attestation for {self.email}, got one for "
+                f"{attested_email}"
+            )
 
 
 class DatabasePeeringConnection(PeeringConnection):
     """``PeeringConnection`` through the Realtime Database. It works from any
     thread."""
 
-    def __init__(self, config: DatabasePeeringConfig, database: RealtimeDatabase):
+    def __init__(
+        self,
+        config: DatabasePeeringConfig,
+        database: RealtimeDatabase,
+        attestor: KeyAttestor,
+    ):
+        """``attestor`` checks the key record of each peer."""
         self._config = config
         self._database = database
+        self._attestor = attestor
         self._registry = PersistedDict(path=config.syftbox_folder / PEER_REGISTRY_PATH)
+        # True once this client published its key record.
+        self._key_record_published = False
 
     def whoami(self) -> str:
         return self._config.email
@@ -122,17 +155,92 @@ class DatabasePeeringConnection(PeeringConnection):
         self._registry.set(PEERS_META_KEY, {"version": SYFT_PEERS_VERSION})
 
     def publish_key_bundle(self, peer: str, bundle_json: str) -> None:
-        """Publish the key bundle of this client, the same for every peer."""
-        self._database.put(key_bundle_path(self._config.email), bundle_json)
+        """Publish the key record of this client, the same for every peer, if
+        its pk_token has expired. Else ``maybe_publish_key_bundle`` publishes
+        it later.
+
+        Raises:
+            ValueError: ``bundle_json`` holds another bundle than the one that
+                the Google sign-in proves.
+        """
+        bundle = json.loads(bundle_json)[PUBLIC_BUNDLE_KEY]
+        if bundle != self._config.attestation.bundle:
+            raise ValueError(
+                f"The keys of {self._config.email} changed after its Google "
+                "sign-in. Log in again to sign in with the new keys."
+            )
+        self.maybe_publish_key_bundle()
+
+    def maybe_publish_key_bundle(self) -> None:
+        """Publish the key record of this client once its pk_token has
+        expired, and once in the life of this client.
+
+        Until it expires, the pk_token signs anyone in to Firebase as this
+        user.
+
+        Raises:
+            ValueError: the published record of this account holds other keys.
+        """
+        attestation = self._config.attestation
+        if self._key_record_published or not pk_token_expired(attestation.pk_token):
+            return
+        published = self._own_published_attestation()
+        has_other_keys = (
+            published is not None and published.bundle != attestation.bundle
+        )
+        if has_other_keys:
+            raise ValueError(
+                f"The key record published for {self._config.email} holds other "
+                "keys: this account already has a key. Log in again with the key "
+                "file of this account."
+            )
+        self._database.put(key_record_path(self._config.email), attestation.record())
+        self._key_record_published = True
 
     def grant_key_bundle_read(self, peer: str) -> None:
         """Do nothing: every signed-in user can read keys/, the key directory."""
 
     def read_own_key_bundle(self, peer: str) -> str | None:
-        return self._database.get(key_bundle_path(self._config.email))
+        """Return the bundle JSON of the published key record of this client,
+        or None if it published none."""
+        published = self._own_published_attestation()
+        if published is None:
+            return None
+        return bundle_json_of(published.bundle)
+
+    def _own_published_attestation(self) -> KeyAttestation | None:
+        """Return the attestation in the key record of this account, or None if
+        it published none.
+
+        Raises:
+            KeyAttestationError: the node holds no key record, such as a bundle
+                string of an older client.
+        """
+        path = key_record_path(self._config.email)
+        published = self._database.get(path)
+        if published is None:
+            return None
+        try:
+            return KeyAttestation.from_record(published)
+        except KeyAttestationError as err:
+            raise KeyAttestationError(
+                f"{path} holds no key record, so this client cannot publish its "
+                f"own: {err}; a project admin must delete it"
+            ) from err
 
     def read_peer_key_bundle(self, peer: str) -> str | None:
-        return self._database.get(key_bundle_path(peer))
+        """Return the bundle JSON of the key record of ``peer``, or None if it
+        published none.
+
+        Raises:
+            KeyAttestationError: the record fails a check, so ``peer`` is not
+                proven to own the bundle.
+            ConnectionError: Google's keys cannot be fetched.
+        """
+        record = self._database.get(key_record_path(peer))
+        if record is None:
+            return None
+        return bundle_json_of(self._attestor.attest(peer, record))
 
     def publish_peer_info(self, peer_info: PeerInfo) -> None:
         """Write ``peer_info`` for this client, and for each peer it accepts."""

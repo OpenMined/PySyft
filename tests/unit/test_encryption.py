@@ -5,8 +5,9 @@ from pathlib import Path
 
 import pytest
 
+from syft.sync.connections.connection_router import ConnectionRouter
 from syft.sync.encryption_policy import EncryptionPolicy
-from syft.sync.peers.exceptions import SyftPeerNotReadyError
+from syft.sync.peers.exceptions import SyftPeerNotReadyError, UnprovenKeyBundleError
 from syft.sync.peers.peer import Peer, PeerState
 from syft.sync.peers.peer_store import PeerStore, import_key_file
 from syft.sync.syftbox_manager import SyftboxManager
@@ -287,6 +288,41 @@ def test_encrypted_sync_down_ds():
     ds_manager.sync()
 
     # DS should have cached events
+    cached = (
+        ds_manager.datasite_watcher_syncer.datasite_watcher_cache.get_cached_events()
+    )
+    assert len(cached) > 0
+
+
+def test_unproven_peer_bundle_does_not_stop_sync(monkeypatch):
+    ds_manager, do_manager = SyftboxManager.pair_with_mock_drive_service_connection(
+        encryption=True,
+    )
+    grant_job_inbox_access(do_manager, ds_manager.email)
+    ds_manager.load_peers()
+    ds_manager._send_file_change(
+        path_for_job(do_manager.email, ds_manager.email), "test data"
+    )
+    do_manager.sync()
+    # A second peer, whose published bundle fails its check.
+    unproven = "unproven@example.com"
+    ds_manager.add_peer(unproven, sync=False)
+    read_bundle = ConnectionRouter.read_peer_encryption_bundle
+
+    def read_bundle_unless_unproven(
+        router: ConnectionRouter, peer_email: str
+    ) -> str | None:
+        if peer_email == unproven:
+            raise UnprovenKeyBundleError(f"The bundle of {unproven} is not proven")
+        return read_bundle(router, peer_email)
+
+    monkeypatch.setattr(
+        ConnectionRouter, "read_peer_encryption_bundle", read_bundle_unless_unproven
+    )
+
+    with pytest.raises(UnprovenKeyBundleError, match=unproven):
+        ds_manager.sync()
+
     cached = (
         ds_manager.datasite_watcher_syncer.datasite_watcher_cache.get_cached_events()
     )

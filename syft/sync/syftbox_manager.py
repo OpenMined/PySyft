@@ -28,6 +28,8 @@ from syft.sync.connections.protocols import Connections
 from syft.sync.connections.webrtc.firebase.auth import (
     FirebaseSession,
     firebase_session_path,
+    key_attestation_path,
+    load_key_attestation,
     load_refresh_token,
 )
 from syft.sync.connections.webrtc.firebase.database import RealtimeDatabase
@@ -37,6 +39,9 @@ from syft.sync.connections.webrtc.firebase.database_peering import (
 )
 from syft.sync.connections.webrtc.firebase.database_signaling import (
     DatabaseSignaling,
+)
+from syft.sync.connections.webrtc.firebase.key_attestation import (
+    own_project_attestor,
 )
 from syft.sync.connections.webrtc.firebase.project import FirebaseProject
 from syft.sync.connections.webrtc.firebase.turn import TurnFunction, no_ice_servers
@@ -683,7 +688,8 @@ class SyftboxManager(BaseModelCallbackMixin):
     ) -> Connections:
         """Every connection of the router in WebRTC mode, with no Google Drive.
 
-        The login saved a Firebase session for the project of ``webrtc``.
+        The login saved a Firebase session and a key attestation for the
+        project of ``webrtc``.
         """
         # Imported here: aiortc is in the optional webrtc extra.
         from syft.sync.connections.webrtc.real.aiortc_peer_connections import (
@@ -703,7 +709,12 @@ class SyftboxManager(BaseModelCallbackMixin):
         signaling = DatabaseSignaling(database, ice_server_source)
         p2p = WebRTCP2PConnection(config.email, config.syftbox_folder)
         p2p.open(AiortcPeerConnections(signaling))
-        peering_config = DatabasePeeringConfig(config.email, config.syftbox_folder)
+        attestation = load_key_attestation(
+            key_attestation_path(config.syftbox_folder, project.project_id)
+        )
+        peering_config = DatabasePeeringConfig(
+            config.email, config.syftbox_folder, attestation
+        )
         return Connections(
             p2p_con=p2p,
             owner_store_con=LocalOwnerStoreConnection(
@@ -711,7 +722,9 @@ class SyftboxManager(BaseModelCallbackMixin):
             ),
             watcher_store_con=DriveWatcherStoreConnection(),
             collections_con=WebRTCCollectionsConnection(),
-            peering_con=DatabasePeeringConnection(peering_config, database),
+            peering_con=DatabasePeeringConnection(
+                peering_config, database, own_project_attestor(attestation)
+            ),
             platform=WebRTCPlatform(),
         )
 
@@ -1193,12 +1206,14 @@ class SyftboxManager(BaseModelCallbackMixin):
                           separate process may have updated the file.
 
         Raises:
+            UnprovenKeyBundleError: A peer published a key bundle that is not
+                proven to be its own. The sync pass is complete when it raises.
             ConnectionError: A WebRTC connection failed in the background since
                 the last sync. The sync pass is complete when it raises.
         """
         with self.sync_file_lock():
             self.peer_manager.check_encryption_policy()
-            self.load_peers(force_download=force_download_peer_state)
+            self._load_peers(force_download=force_download_peer_state)
             if self.has_do_role:
                 peer_emails = [peer.email for peer in self.peer_manager.approved_peers]
                 compatible_emails = (
@@ -1221,17 +1236,29 @@ class SyftboxManager(BaseModelCallbackMixin):
                 self.peer_manager.warn_if_all_peers_incompatible(peer_emails)
                 self.datasite_watcher_syncer.sync_down(peer_emails)
 
+            cast(PeerManager, self.peer_manager).maybe_raise_unproven_bundles()
             self._connection_router.maybe_raise_background_errors()
 
     def load_peers(self, force_download: bool = False):
-        """Load peers from the connection router, and give the approved peers
-        to the connections. Delegates to PeerManager.
+        """Load peers from the connection router, publish the key bundle of
+        this client if its publication waits, and give the approved peers to
+        the connections. Delegates to PeerManager.
 
         Args:
             force_download: If True, re-fetch SYFT_peers.json from Drive
                 instead of using the cached copy.
+
+        Raises:
+            UnprovenKeyBundleError: A peer published a key bundle that is not
+                proven to be its own. The other peers load all the same.
         """
+        self._load_peers(force_download=force_download)
+        cast(PeerManager, self.peer_manager).maybe_raise_unproven_bundles()
+
+    def _load_peers(self, force_download: bool = False) -> None:
+        """``load_peers`` without raising the unproven peer bundles."""
         cast(PeerManager, self.peer_manager).load_peers(force_download=force_download)
+        self._connection_router.maybe_publish_encryption_bundle()
         self._set_connection_peers()
         self._emit_peers_loaded()
 

@@ -412,6 +412,9 @@ class DrivePeeringConnection(PeeringConnection):
         folder_id = self._get_or_create_encryption_bundles_folder_id()
         self._cached_client.client.add_permission(folder_id, peer, write=False)
 
+    def maybe_publish_key_bundle(self) -> None:
+        """Do nothing: ``publish_key_bundle`` publishes each bundle at once."""
+
     def read_own_key_bundle(self, peer: str) -> str | None:
         """Read the bundle this client published for ``peer``, or None.
 

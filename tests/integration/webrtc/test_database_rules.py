@@ -9,7 +9,7 @@ import pytest
 from syft.sync.connections.webrtc.firebase.database import email_key
 from syft.sync.connections.webrtc.firebase.database_peering import (
     acl_path,
-    key_bundle_path,
+    key_record_path,
     peer_info_path,
     requests_path,
 )
@@ -32,6 +32,7 @@ ALICE = "alice@example.com"
 BOB = "bob@example.com"
 CAROL = "carol@example.com"
 HELLO_SIGNAL = {TYPE_FIELD: HELLO, SESSION_FIELD: "s1"}
+KEY_RECORD = {"bundle": "{}", "pk_token": "t", "nonce_rnd": "r", "sig": "s"}
 OFFER_SIGNAL = {TYPE_FIELD: OFFER, REQUEST_FIELD: "r1", SDP_FIELD: "v=0"}
 
 pytestmark = pytest.mark.usefixtures("firebase_emulators")
@@ -43,15 +44,17 @@ def assert_refused(call: Callable[[], object]) -> None:
     assert refusal.value.status == HTTPStatus.UNAUTHORIZED
 
 
-def test_key_bundle_is_written_by_owner_and_read_by_all(tmp_path):
+def test_key_record_is_written_by_owner_and_read_by_all(tmp_path):
     alice = database_of(ALICE, tmp_path / "alice")
     bob = database_of(BOB, tmp_path / "bob")
 
-    alice.put(key_bundle_path(ALICE), "{}")
+    alice.put(key_record_path(ALICE), KEY_RECORD)
 
-    assert bob.get(key_bundle_path(ALICE)) == "{}"
-    assert_refused(lambda: bob.put(key_bundle_path(ALICE), "{}"))
+    assert bob.get(key_record_path(ALICE)) == KEY_RECORD
+    assert_refused(lambda: bob.put(key_record_path(ALICE), KEY_RECORD))
     assert_refused(lambda: bob.get("keys"))
+    without_sig = {k: v for k, v in KEY_RECORD.items() if k != "sig"}
+    assert_refused(lambda: alice.put(key_record_path(ALICE), without_sig))
 
 
 def test_peer_info_is_read_only_by_owner_and_reader(tmp_path):

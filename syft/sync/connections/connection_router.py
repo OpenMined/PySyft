@@ -362,6 +362,11 @@ class ConnectionRouter(BaseModel):
         """Read encryption bundle that peer wrote for us."""
         return self.connections.peering_con.read_peer_key_bundle(peer_email)
 
+    def maybe_publish_encryption_bundle(self) -> None:
+        """Publish own encryption bundle if its publication waits and may
+        happen now."""
+        self.connections.peering_con.maybe_publish_key_bundle()
+
     # =========================================================================
     # GENERIC PREFIX-PARAMETERIZED COLLECTION METHODS (with encryption)
     # =========================================================================

@@ -1,27 +1,66 @@
-"""Firebase Auth for WebRTC mode: the sign-in with an emailed link, and the ID
-tokens that the Firebase REST APIs need."""
+"""Firebase Auth for WebRTC mode: the sign-in with Google, and the ID tokens
+that the Firebase REST APIs need.
+
+One Google consent gives the Firebase session and the pk_token, the Google ID
+token whose nonce commits to the key bundle of the client.
+"""
 
 import json
 import os
+import secrets
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from http import HTTPStatus
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
 
+from syft.sync.connections.webrtc.firebase.key_attestation import (
+    KeyAttestation,
+    KeyAttestationError,
+    bundle_nonce,
+    own_project_attestor,
+)
 from syft.sync.connections.webrtc.firebase.project import FirebaseProject
 from syft.sync.connections.webrtc.firebase.rest import FirebaseRequestError, post_json
+from syft.sync.peers.peer_store import PeerStore
 from syft.sync.sync.constants import CACHE_DIR
 
 # One session file for each project, under the syftbox folder.
 SESSIONS_PATH = Path(CACHE_DIR) / "webrtc" / "firebase_sessions"
-# Only the user can read a session file.
-SESSION_FILE_MODE = 0o600
+# Only the user can read a session file or an attestation file.
+PRIVATE_FILE_MODE = 0o600
 # A new ID token comes when the old one has less time than this left.
 ID_TOKEN_MARGIN_SECONDS = 300
-OOB_CODE_PARAMETER = "oobCode"
 REFRESH_TOKEN_KEY = "refresh_token"
+GOOGLE_PROVIDER_ID = "google.com"
+# Google sends the browser here after the consent. The page does not load, and
+# the user pastes its address.
+CONSENT_REDIRECT_URI = "http://localhost"
+GOOGLE_SCOPES = "openid email"
+NONCE_RND_BYTES = 16
+
+
+@dataclass(frozen=True)
+class GoogleConsent:
+    """A Google consent page, and the Firebase sign-in that waits for its
+    answer."""
+
+    url: str
+    session_id: str
+
+
+@dataclass(frozen=True)
+class ConsentAnswer:
+    """The address that Google sent the browser to after the consent, and the
+    Firebase sign-in that waits for it."""
+
+    redirect_url: str
+    session_id: str
+
+
+# The nonce for the consent -> the answer to the consent
+ConsentOf = Callable[[str], ConsentAnswer]
 
 
 def firebase_session_path(syftbox_folder: Path, project_id: str) -> Path:
@@ -29,59 +68,156 @@ def firebase_session_path(syftbox_folder: Path, project_id: str) -> Path:
     return syftbox_folder / SESSIONS_PATH / f"{project_id}.json"
 
 
-def sign_in_with_emailed_link(
-    project: FirebaseProject,
-    email: str,
-    session_path: Path,
-    ask_link: Callable[[], str],
-) -> None:
-    """Send a sign-in link to ``email``, sign in with the link that
-    ``ask_link`` returns, and save the session in ``session_path``.
+def key_attestation_path(syftbox_folder: Path, project_id: str) -> Path:
+    """Return the path of the attestation of the key bundle in ``project_id``."""
+    return syftbox_folder / SESSIONS_PATH / f"{project_id}.attestation.json"
 
-    Raises:
-        ValueError: The link has no one-time code.
-        ConnectionError: Firebase refuses the sign-in.
-    """
-    send_sign_in_link(project, email)
+
+def create_google_consent(
+    project: FirebaseProject, email: str, nonce: str
+) -> GoogleConsent:
+    """Return the Google consent page of a sign-in to ``project``, with
+    ``nonce`` in the ID token that Google signs."""
     reply = post_json(
-        f"{project.auth_url}/accounts:signInWithEmailLink?key={project.api_key}",
-        {"email": email, "oobCode": oob_code_of(ask_link())},
-    )
-    save_refresh_token(session_path, reply["refreshToken"])
-
-
-def send_sign_in_link(project: FirebaseProject, email: str) -> None:
-    post_json(
-        f"{project.auth_url}/accounts:sendOobCode?key={project.api_key}",
+        f"{project.auth_url}/accounts:createAuthUri?key={project.api_key}",
         {
-            "requestType": "EMAIL_SIGNIN",
-            "email": email,
-            # Firebase allows this domain of each project from the start.
-            "continueUrl": f"https://{project.project_id}.firebaseapp.com",
-            "canHandleCodeInApp": True,
+            "providerId": GOOGLE_PROVIDER_ID,
+            "continueUri": CONSENT_REDIRECT_URI,
+            "authFlowType": "CODE_FLOW",
+            "oauthScope": GOOGLE_SCOPES,
+            # login_hint selects the Google account of the email on the page.
+            "customParameter": {"nonce": nonce, "login_hint": email},
         },
     )
+    return GoogleConsent(reply["authUri"], reply["sessionId"])
 
 
-def oob_code_of(link: str) -> str:
-    """Return the one-time code in a sign-in link.
+def sign_in_with_google(
+    project: FirebaseProject,
+    store: PeerStore,
+    syftbox_folder: Path,
+    consent_of: ConsentOf,
+) -> None:
+    """Sign in to ``project`` with the Google account of ``store.email``, and
+    save the session and the attestation of the key bundle of ``store``.
 
     Raises:
-        ValueError: The link has no one-time code.
+        ValueError: The user signed in with the Google account of another
+            email.
+        KeyAttestationError: The pk_token does not prove the bundle.
+        ConnectionError: Firebase refuses the sign-in.
     """
-    query = parse_qs(urlparse(link.strip()).query)
-    if OOB_CODE_PARAMETER not in query:
-        raise ValueError(f"Expected a sign-in link with an oobCode, got {link!r}")
-    return query[OOB_CODE_PARAMETER][0]
+    bundle = store.get_public_bundle()
+    nonce_rnd = secrets.token_hex(NONCE_RND_BYTES)
+    answer = consent_of(bundle_nonce(bundle, nonce_rnd))
+    session_path = firebase_session_path(syftbox_folder, project.project_id)
+    pk_token = finish_google_sign_in(project, store.email, session_path, answer)
+    attestation = KeyAttestation.signed(
+        bundle, pk_token, nonce_rnd, store.sign_with_identity_key
+    )
+    # A record that fails here would fail at each peer.
+    own_project_attestor(attestation).attest(store.email, attestation.record())
+    save_key_attestation(
+        key_attestation_path(syftbox_folder, project.project_id), attestation
+    )
+
+
+def finish_google_sign_in(
+    project: FirebaseProject, email: str, session_path: Path, answer: ConsentAnswer
+) -> str:
+    """Finish the sign-in of ``answer``, save the session in ``session_path``,
+    and return the Google ID token.
+
+    Raises:
+        ValueError: The user signed in with the Google account of another
+            email.
+        ConnectionError: Firebase refuses the sign-in.
+    """
+    reply = post_json(
+        f"{project.auth_url}/accounts:signInWithIdp?key={project.api_key}",
+        {
+            "requestUri": answer.redirect_url,
+            "sessionId": answer.session_id,
+            "returnSecureToken": True,
+            "returnIdpCredential": True,
+        },
+    )
+    if reply["email"].lower() != email.lower():
+        raise ValueError(
+            f"Expected a Google sign-in as {email}, got {reply['email']}. Log in "
+            f"again, and sign in with the Google account of {email}."
+        )
+    save_refresh_token(session_path, reply["refreshToken"])
+    return reply["oauthIdToken"]
+
+
+def has_working_sign_in(
+    project: FirebaseProject, store: PeerStore, syftbox_folder: Path
+) -> bool:
+    """Return whether this machine has a session that Firebase accepts, and an
+    attestation that still proves the key bundle of ``store``.
+
+    An attestation stops proving the bundle when the keys change, or when
+    Google no longer lists the key that signed its pk_token.
+
+    Raises:
+        ConnectionError: Firebase fails for another reason than a refused
+            session, or Google's keys cannot be fetched.
+    """
+    session_path = firebase_session_path(syftbox_folder, project.project_id)
+    attestation_path = key_attestation_path(syftbox_folder, project.project_id)
+    has_files = session_path.exists() and attestation_path.exists()
+    if not has_files or session_is_refused(project, session_path):
+        return False
+    return attestation_proves_keys(load_key_attestation(attestation_path), store)
+
+
+def attestation_proves_keys(attestation: KeyAttestation, store: PeerStore) -> bool:
+    """Return whether ``attestation`` proves the key bundle of ``store``.
+
+    Raises:
+        ConnectionError: Google's keys cannot be fetched.
+    """
+    if attestation.bundle != store.get_public_bundle():
+        return False
+    try:
+        own_project_attestor(attestation).attest(store.email, attestation.record())
+    except KeyAttestationError:
+        return False
+    return True
+
+
+def save_key_attestation(path: Path, attestation: KeyAttestation) -> None:
+    """Until it expires, its pk_token signs anyone in, so only the user can
+    read the file."""
+    write_private_json(path, attestation.record())
+
+
+def load_key_attestation(path: Path) -> KeyAttestation:
+    """Return the attestation that ``save_key_attestation`` saved.
+
+    Raises:
+        FileNotFoundError: No attestation is saved in ``path``.
+    """
+    if not path.exists():
+        raise FileNotFoundError(
+            f"No key attestation in {path}. Log in with webrtc to sign in."
+        )
+    return KeyAttestation.from_record(json.loads(path.read_text()))
 
 
 def save_refresh_token(session_path: Path, refresh_token: str) -> None:
-    session_path.parent.mkdir(parents=True, exist_ok=True)
-    temp_path = session_path.with_suffix(".tmp")
+    write_private_json(session_path, {REFRESH_TOKEN_KEY: refresh_token})
+
+
+def write_private_json(path: Path, data: dict[str, str]) -> None:
+    """Write ``data`` to ``path`` in one step, readable only by the user."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = path.with_suffix(".tmp")
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-    with os.fdopen(os.open(temp_path, flags, SESSION_FILE_MODE), "w") as file:
-        json.dump({REFRESH_TOKEN_KEY: refresh_token}, file)
-    os.replace(temp_path, session_path)
+    with os.fdopen(os.open(temp_path, flags, PRIVATE_FILE_MODE), "w") as file:
+        json.dump(data, file)
+    os.replace(temp_path, path)
 
 
 def load_refresh_token(session_path: Path) -> str:

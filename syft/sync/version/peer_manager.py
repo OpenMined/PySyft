@@ -13,6 +13,7 @@ from typing import Dict, List, Optional
 from pydantic import BaseModel, ConfigDict, PrivateAttr, model_validator
 from syft.sync.connections.connection_router import ConnectionRouter
 from syft.sync.encryption_policy import EncryptionPolicy
+from syft.sync.peers.exceptions import UnprovenKeyBundleError
 from syft.sync.peers.peer import Peer, PeerNotReadyError, PeerSetupError, PeerState
 from syft.sync.peers.peer_store import (
     PeerStore,
@@ -162,6 +163,11 @@ class PeerManager(BaseModel):
     _executor: Optional[ThreadPoolExecutor] = PrivateAttr(default=None)
     # Set by the first load_peers(), which records Peer.state_at_start.
     _first_load_done: bool = PrivateAttr(default=False)
+    # The bundles that load_peers did not keep since maybe_raise_unproven_bundles
+    # last raised.
+    _unproven_bundle_errors: List[UnprovenKeyBundleError] = PrivateAttr(
+        default_factory=list
+    )
     # peer email -> why its info file could not be read. Such a peer runs a
     # syft release this one does not support, and is refused with that reason.
     _unreadable_peer_info: Dict[str, str] = PrivateAttr(default_factory=dict)
@@ -707,16 +713,38 @@ class PeerManager(BaseModel):
         return json.loads(bundle_json)["public_encryption_bundle"]
 
     def _read_missing_peer_bundles(self, peers: list[Peer]) -> None:
-        """Read the published bundle of every peer we hold none for."""
+        """Read the published bundle of every peer we hold none for.
+
+        A bundle that is not proven to be the peer's own is not kept, and the
+        other peers load all the same. ``maybe_raise_unproven_bundles`` raises
+        the error.
+        """
         for peer in peers:
             if self.peer_store.has_peer_bundle(peer.email):
                 continue
-            bundle = self._read_peer_encryption_bundle(peer.email)
+            try:
+                bundle = self._read_peer_encryption_bundle(peer.email)
+            except UnprovenKeyBundleError as err:
+                self._unproven_bundle_errors.append(err)
+                continue
             if bundle:
                 self.peer_store.set_peer_bundle(peer.email, bundle)
                 self.connection_router.update_peer_state(
                     peer.email, peer.state.value, public_encryption_bundle=bundle
                 )
+
+    def maybe_raise_unproven_bundles(self) -> None:
+        """Raise the peer bundles that ``load_peers`` did not keep since the
+        last call, if there are any.
+
+        Raises:
+            UnprovenKeyBundleError: a peer published a bundle that is not proven
+                to be its own.
+        """
+        if self._unproven_bundle_errors:
+            errors, self._unproven_bundle_errors = self._unproven_bundle_errors, []
+            reasons = "; ".join(str(error) for error in errors)
+            raise UnprovenKeyBundleError(reasons) from errors[0]
 
     def check_encryption_policy(self) -> None:
         """Raise when the datasite policy on disk is not the policy of this client.
