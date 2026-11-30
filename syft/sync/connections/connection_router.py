@@ -363,8 +363,8 @@ class ConnectionRouter(BaseModel):
         return self.connections.peering_con.read_peer_key_bundle(peer_email)
 
     def maybe_publish_encryption_bundle(self) -> None:
-        """Publish own encryption bundle if its publication waits and may
-        happen now."""
+        """Publish own encryption bundle, unless this client published it
+        already."""
         self.connections.peering_con.maybe_publish_key_bundle()
 
     # =========================================================================

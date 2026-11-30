@@ -2,7 +2,7 @@
 them. The emulators need npx and Java 21 or later.
 
 The Auth emulator takes any Google ID token, so ``GOOGLE``, a stand-in for
-Google, signs the pk_token of each sign-in.
+Google, signs the ID token of each sign-in.
 """
 
 import os
@@ -139,10 +139,10 @@ def clear_emulators() -> None:
 
 def google_consent(email: str, nonce: str) -> ConsentAnswer:
     """The answer to a Google consent of ``email`` on the emulators: the
-    redirect address holds a pk_token of ``GOOGLE``."""
-    pk_token = GOOGLE.pk_token(email, nonce)
+    redirect address holds an ID token of ``GOOGLE``."""
+    id_token = GOOGLE.id_token(email, nonce)
     return ConsentAnswer(
-        f"http://localhost#id_token={pk_token}&providerId=google.com", ""
+        f"http://localhost#id_token={id_token}&providerId=google.com", ""
     )
 
 

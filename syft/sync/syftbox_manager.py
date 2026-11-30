@@ -1091,7 +1091,12 @@ class SyftboxManager(BaseModelCallbackMixin):
         sync: bool = True,
     ):
         """Add a peer, and give the approved peers to the connections.
-        Delegates to PeerManager."""
+        Delegates to PeerManager.
+
+        Raises:
+            UnprovenKeyBundleError: a peer published a key bundle that is not
+                proven to be its own. The peering finishes all the same.
+        """
         self.peer_manager.add_peer(peer_email, force=force, verbose=verbose)
         self._set_connection_peers()
         self._emit_peers_loaded()
@@ -1099,6 +1104,7 @@ class SyftboxManager(BaseModelCallbackMixin):
             self._post_approve_peer_do(peer_email)
         if sync:
             self.sync()
+        cast(PeerManager, self.peer_manager).maybe_raise_unproven_bundles()
 
     def push_job_files(self, job_dir: Path):
         file_paths = [Path(p) for p in job_dir.rglob("*") if p.is_file()]
@@ -1236,13 +1242,17 @@ class SyftboxManager(BaseModelCallbackMixin):
                 self.peer_manager.warn_if_all_peers_incompatible(peer_emails)
                 self.datasite_watcher_syncer.sync_down(peer_emails)
 
-            cast(PeerManager, self.peer_manager).maybe_raise_unproven_bundles()
-            self._connection_router.maybe_raise_background_errors()
+            # A background error raised in finally carries the unproven
+            # bundles as its context, so neither hides the other.
+            try:
+                cast(PeerManager, self.peer_manager).maybe_raise_unproven_bundles()
+            finally:
+                self._connection_router.maybe_raise_background_errors()
 
     def load_peers(self, force_download: bool = False):
         """Load peers from the connection router, publish the key bundle of
-        this client if its publication waits, and give the approved peers to
-        the connections. Delegates to PeerManager.
+        this client if it did not yet, and give the approved peers to the
+        connections. Delegates to PeerManager.
 
         Args:
             force_download: If True, re-fetch SYFT_peers.json from Drive
@@ -1273,12 +1283,18 @@ class SyftboxManager(BaseModelCallbackMixin):
         peer_must_exist: bool = True,
     ):
         """Approve a pending peer request, and give the approved peers to the
-        connections. Delegates to PeerManager."""
+        connections. Delegates to PeerManager.
+
+        Raises:
+            UnprovenKeyBundleError: a peer published a key bundle that is not
+                proven to be its own. The approval finishes all the same.
+        """
         self.peer_manager.approve_peer_request(
             email_or_peer, verbose=verbose, peer_must_exist=peer_must_exist
         )
         self._set_connection_peers()
         self._post_approve_peer_do(email_or_peer)
+        cast(PeerManager, self.peer_manager).maybe_raise_unproven_bundles()
 
     def _post_approve_peer_do(self, email_or_peer: str | Peer):
         peer_email = (

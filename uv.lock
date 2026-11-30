@@ -4407,7 +4407,7 @@ requires-dist = [
     { name = "google-auth-oauthlib", specifier = ">=1.0.0" },
     { name = "portalocker", specifier = ">=2.8.0" },
     { name = "pydantic-settings", specifier = ">=2.11.0" },
-    { name = "pyjwt", specifier = ">=2.9.0" },
+    { name = "pyjwt", specifier = ">=2.8.0" },
     { name = "rich", specifier = ">=13.0.0" },
     { name = "syft-crypto-python", specifier = ">=0.1.2b2" },
     { name = "syft-dataset", editable = "packages/syft-datasets" },

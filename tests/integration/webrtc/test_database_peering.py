@@ -2,7 +2,6 @@
 
 import json
 import socket
-import time
 import urllib.request
 from dataclasses import replace
 from pathlib import Path
@@ -10,15 +9,9 @@ from pathlib import Path
 import pytest
 
 from syft.sync.connections.exceptions import ConnectionUnavailableError
-from syft.sync.connections.webrtc.firebase import key_attestation
 from syft.sync.connections.webrtc.firebase.auth import (
-    ConsentAnswer,
-    FirebaseSession,
-    firebase_session_path,
     key_attestation_path,
     load_key_attestation,
-    load_refresh_token,
-    sign_in_with_google,
 )
 from syft.sync.connections.webrtc.firebase.database import RealtimeDatabase
 from syft.sync.connections.webrtc.firebase.database_peering import (
@@ -44,12 +37,10 @@ from tests.integration.webrtc.firebase_emulators import (
     DATABASE_EMULATOR,
     EMULATOR_HOST,
     EMULATOR_PROJECT,
-    GOOGLE,
     PROJECT_ID,
     database_of,
     sign_in,
 )
-from tests.unit.webrtc.fake_google import TOKEN_LIFETIME_SECONDS
 
 DO = "do@example.com"
 DS = "ds@example.com"
@@ -183,33 +174,10 @@ def test_bundle_swapped_by_project_admin_is_refused(tmp_path):
         do.read_peer_key_bundle(DS)
 
 
-def test_key_record_waits_until_pk_token_expires(tmp_path, monkeypatch):
-    store = PeerStore.create(DS, datasite_crypto_keys_path(tmp_path, DS))
-    signed_in_at = time.time()
+def test_key_record_is_published_at_once(tmp_path):
+    ds = database_peering(DS, tmp_path)
 
-    def fresh_consent(nonce: str) -> ConsentAnswer:
-        pk_token = GOOGLE.pk_token(
-            DS,
-            nonce,
-            iat=int(signed_in_at),
-            exp=int(signed_in_at) + TOKEN_LIFETIME_SECONDS,
-        )
-        return ConsentAnswer(
-            f"http://localhost#id_token={pk_token}&providerId=google.com", ""
-        )
-
-    sign_in_with_google(EMULATOR_PROJECT, store, tmp_path, fresh_consent)
-    session_path = firebase_session_path(tmp_path, PROJECT_ID)
-    session = FirebaseSession(
-        EMULATOR_PROJECT, session_path, load_refresh_token(session_path)
-    )
-    ds = peering_of(DS, tmp_path, RealtimeDatabase(EMULATOR_PROJECT, session))
     ds.publish_key_bundle(DO, own_bundle_json(DS, tmp_path))
-    assert ds.read_own_key_bundle(DO) is None
-
-    expired_at = signed_in_at + 2 * TOKEN_LIFETIME_SECONDS
-    monkeypatch.setattr(key_attestation.time, "time", lambda: expired_at)
-    ds.maybe_publish_key_bundle()
 
     assert ds.read_own_key_bundle(DO) == own_bundle_json(DS, tmp_path)
 

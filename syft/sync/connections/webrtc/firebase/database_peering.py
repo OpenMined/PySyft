@@ -23,7 +23,6 @@ from syft.sync.connections.webrtc.firebase.key_attestation import (
     KeyAttestationError,
     KeyAttestor,
     pk_token_claims,
-    pk_token_expired,
 )
 from syft.sync.peers.peer import PeerState
 from syft.sync.sync.caches.persisted_dict import PersistedDict
@@ -155,9 +154,8 @@ class DatabasePeeringConnection(PeeringConnection):
         self._registry.set(PEERS_META_KEY, {"version": SYFT_PEERS_VERSION})
 
     def publish_key_bundle(self, peer: str, bundle_json: str) -> None:
-        """Publish the key record of this client, the same for every peer, if
-        its pk_token has expired. Else ``maybe_publish_key_bundle`` publishes
-        it later.
+        """Publish the key record of this client, the same for every peer,
+        unless this client published it already.
 
         Raises:
             ValueError: ``bundle_json`` holds another bundle than the one that
@@ -172,17 +170,14 @@ class DatabasePeeringConnection(PeeringConnection):
         self.maybe_publish_key_bundle()
 
     def maybe_publish_key_bundle(self) -> None:
-        """Publish the key record of this client once its pk_token has
-        expired, and once in the life of this client.
-
-        Until it expires, the pk_token signs anyone in to Firebase as this
-        user.
+        """Publish the key record of this client, unless it published it
+        already in the life of this client.
 
         Raises:
             ValueError: the published record of this account holds other keys.
         """
         attestation = self._config.attestation
-        if self._key_record_published or not pk_token_expired(attestation.pk_token):
+        if self._key_record_published:
             return
         published = self._own_published_attestation()
         has_other_keys = (

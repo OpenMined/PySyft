@@ -1,8 +1,9 @@
 """Firebase Auth for WebRTC mode: the sign-in with Google, and the ID tokens
 that the Firebase REST APIs need.
 
-One Google consent gives the Firebase session and the pk_token, the Google ID
-token whose nonce commits to the key bundle of the client.
+One Google consent gives the Firebase session and the Google ID token whose
+nonce commits to the key bundle of the client. Its pk_token, with a GQ
+signature in place of Google's, is what the client keeps and publishes.
 """
 
 import json
@@ -20,6 +21,7 @@ from syft.sync.connections.webrtc.firebase.key_attestation import (
     KeyAttestationError,
     bundle_nonce,
     own_project_attestor,
+    pk_token_of,
 )
 from syft.sync.connections.webrtc.firebase.project import FirebaseProject
 from syft.sync.connections.webrtc.firebase.rest import FirebaseRequestError, post_json
@@ -111,9 +113,9 @@ def sign_in_with_google(
     nonce_rnd = secrets.token_hex(NONCE_RND_BYTES)
     answer = consent_of(bundle_nonce(bundle, nonce_rnd))
     session_path = firebase_session_path(syftbox_folder, project.project_id)
-    pk_token = finish_google_sign_in(project, store.email, session_path, answer)
+    id_token = finish_google_sign_in(project, store.email, session_path, answer)
     attestation = KeyAttestation.signed(
-        bundle, pk_token, nonce_rnd, store.sign_with_identity_key
+        bundle, pk_token_of(id_token), nonce_rnd, store.sign_with_identity_key
     )
     # A record that fails here would fail at each peer.
     own_project_attestor(attestation).attest(store.email, attestation.record())
@@ -188,8 +190,7 @@ def attestation_proves_keys(attestation: KeyAttestation, store: PeerStore) -> bo
 
 
 def save_key_attestation(path: Path, attestation: KeyAttestation) -> None:
-    """Until it expires, its pk_token signs anyone in, so only the user can
-    read the file."""
+    """Write ``attestation`` to ``path``, readable only by the user."""
     write_private_json(path, attestation.record())
 
 

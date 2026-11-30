@@ -10,13 +10,14 @@ other, they use a Firebase project:
   controls who reads and writes each path: a client can send signals only to
   a user who accepted it.
 - Firebase Authentication signs each user in with Google. Google signs an ID
-  token, the pk_token, whose nonce commits to the key bundle of the user. The
-  key record of a user holds the bundle and the pk_token. Before a peer uses
-  the bundle, it checks that the bundle belongs to the email. Even the admins
-  of the project cannot swap a bundle (OpenPubkey).
-- A client publishes its key record 1 hour after the sign-in, when the
-  pk_token has expired: until then, Firebase accepts the pk_token as a
-  sign-in.
+  token whose nonce commits to the key bundle of the user. The key record of
+  a user holds the bundle and the pk_token: that ID token with a GQ signature
+  in place of Google's. Before a peer uses the bundle, it checks that the
+  bundle belongs to the email. Even the admins of the project cannot swap a
+  bundle (OpenPubkey).
+- The GQ signature proves that Google signed the token, but Firebase does not
+  accept a pk_token as a sign-in. So a client publishes its key record at
+  once.
 - The Cloud Function `turn_credentials` gives signed-in users TURN
   credentials from Cloudflare that work for 4 hours. TURN relays the traffic
   of two peers that cannot connect directly.
@@ -90,9 +91,8 @@ login asks nothing.
 
 Peers check a key record with the keys that Google lists. When Google no
 longer lists the key that signed the pk_token, new peers cannot check the
-record until the user logs in again. That login asks for a new consent, and
-the new record goes out 1 hour later. A client that runs for weeks with no
-login keeps the old record.
+record until the user logs in again. That login asks for a new consent. A
+client that runs for weeks with no login keeps the old record.
 
 ## Run on the emulators
 

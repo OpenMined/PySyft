@@ -1,16 +1,17 @@
 """OpenPubkey key attestation for the key directory of WebRTC mode.
 
-At sign-in, Google signs an ID token, the pk_token, whose nonce commits to the
-key bundle of the client. The client signs the pk_token with the identity key
-of the bundle. A peer checks both before it pins the bundle, so the admins of
-the Firebase project cannot swap a bundle.
+At sign-in, Google signs an ID token whose nonce commits to the key bundle of
+the client. The client replaces Google's RSA signature with a GQ signature,
+which proves that Google signed the token but signs no one in. The result is
+the pk_token. The client signs the pk_token with the identity key of the
+bundle. A peer checks both before it pins the bundle, so the admins of the
+Firebase project cannot swap a bundle.
 """
 
 import base64
 import binascii
 import hashlib
 import json
-import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -21,16 +22,17 @@ import syft_crypto_python as syc
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
+from syft.sync.connections.webrtc.firebase.gq import (
+    InvalidGQSignature,
+    gq_sign_jwt,
+    gq_verify_jwt,
+)
 from syft.sync.peers.exceptions import UnprovenKeyBundleError
 
 GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
 # Google writes iss with or without the scheme.
 GOOGLE_ISSUERS = ["https://accounts.google.com", "accounts.google.com"]
-PK_TOKEN_ALGORITHMS = ["RS256"]
-REQUIRED_CLAIMS = ["iss", "aud", "exp", "email", "email_verified", "nonce"]
-# Firebase signs a user in with a Google ID token until its exp; this margin
-# covers the skew of their clocks.
-FIREBASE_CLOCK_SKEW_SECONDS = 300
+REQUIRED_CLAIMS = ["iss", "aud", "email", "email_verified", "nonce"]
 # The fields of a key record, at keys/{email} in the Realtime Database.
 BUNDLE_FIELD = "bundle"
 PK_TOKEN_FIELD = "pk_token"
@@ -38,21 +40,56 @@ NONCE_RND_FIELD = "nonce_rnd"
 SIG_FIELD = "sig"
 RECORD_FIELDS = (BUNDLE_FIELD, PK_TOKEN_FIELD, NONCE_RND_FIELD, SIG_FIELD)
 
-# pk_token -> the public key that signed it
+# token -> the public key of Google that signed it
 SigningKeyOf = Callable[[str], Any]
 
 # Fetches Google's keys at the first use, and keeps them for a while.
 _google_keys = jwt.PyJWKClient(GOOGLE_JWKS_URL)
 
 
-def google_signing_key(pk_token: str) -> Any:
-    """Return the key of Google that signed ``pk_token``.
+def google_signing_key(token: str) -> Any:
+    """Return the key of Google that signed ``token``.
 
     Raises:
-        jwt.PyJWKClientError: Google lists no key with the kid of
-            ``pk_token``, or cannot be reached.
+        jwt.PyJWKClientError: Google lists no key with the kid of ``token``,
+            or cannot be reached.
     """
-    return _google_keys.get_signing_key_from_jwt(pk_token).key
+    return _google_keys.get_signing_key_from_jwt(token).key
+
+
+def signing_key(signing_key_of: SigningKeyOf, token: str) -> Any:
+    """Return the key that ``signing_key_of`` gives for ``token``.
+
+    Raises:
+        ConnectionError: Google's keys cannot be fetched.
+        KeyAttestationError: Google lists no key with the kid of ``token``, or
+            ``token`` is not a JWT.
+    """
+    try:
+        return signing_key_of(token)
+    except jwt.PyJWKClientConnectionError as err:
+        raise ConnectionError(f"Could not fetch Google's keys: {err}") from err
+    except jwt.PyJWKClientError as err:
+        raise KeyAttestationError(
+            f"Google lists no key that signed the token: {err}"
+        ) from err
+    except jwt.DecodeError as err:
+        raise KeyAttestationError(f"The token is not a JWT: {err}") from err
+
+
+def pk_token_of(id_token: str) -> str:
+    """Return the pk_token of ``id_token``, a Google ID token: its RSA
+    signature replaced by a GQ signature, so that it signs no one in.
+
+    Raises:
+        ConnectionError: Google's keys cannot be fetched.
+        KeyAttestationError: Google did not sign ``id_token``.
+    """
+    key = signing_key(google_signing_key, id_token)
+    try:
+        return gq_sign_jwt(id_token, key)
+    except InvalidGQSignature as err:
+        raise KeyAttestationError(f"Google did not sign the ID token: {err}") from err
 
 
 def own_project_attestor(attestation: "KeyAttestation") -> "GoogleOpenPubkeyAttestor":
@@ -60,12 +97,6 @@ def own_project_attestor(attestation: "KeyAttestation") -> "GoogleOpenPubkeyAtte
     each pk_token must have the ``aud`` of its pk_token."""
     client_id = pk_token_claims(attestation.pk_token)["aud"]
     return GoogleOpenPubkeyAttestor(client_id, google_signing_key)
-
-
-def pk_token_expired(pk_token: str) -> bool:
-    """Return whether Firebase no longer signs anyone in with ``pk_token``."""
-    expiry = pk_token_claims(pk_token)["exp"]
-    return time.time() > expiry + FIREBASE_CLOCK_SKEW_SECONDS
 
 
 def bundle_nonce(bundle: dict[str, Any], nonce_rnd: str) -> str:
@@ -89,7 +120,8 @@ class KeyAttestation:
     """The proof that the owner of an email published ``bundle``."""
 
     bundle: dict[str, Any]
-    # The Google ID token whose nonce commits to the bundle.
+    # The Google ID token whose nonce commits to the bundle, with a GQ
+    # signature in place of Google's RSA signature.
     pk_token: str
     nonce_rnd: str
     # Base64url Ed25519 signature over the pk_token, by the identity key of
@@ -161,8 +193,8 @@ class KeyAttestor(ABC):
 class GoogleOpenPubkeyAttestor(KeyAttestor):
     """Checks a key record with its pk_token, which Google signed.
 
-    ``exp`` is ignored: a pk_token proves the bundle as long as Google lists
-    the key that signed it.
+    ``exp`` and ``iat`` are ignored: a pk_token proves the bundle as long as
+    Google lists the key that signed it.
     """
 
     def __init__(self, client_id: str, signing_key_of: SigningKeyOf):
@@ -180,40 +212,43 @@ class GoogleOpenPubkeyAttestor(KeyAttestor):
         return attestation.bundle
 
     def _verified_claims(self, pk_token: str) -> dict[str, Any]:
-        """Return the claims of ``pk_token`` after the checks of its
+        """Return the claims of ``pk_token`` after the checks of its GQ
         signature, ``iss``, ``aud`` and required claims.
 
         Raises:
             ConnectionError: Google's keys cannot be fetched.
             KeyAttestationError: the pk_token fails a check.
         """
+        key = signing_key(self._signing_key_of, pk_token)
         try:
-            key = self._signing_key_of(pk_token)
-        except jwt.PyJWKClientConnectionError as err:
-            raise ConnectionError(f"Could not fetch Google's keys: {err}") from err
-        except jwt.PyJWKClientError as err:
+            gq_verify_jwt(pk_token, key)
+        except InvalidGQSignature as err:
             raise KeyAttestationError(
-                f"Google lists no key that signed the pk_token: {err}"
+                f"The GQ signature of the pk_token fails: {err}"
             ) from err
-        except jwt.DecodeError as err:
-            raise KeyAttestationError(f"The pk_token is not a JWT: {err}") from err
-        try:
-            return jwt.decode(
-                pk_token,
-                key,
-                algorithms=PK_TOKEN_ALGORITHMS,
-                audience=self._client_id,
-                issuer=GOOGLE_ISSUERS,
-                # The time claims do not matter, and Google's clock can run
-                # ahead of the local one.
-                options={
-                    "verify_exp": False,
-                    "verify_iat": False,
-                    "require": REQUIRED_CLAIMS,
-                },
-            )
-        except jwt.InvalidTokenError as err:
-            raise KeyAttestationError(f"The pk_token fails a check: {err}") from err
+        claims = pk_token_claims(pk_token)
+        check_claims(claims, self._client_id)
+        return claims
+
+
+def check_claims(claims: dict[str, Any], client_id: str) -> None:
+    """Check that the pk_token has the required claims, Google as issuer, and
+    ``client_id`` as audience.
+
+    Raises:
+        KeyAttestationError: a claim is missing or wrong.
+    """
+    missing = [claim for claim in REQUIRED_CLAIMS if claim not in claims]
+    if missing:
+        raise KeyAttestationError(f"The pk_token has no {missing} claims")
+    if claims["iss"] not in GOOGLE_ISSUERS:
+        raise KeyAttestationError(
+            f"Expected a pk_token of Google, got iss {claims['iss']!r}"
+        )
+    if claims["aud"] != client_id:
+        raise KeyAttestationError(
+            f"Expected a pk_token for {client_id}, got aud {claims['aud']!r}"
+        )
 
 
 def check_email(email: str, claims: dict[str, Any]) -> None:

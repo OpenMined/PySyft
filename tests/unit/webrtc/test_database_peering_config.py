@@ -13,7 +13,7 @@ OTHER = "other@example.com"
 
 
 def test_attestation_of_other_email_is_refused(tmp_path):
-    attestation = KeyAttestation({}, FakeGoogle().pk_token(OTHER, "nonce"), "r", "s")
+    attestation = KeyAttestation({}, FakeGoogle().id_token(OTHER, "nonce"), "r", "s")
 
     with pytest.raises(ValueError, match=OTHER):
         DatabasePeeringConfig(DS, tmp_path, attestation)

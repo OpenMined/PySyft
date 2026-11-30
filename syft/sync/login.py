@@ -13,6 +13,7 @@ from syft.sync.connections.webrtc.firebase.project import FirebaseProject
 from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
 from syft.sync.environments.environment import Environment
 from syft.sync.login_utils import handle_potential_version_mismatches_on_login
+from syft.sync.peers.exceptions import UnprovenKeyBundleError
 from syft.sync.peers.peer_store import (
     PeerStore,
     datasite_crypto_keys_path,
@@ -49,6 +50,9 @@ def _init_client_login(
     still needs a repair. The repair is lazy: the client adopts a Drive folder
     when it first looks that folder up, and a cache resets when it is read. A
     sync does all of that at once, so this function reports whether one runs.
+
+    A peer whose key bundle is not proven to be its own gets a printed warning,
+    and the login returns the client all the same.
     """
     _verify_token_matches_email(client)
     print_client_connecting(client.email)
@@ -73,10 +77,14 @@ def _init_client_login(
                 "first sync. Call client.sync() to do it now.\n"
             )
 
-    if sync:
-        client.sync()
-    if load_peers:
-        client.load_peers()
+    try:
+        if sync:
+            client.sync()
+        if load_peers:
+            client.load_peers()
+    except UnprovenKeyBundleError as err:
+        # One peer's key record does not keep the user out of the client.
+        print(f"Warning: {err}\n")
     print_client_connected(client)
     return client
 

@@ -327,11 +327,7 @@ class PeeringConnection(RouterConnection, ABC):
     # -- key bundles -----------------------------------------------------------
     @abstractmethod
     def publish_key_bundle(self, peer: str, bundle_json: str) -> None:
-        """Publish my public key bundle for ``peer``.
-
-        A backend may hold the bundle back until ``maybe_publish_key_bundle``
-        can publish it.
-        """
+        """Publish my public key bundle for ``peer``."""
 
     @abstractmethod
     def grant_key_bundle_read(self, peer: str) -> None:
@@ -339,7 +335,7 @@ class PeeringConnection(RouterConnection, ABC):
 
     @abstractmethod
     def maybe_publish_key_bundle(self) -> None:
-        """Publish my key bundle if its publication waits and may happen now."""
+        """Publish my key bundle, unless I published it already."""
 
     @abstractmethod
     def read_own_key_bundle(self, peer: str) -> str | None:
