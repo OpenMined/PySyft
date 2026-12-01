@@ -20,3 +20,8 @@ class SyftPeerNotReadyError(ValueError):
     def __reduce__(self):
         # BaseException rebuilds from self.args, which holds only the message.
         return (type(self), (self.peer_email, self.cause, self.remedy))
+
+
+class UnprovenKeyBundleError(ValueError):
+    """A peer published a key bundle that is not proven to be its own, so this
+    client does not keep it."""

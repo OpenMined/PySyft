@@ -5,8 +5,10 @@ from pathlib import Path
 
 import pytest
 
+from syft.sync import login
+from syft.sync.connections.connection_router import ConnectionRouter
 from syft.sync.encryption_policy import EncryptionPolicy
-from syft.sync.peers.exceptions import SyftPeerNotReadyError
+from syft.sync.peers.exceptions import SyftPeerNotReadyError, UnprovenKeyBundleError
 from syft.sync.peers.peer import Peer, PeerState
 from syft.sync.peers.peer_store import PeerStore, import_key_file
 from syft.sync.syftbox_manager import SyftboxManager
@@ -291,6 +293,90 @@ def test_encrypted_sync_down_ds():
         ds_manager.datasite_watcher_syncer.datasite_watcher_cache.get_cached_events()
     )
     assert len(cached) > 0
+
+
+UNPROVEN = "unproven@example.com"
+
+
+def refuse_bundle_of(peer_email: str, monkeypatch) -> None:
+    """Make each client fail the check of the key bundle of ``peer_email``."""
+    read_bundle = ConnectionRouter.read_peer_encryption_bundle
+
+    def read_bundle_unless_refused(router: ConnectionRouter, email: str) -> str | None:
+        if email == peer_email:
+            raise UnprovenKeyBundleError(f"The bundle of {peer_email} is not proven")
+        return read_bundle(router, email)
+
+    monkeypatch.setattr(
+        ConnectionRouter, "read_peer_encryption_bundle", read_bundle_unless_refused
+    )
+
+
+def ds_with_unproven_peer(monkeypatch) -> tuple[SyftboxManager, SyftboxManager]:
+    """An encrypted pair whose DO has events for the DS. The DS also asked
+    ``UNPROVEN`` to peer, and the bundle of ``UNPROVEN`` fails its check."""
+    ds_manager, do_manager = SyftboxManager.pair_with_mock_drive_service_connection(
+        encryption=True,
+    )
+    grant_job_inbox_access(do_manager, ds_manager.email)
+    ds_manager.load_peers()
+    ds_manager._send_file_change(
+        path_for_job(do_manager.email, ds_manager.email), "test data"
+    )
+    do_manager.sync()
+    ds_manager.add_peer(UNPROVEN, sync=False)
+    refuse_bundle_of(UNPROVEN, monkeypatch)
+    return ds_manager, do_manager
+
+
+def test_unproven_peer_bundle_does_not_stop_sync(monkeypatch):
+    ds_manager, _ = ds_with_unproven_peer(monkeypatch)
+
+    with pytest.raises(UnprovenKeyBundleError, match=UNPROVEN):
+        ds_manager.sync()
+
+    cached = (
+        ds_manager.datasite_watcher_syncer.datasite_watcher_cache.get_cached_events()
+    )
+    assert len(cached) > 0
+
+
+def test_login_with_unproven_peer_returns_client(monkeypatch, capsys):
+    ds_manager, _ = ds_with_unproven_peer(monkeypatch)
+
+    client = login._init_client_login(ds_manager, sync=True, load_peers=True)
+
+    assert client is ds_manager
+    assert UNPROVEN in capsys.readouterr().out
+
+
+def test_add_peer_with_unproven_bundle_finishes_peering(monkeypatch):
+    ds_manager, _ = SyftboxManager.pair_with_mock_drive_service_connection(
+        encryption=True,
+    )
+    refuse_bundle_of(UNPROVEN, monkeypatch)
+
+    with pytest.raises(UnprovenKeyBundleError, match=UNPROVEN):
+        ds_manager.add_peer(UNPROVEN, sync=False)
+
+    peer = ds_manager.peer_manager.get_cached_peer(UNPROVEN)
+    assert peer is not None and peer.state == PeerState.REQUESTED_BY_ME
+
+
+def test_background_error_surfaces_with_unproven_bundle(monkeypatch):
+    ds_manager, _ = ds_with_unproven_peer(monkeypatch)
+
+    def background_error(router: ConnectionRouter) -> None:
+        raise ConnectionError("The signaling session ended")
+
+    monkeypatch.setattr(
+        ConnectionRouter, "maybe_raise_background_errors", background_error
+    )
+
+    with pytest.raises(ConnectionError, match="signaling session ended") as raised:
+        ds_manager.sync()
+
+    assert isinstance(raised.value.__context__, UnprovenKeyBundleError)
 
 
 def test_no_encryption_backward_compat():

@@ -4,7 +4,12 @@
       "$email": {
         ".read": "auth != null && auth.token.email_verified == true",
         ".write": "auth != null && auth.token.email_verified == true && auth.token.email.toLowerCase().replace('.', ',') == $email",
-        ".validate": "newData.isString()"
+        ".validate": "newData.hasChildren(['bundle', 'pk_token', 'nonce_rnd', 'sig'])",
+        "bundle": { ".validate": "newData.isString()" },
+        "pk_token": { ".validate": "newData.isString()" },
+        "nonce_rnd": { ".validate": "newData.isString()" },
+        "sig": { ".validate": "newData.isString()" },
+        "$other": { ".validate": false }
       }
     },
     "info": {

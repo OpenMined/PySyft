@@ -4,6 +4,7 @@ Holds peers, encryption keys, and the encryption policy of this client.
 Shared between PeerManager and all ConnectionRouter instances.
 """
 
+import base64
 import json
 import os
 import tempfile
@@ -11,6 +12,7 @@ from pathlib import Path
 from typing import Any, List, Optional
 
 import syft_crypto_python as syc
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 from syft_migration import ProtocolSchema
 
@@ -30,6 +32,10 @@ PRIVATE_DIR_NAME = "private"
 CRYPTO_KEYS_FILENAME = "crypto_keys.json"
 # Settings every process on a datasite shares, next to the key file.
 SETTINGS_FILENAME = "syft_settings.json"
+
+# The Ed25519 key in the JWKS of the private keys whose public key is
+# identity_key_bytes of the public bundle.
+IDENTITY_KEY_JWK = "identity_key"
 
 # Format of the crypto key file. Raise it when the layout of the file changes.
 # A file of any other version is refused.
@@ -393,6 +399,15 @@ class PeerStore(BaseModel):
         did_doc = bundle.to_did_document(did)
         did_doc["identity"] = self.email
         return did_doc
+
+    def sign_with_identity_key(self, data: bytes) -> bytes:
+        """Return the Ed25519 signature of ``data`` by the identity key of this
+        client. Peers verify it with ``identity_key_bytes`` of the public
+        bundle."""
+        identity_jwk = self._ensure_private_keys().to_jwks()[IDENTITY_KEY_JWK]
+        # JWK values are base64url with no padding.
+        private_bytes = base64.urlsafe_b64decode(f"{identity_jwk['d']}==")
+        return Ed25519PrivateKey.from_private_bytes(private_bytes).sign(data)
 
     def set_peer_bundle(self, peer_email: str, bundle: dict) -> None:
         peer = self._ensure_peer(peer_email)

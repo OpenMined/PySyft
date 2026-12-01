@@ -1,16 +1,16 @@
-"""The parts of the Firebase client that need no Firebase: sign-in links and
-the session file."""
+"""The parts of the Firebase client that need no Firebase: the session file and
+the attestation file."""
 
 import stat
 
-import pytest
 
 from syft.sync.connections.webrtc.firebase import auth
 from syft.sync.connections.webrtc.firebase.auth import (
     FirebaseSession,
-    oob_code_of,
+    save_key_attestation,
     save_refresh_token,
 )
+from syft.sync.connections.webrtc.firebase.key_attestation import KeyAttestation
 from syft.sync.connections.webrtc.firebase.project import FirebaseProject
 from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
 
@@ -22,19 +22,6 @@ PROJECT = FirebaseProject.from_config(
     )
 )
 TOKEN_LIFETIME_SECONDS = 3600
-SIGN_IN_LINK = (
-    "https://syft-test.firebaseapp.com/__/auth/action?apiKey=key&mode=signIn"
-    "&oobCode=one-time-code&continueUrl=https://syft-test.firebaseapp.com&lang=en"
-)
-
-
-def test_oob_code_comes_from_pasted_link():
-    assert oob_code_of(f"  {SIGN_IN_LINK}\n") == "one-time-code"
-
-
-def test_link_without_oob_code_raises():
-    with pytest.raises(ValueError, match="oobCode"):
-        oob_code_of("https://syft-test.firebaseapp.com/?mode=signIn")
 
 
 def test_session_file_readable_only_by_user(tmp_path):
@@ -43,6 +30,15 @@ def test_session_file_readable_only_by_user(tmp_path):
     save_refresh_token(session_path, "refresh-token")
 
     assert stat.S_IMODE(session_path.stat().st_mode) == 0o600
+
+
+def test_attestation_file_readable_only_by_user(tmp_path):
+    attestation_path = tmp_path / "sessions" / "syft-test.attestation.json"
+    attestation = KeyAttestation({}, "pk-token", "nonce-rnd", "sig")
+
+    save_key_attestation(attestation_path, attestation)
+
+    assert stat.S_IMODE(attestation_path.stat().st_mode) == 0o600
 
 
 def test_session_gets_new_token_after_machine_sleeps(tmp_path, monkeypatch):

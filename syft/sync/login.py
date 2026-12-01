@@ -3,15 +3,22 @@ from pathlib import Path
 
 from syft.sync.config.config import settings
 from syft.sync.connections.webrtc.firebase.auth import (
-    firebase_session_path,
-    session_is_refused,
-    sign_in_with_emailed_link,
+    CONSENT_REDIRECT_URI,
+    ConsentAnswer,
+    create_google_consent,
+    has_working_sign_in,
+    sign_in_with_google,
 )
 from syft.sync.connections.webrtc.firebase.project import FirebaseProject
 from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
 from syft.sync.environments.environment import Environment
 from syft.sync.login_utils import handle_potential_version_mismatches_on_login
-from syft.sync.peers.peer_store import datasite_crypto_keys_path, import_key_file
+from syft.sync.peers.exceptions import UnprovenKeyBundleError
+from syft.sync.peers.peer_store import (
+    PeerStore,
+    datasite_crypto_keys_path,
+    import_key_file,
+)
 from syft.sync.syftbox_manager import SyftboxManager, SyftboxManagerConfig
 from syft.sync.utils.print_utils import (
     print_client_connected,
@@ -43,6 +50,9 @@ def _init_client_login(
     still needs a repair. The repair is lazy: the client adopts a Drive folder
     when it first looks that folder up, and a cache resets when it is read. A
     sync does all of that at once, so this function reports whether one runs.
+
+    A peer whose key bundle is not proven to be its own gets a printed warning,
+    and the login returns the client all the same.
     """
     _verify_token_matches_email(client)
     print_client_connecting(client.email)
@@ -67,10 +77,14 @@ def _init_client_login(
                 "first sync. Call client.sync() to do it now.\n"
             )
 
-    if sync:
-        client.sync()
-    if load_peers:
-        client.load_peers()
+    try:
+        if sync:
+            client.sync()
+        if load_peers:
+            client.load_peers()
+    except UnprovenKeyBundleError as err:
+        # One peer's key record does not keep the user out of the client.
+        print(f"Warning: {err}\n")
     print_client_connected(client)
     return client
 
@@ -156,22 +170,37 @@ def _webrtc_config_from_settings() -> WebRTCConfig:
 
 
 def _maybe_sign_in_to_firebase(target: LoginTarget, syftbox_folder: Path) -> None:
-    """Sign in to the Firebase project of a WebRTC login with an emailed link,
-    if this machine has no session for it, or Firebase refuses the saved one."""
+    """Sign in to the Firebase project of a WebRTC login with Google, unless
+    this machine has a sign-in that still works.
+
+    The Google ID token of the sign-in proves the key bundle of the user, so the
+    key file is loaded, or created, first.
+    """
     if target.webrtc is None:
         return
     project = FirebaseProject.from_config(target.webrtc)
-    session_path = firebase_session_path(syftbox_folder, project.project_id)
-    if session_path.exists() and session_is_refused(project, session_path):
-        session_path.unlink()
-    if not session_path.exists():
-        sign_in_with_emailed_link(
-            project, target.email, session_path, lambda: _ask_sign_in_link(target.email)
+    keys_path = datasite_crypto_keys_path(syftbox_folder, target.email)
+    store = PeerStore.create(target.email, keys_path)
+    if not has_working_sign_in(project, store, syftbox_folder):
+        sign_in_with_google(
+            project,
+            store,
+            syftbox_folder,
+            lambda nonce: _ask_google_consent(project, target.email, nonce),
         )
 
 
-def _ask_sign_in_link(email: str) -> str:
-    return input(f"We sent a sign-in link to {email}. Paste the link here: ")
+def _ask_google_consent(
+    project: FirebaseProject, email: str, nonce: str
+) -> ConsentAnswer:
+    consent = create_google_consent(project, email, nonce)
+    print(
+        f"Sign in with the Google account of {email}:\n\n  {consent.url}\n\n"
+        f"Google then sends the browser to a page at {CONSENT_REDIRECT_URI} that "
+        "does not load."
+    )
+    redirect_url = input("Paste the address of that page here: ").strip()
+    return ConsentAnswer(redirect_url, consent.session_id)
 
 
 def _import_key_file(

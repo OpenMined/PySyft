@@ -1,7 +1,10 @@
 """The Firebase emulators for the tests of WebRTC mode, and users signed in to
-them. The emulators need npx and Java 21 or later."""
+them. The emulators need npx and Java 21 or later.
 
-import json
+The Auth emulator takes any Google ID token, so ``GOOGLE``, a stand-in for
+Google, signs the ID token of each sign-in.
+"""
+
 import os
 import signal
 import socket
@@ -14,10 +17,11 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from syft.sync.connections.webrtc.firebase.auth import (
+    ConsentAnswer,
     FirebaseSession,
     firebase_session_path,
     load_refresh_token,
-    sign_in_with_emailed_link,
+    sign_in_with_google,
 )
 from syft.sync.connections.webrtc.firebase.database import (
     RealtimeDatabase,
@@ -33,6 +37,8 @@ from syft.sync.connections.webrtc.firebase.project import (
 )
 from syft.sync.connections.webrtc.firebase.turn import no_ice_servers
 from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
+from syft.sync.peers.peer_store import PeerStore, datasite_crypto_keys_path
+from tests.unit.webrtc.fake_google import FakeGoogle
 
 # A project id that starts with "demo-" needs no real project and no login.
 PROJECT_ID = "demo-syft"
@@ -52,6 +58,7 @@ EMULATOR_CONFIG = WebRTCConfig(
     firebase_emulator_host=EMULATOR_HOST,
 )
 EMULATOR_PROJECT = FirebaseProject.from_config(EMULATOR_CONFIG)
+GOOGLE = FakeGoogle()
 
 
 @contextmanager
@@ -130,28 +137,26 @@ def clear_emulators() -> None:
     urllib.request.urlopen(request).close()
 
 
-def emailed_link(email: str) -> str:
-    """Return the last sign-in link that the Auth emulator sent to ``email``."""
-    with urllib.request.urlopen(
-        f"{AUTH_EMULATOR}/{EMULATOR_PROJECT_PATH}/oobCodes"
-    ) as reply:
-        codes = json.load(reply)["oobCodes"]
-    links = [
-        code["oobLink"]
-        for code in codes
-        if code["email"].lower() == email.lower()
-        and code["requestType"] == "EMAIL_SIGNIN"
-    ]
-    return links[-1]
+def google_consent(email: str, nonce: str) -> ConsentAnswer:
+    """The answer to a Google consent of ``email`` on the emulators: the
+    redirect address holds an ID token of ``GOOGLE``."""
+    id_token = GOOGLE.id_token(email, nonce)
+    return ConsentAnswer(
+        f"http://localhost#id_token={id_token}&providerId=google.com", ""
+    )
 
 
 def sign_in(email: str, syftbox_folder: Path) -> FirebaseSession:
-    """Sign ``email`` in to the emulators, and save its session in
-    ``syftbox_folder``."""
-    session_path = firebase_session_path(syftbox_folder, PROJECT_ID)
-    sign_in_with_emailed_link(
-        EMULATOR_PROJECT, email, session_path, lambda: emailed_link(email)
+    """Sign ``email`` in to the emulators with the keys in ``syftbox_folder``,
+    and save its session and key attestation there."""
+    store = PeerStore.create(email, datasite_crypto_keys_path(syftbox_folder, email))
+    sign_in_with_google(
+        EMULATOR_PROJECT,
+        store,
+        syftbox_folder,
+        lambda nonce: google_consent(email, nonce),
     )
+    session_path = firebase_session_path(syftbox_folder, PROJECT_ID)
     return FirebaseSession(
         EMULATOR_PROJECT, session_path, load_refresh_token(session_path)
     )

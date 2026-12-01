@@ -4,13 +4,20 @@ In WebRTC mode, syft clients send their messages peer to peer. To find each
 other, they use a Firebase project:
 
 - The Realtime Database holds the peer requests, the list of peers that each
-  user accepts (`acl/`), the key bundles, the peer info, and the signals: a
+  user accepts (`acl/`), the key records, the peer info, and the signals: a
   hello when a client comes online, and the offers and answers of WebRTC.
   Each client reads its own signals as one stream. `database.rules.json`
   controls who reads and writes each path: a client can send signals only to
   a user who accepted it.
-- Firebase Authentication proves the email of each user, with a sign-in link
-  that it sends to the email. A user needs no Google account.
+- Firebase Authentication signs each user in with Google. Google signs an ID
+  token whose nonce commits to the key bundle of the user. The key record of
+  a user holds the bundle and the pk_token: that ID token with a GQ signature
+  in place of Google's. Before a peer uses the bundle, it checks that the
+  bundle belongs to the email. Even the admins of the project cannot swap a
+  bundle (OpenPubkey).
+- The GQ signature proves that Google signed the token, but Firebase does not
+  accept a pk_token as a sign-in. So a client publishes its key record at
+  once.
 - The Cloud Function `turn_credentials` gives signed-in users TURN
   credentials from Cloudflare that work for 4 hours. TURN relays the traffic
   of two peers that cannot connect directly.
@@ -29,9 +36,16 @@ Python 3.12 with `uv`.
    project. Upgrade it to the Blaze plan, because Cloud Functions need it.
 2. Create a Realtime Database in `us-central1`, in locked mode. The deploy
    below replaces its rules.
-3. In Authentication, open "Sign-in method". Turn on "Email/Password", and
-   in it "Email link (passwordless sign-in)". The console asks for more steps
-   for apps; syft needs none of them.
+3. Set up the sign-in with Google:
+   - In Authentication, open "Sign-in method". Add the "Google" provider,
+     turn it on, select the support email, and save.
+   - In the [Google Cloud console](https://console.cloud.google.com), open
+     "APIs & Services", then "Credentials". Open the OAuth client "Web client
+     (auto created by Google Service)". Add `http://localhost` to its
+     "Authorized redirect URIs", and save.
+   - In "Google Auth Platform", open "Audience". If the publishing status is
+     "Testing", publish the app, so that each Google account can sign in. The
+     scopes `openid` and `email` need no verification.
 4. In the Cloudflare dashboard, create a Realtime TURN key. Keep its token ID
    and its API token.
 5. In this folder, install the function's dependencies, store the Cloudflare
@@ -69,17 +83,26 @@ import syft as sy
 client = sy.login_do(email, webrtc=True)
 ```
 
-The first login on a machine sends a sign-in link to the email. Copy the
-link from the email, and paste it into the notebook. syft saves the session,
-so the next login asks nothing.
+The first login on a machine shows the address of a Google consent page.
+Open it, and sign in with the Google account of the email. Google then sends
+the browser to a page at `http://localhost` that does not load. Paste the
+address of that page into the notebook. syft saves the session, so the next
+login asks nothing.
+
+Peers check a key record with the keys that Google lists. When Google no
+longer lists the key that signed the pk_token, new peers cannot check the
+record until the user logs in again. That login asks for a new consent. A
+client that runs for weeks with no login keeps the old record.
 
 ## Run on the emulators
 
-For development and tests, the Firebase emulators replace the project:
+For tests, the Firebase emulators replace the project:
 
 ```bash
 npx firebase-tools@15.35.0 emulators:start --only auth,database --project demo-syft
 ```
+
+A `WebRTCConfig` with `firebase_emulator_host` points a client at them:
 
 ```python
 from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
@@ -89,8 +112,12 @@ webrtc = WebRTCConfig(
     firebase_api_key="any-key",
     firebase_emulator_host="127.0.0.1",
 )
-client = sy.login_do(email, webrtc=webrtc)
 ```
+
+The Auth emulator shows no Google consent page, and a login checks each
+pk_token with the keys that Google lists. So only the tests sign in on the
+emulators: `sign_in` in `tests/integration/webrtc/firebase_emulators.py` uses
+a stand-in for Google, and the tests check pk_tokens with its key.
 
 The emulators run no Cloud Function, so clients get no ICE servers. Peers on
 one machine need none. The emulators need Java 21 or later.

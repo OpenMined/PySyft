@@ -334,12 +334,21 @@ class PeeringConnection(RouterConnection, ABC):
         """Let ``peer`` read the key bundles I publish."""
 
     @abstractmethod
+    def maybe_publish_key_bundle(self) -> None:
+        """Publish my key bundle, unless I published it already."""
+
+    @abstractmethod
     def read_own_key_bundle(self, peer: str) -> str | None:
         """The key bundle I published for ``peer``, or None."""
 
     @abstractmethod
     def read_peer_key_bundle(self, peer: str) -> str | None:
-        """The key bundle ``peer`` published for me, or None."""
+        """The key bundle ``peer`` published for me, or None.
+
+        Raises:
+            UnprovenKeyBundleError: the bundle is not proven to be the one of
+                ``peer``.
+        """
 
     # -- version documents -----------------------------------------------------
     @abstractmethod
