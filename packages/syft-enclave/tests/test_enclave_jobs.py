@@ -279,7 +279,7 @@ def test_enclave_full_job_flow(encryption):
         code_path,
         "test_job",
         datasets={do1.email: ["dataset1"], do2.email: ["dataset2"]},
-        share_results_with_do=True,
+        share_outputs_with_owners=True,
     )
 
     # Enclave receives and distributes
@@ -331,7 +331,7 @@ def test__only_one_of_two_data_owners_sees_job_result_when_submitting():
 
     Mirrors ``notebooks/enclave/gemma/1. enclave_gemma_inmem_restrict_v2.ipynb``,
     where a data owner both submits and gets the result while the co-owner only
-    gets it when named in ``datasets`` with ``share_results_with_do=True``.
+    gets it when named in ``datasets`` with ``share_outputs_with_owners=True``.
     """
     enclave, do1, do2, ds = SyftEnclaveClient.quad_with_mock_drive_service_connection(
         use_in_memory_cache=False,
@@ -361,7 +361,6 @@ def test__only_one_of_two_data_owners_sees_job_result_when_submitting():
         code_path,
         "test_job",
         datasets={do1.email: ["dataset1"]},
-        share_results_with_do=False,
     )
 
     # Enclave receives and distributes to both data owners for approval.
@@ -396,9 +395,10 @@ def test__only_one_of_two_data_owners_sees_job_result_when_submitting():
         result = json.loads(f.read())
     assert result["status"] == "ok"
 
-    # do2 approved the job but never received the result.
+    # do2 never received the result, but it reads the job state.
     do2_job = do2.jobs["test_job"]
     assert len(do2_job.output_paths) == 0
+    assert do2_job.status == "done"
 
 
 def _job_distributed_to_both_data_owners():
@@ -496,6 +496,29 @@ def test_missing_or_foreign_approval_file_does_not_count(spoil):
     assert enclave.jobs["test_job"].status == "pending"
 
 
+def test_run_jobs_waits_for_every_data_owner():
+    """``run_jobs`` starts a job only once every configured data owner approved
+    it. No other party can write the state or owner record that start a run."""
+    enclave, do1, do2 = _job_distributed_to_both_data_owners()
+    job = enclave.jobs["test_job"]
+    datasite = enclave._rds.syftbox_folder / enclave.email
+    syncer = enclave._rds.sync_engine.datasite_owner_syncer
+    for name in ("state.yaml", "owner_record.json"):
+        path = str((job.job_review_path / name).relative_to(datasite))
+        for party in (do1.email, do2.email, job.submitted_by):
+            assert not syncer.check_write_permission(party, path)
+
+    do1.approve_job(do1.jobs["test_job"])
+    enclave.sync()
+    enclave.run_jobs()
+    assert enclave.jobs["test_job"].status == "pending"
+
+    do2.approve_job(do2.jobs["test_job"])
+    enclave.sync()
+    enclave.run_jobs()
+    assert enclave.jobs["test_job"].status == "done"
+
+
 def test_rejection_rejects_job_and_withdraws_approval():
     enclave, do1, do2 = _job_distributed_to_both_data_owners()
     do1.approve_job(do1.jobs["test_job"])
@@ -588,7 +611,7 @@ def test_parties_run_concurrently_and_meet_through_waits(monkeypatch):
             create_tmp_code_file(make_job_code(do1.email, do2.email)),
             "test_job",
             datasets={do1.email: ["dataset1"], do2.email: ["dataset2"]},
-            share_results_with_do=True,
+            share_outputs_with_owners=True,
         )
         results[ds.email] = ds.wait_until_has_job(
             "test_job", status="done", where=lambda j: bool(j.output_paths), **wait
