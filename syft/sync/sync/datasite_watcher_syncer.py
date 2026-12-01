@@ -75,7 +75,7 @@ class DatasiteWatcherSyncer(BaseModelCallbackMixin):
         for recipient in self.send_queue.recipients():
             for msg_id in self.send_queue.msg_ids(recipient):
                 entry = self.send_queue.read_entry(recipient, msg_id)
-                self._record_proposed_hashes(entry.message)
+                self._record_local_hashes(entry.message)
 
     def get_proposed_file_change_object(
         self,
@@ -165,10 +165,10 @@ class DatasiteWatcherSyncer(BaseModelCallbackMixin):
             )
             self.send_queue.add(recipient, message)
             # The next change to a path builds on this one, sent or not.
-            self._record_proposed_hashes(message)
+            self._record_local_hashes(message)
         return list(changes_by_recipient)
 
-    def _record_proposed_hashes(self, message: ProposedFileChangesMessage) -> None:
+    def _record_local_hashes(self, message: ProposedFileChangesMessage) -> None:
         hashes = self.datasite_watcher_cache.file_hashes
         for fc in message.proposed_file_changes:
             path_key = Path(fc.datasite_email) / fc.path_in_datasite
