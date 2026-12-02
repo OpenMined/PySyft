@@ -191,9 +191,9 @@ def test_binary_file_restored_from_checkpoint(tmp_path, monkeypatch):
     assert restored.read_bytes() == b"\x00\xff"
 
 
-def test_restore_writes_files_where_events_write(tmp_path, monkeypatch):
-    """The DO's events may spell its email in another case than the DS's peer
-    entry does. A restored file goes where the live event put it."""
+def test_restore_writes_files_in_lowercase_folder(tmp_path, monkeypatch):
+    """The DO's events may spell its email in another case. The live event and
+    the restore both write the file in the folder of the lowercase email."""
     monkeypatch.setattr(datasite_watcher_cache, "DEFAULT_CHECKPOINT_EVENT_THRESHOLD", 1)
     ds_manager, do_manager = _pair_on_disk()
     event = get_mock_event(f"{do_manager.email.upper()}/result.txt")
@@ -202,7 +202,7 @@ def test_restore_writes_files_where_events_write(tmp_path, monkeypatch):
 
     restarted = _restart_on_empty_folder(ds_manager, tmp_path)
 
-    assert (restarted.syftbox_folder / event.path_in_syftbox).exists()
+    assert (restarted.syftbox_folder / do_manager.email / "result.txt").exists()
 
 
 def test_do_state_saved_under_email_without_case(monkeypatch):

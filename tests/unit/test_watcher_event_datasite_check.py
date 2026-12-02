@@ -103,12 +103,12 @@ def test_deletion_aimed_at_victim_datasite_is_dropped():
     assert _has(cache, f"{VICTIM}/keep.txt")
 
 
-def test_email_comparison_ignores_case():
+def test_event_with_uppercase_email_lands_in_lowercase_folder():
     cache = _cache()
     cache.apply_event_message(
         FileChangeEventsMessage(events=[_event(PEER.upper(), "file.txt")]), PEER
     )
-    assert _has(cache, f"{PEER.upper()}/file.txt")
+    assert _has(cache, f"{PEER}/file.txt")
 
 
 def test_saved_message_holds_only_accepted_events():

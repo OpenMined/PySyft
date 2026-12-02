@@ -8,8 +8,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, List, Optional, cast
 
-from pydantic import BaseModel, ConfigDict, PrivateAttr
+from pydantic import BaseModel, ConfigDict, PrivateAttr, field_validator
 
+from syft.sync.utils.syftbox_utils import lowercase_email
 from syft.sync.callback_mixin import BaseModelCallbackMixin
 from syft.sync.checkpoints.checkpoint import DEFAULT_CHECKPOINT_EVENT_THRESHOLD
 from syft.sync.connections.connection_router import ConnectionRouter
@@ -128,6 +129,13 @@ def default_collection_variants(
     return [layout.variant for layout in spec.layouts]
 
 
+def _peer_email_of(email_or_peer: str | Peer) -> str:
+    """The email of ``email_or_peer``, in lowercase as a typed email may not be."""
+    if isinstance(email_or_peer, Peer):
+        return email_or_peer.email
+    return lowercase_email(email_or_peer)
+
+
 class SyftboxManagerConfig(BaseModel):
     email: str
     syftbox_folder: Path
@@ -148,6 +156,11 @@ class SyftboxManagerConfig(BaseModel):
     peer_manager_config: PeerManagerConfig
 
     datasite_watcher_syncer_config: DatasiteWatcherSyncerConfig
+
+    @field_validator("email")
+    @classmethod
+    def _lowercase_email(cls, email: str) -> str:
+        return lowercase_email(email)
 
     @classmethod
     def for_colab(
@@ -173,6 +186,7 @@ class SyftboxManagerConfig(BaseModel):
         if collection_specs is None:
             collection_specs = []
 
+        email = lowercase_email(email)
         syftbox_folder = get_colab_default_syftbox_folder(email)
         use_in_memory_cache = False
         collections_folder = default_collections_folder(
@@ -256,6 +270,7 @@ class SyftboxManagerConfig(BaseModel):
         if collection_specs is None:
             collection_specs = []
 
+        email = lowercase_email(email)
         syftbox_folder = get_jupyter_default_syftbox_folder(email)
         collections_folder = default_collections_folder(
             syftbox_folder, email, collection_specs
@@ -335,7 +350,7 @@ class SyftboxManagerConfig(BaseModel):
             collection_specs = []
 
         syftbox_folder = syftbox_folder or random_syftbox_folder_for_testing()
-        email = email or random_email()
+        email = lowercase_email(email or random_email())
         collections_folder = default_collections_folder(
             syftbox_folder, email, collection_specs
         )
@@ -410,7 +425,7 @@ class SyftboxManagerConfig(BaseModel):
             collection_specs = []
 
         syftbox_folder = syftbox_folder or random_syftbox_folder_for_testing()
-        email = email or random_email()
+        email = lowercase_email(email or random_email())
         collections_folder = default_collections_folder(
             syftbox_folder, email, collection_specs
         )
@@ -994,6 +1009,7 @@ class SyftboxManager(BaseModelCallbackMixin):
     ):
         """Add a peer. Delegates to PeerManager, then sets up the watcher state
         of each new syncable peer."""
+        peer_email = lowercase_email(peer_email)
         self.peer_manager.add_peer(peer_email, force=force, verbose=verbose)
         if self._persists_watcher_state():
             self._init_new_watcher_peer_states()
@@ -1177,10 +1193,11 @@ class SyftboxManager(BaseModelCallbackMixin):
         peer_must_exist: bool = True,
     ):
         """Approve a pending peer request. Delegates to PeerManager."""
+        peer_email = _peer_email_of(email_or_peer)
         self.peer_manager.approve_peer_request(
-            email_or_peer, verbose=verbose, peer_must_exist=peer_must_exist
+            peer_email, verbose=verbose, peer_must_exist=peer_must_exist
         )
-        self._post_approve_peer_do(email_or_peer)
+        self._post_approve_peer_do(peer_email)
 
     def _post_approve_peer_do(self, email_or_peer: str | Peer):
         peer_email = (
@@ -1198,11 +1215,9 @@ class SyftboxManager(BaseModelCallbackMixin):
         The DO resets the peer's delivery view, so a later approval sends the
         peer every file it may read, and deletes the files it may no longer have.
         """
-        self.peer_manager.reject_peer_request(email_or_peer)
+        peer_email = _peer_email_of(email_or_peer)
+        self.peer_manager.reject_peer_request(peer_email)
         if self.has_do_role:
-            peer_email = (
-                email_or_peer if isinstance(email_or_peer, str) else email_or_peer.email
-            )
             self.datasite_owner_syncer.event_cache.delivery_tracker.reset(peer_email)
 
     def validate_peer(self, peer_email: str) -> Peer:

@@ -29,7 +29,10 @@ from syft.sync.events.file_change_event import (
     FileChangeEventsMessage,
     FileChangeEventsMessageFileName,
 )
-from syft.sync.messages.proposed_filechange import ProposedFileChangesMessage
+from syft.sync.messages.proposed_filechange import (
+    ProposedFileChange,
+    ProposedFileChangesMessage,
+)
 from syft.sync.peers.exceptions import SyftPeerNotReadyError
 from syft.sync.connections.types import RawMessage
 from syft.sync.sync.caches.datasite_owner_cache import (
@@ -132,13 +135,6 @@ def _later_timestamp(current: float | None, candidate: float | None) -> float | 
     if current is None or candidate > current:
         return candidate
     return current
-
-
-def same_email(left: str | None, right: str | None) -> bool:
-    """True if both name the same address. A mail address has no case."""
-    if left is None or right is None:
-        return False
-    return left.casefold() == right.casefold()
 
 
 class DatasiteOwnerSyncerConfig(BaseModel):
@@ -813,7 +809,7 @@ class DatasiteOwnerSyncer(BaseModelCallbackMixin):
         # there that disagrees is a spoof attempt.
         sender_email = received.sender
         try:
-            if same_email(message.sender_email, sender_email):
+            if message.sender_email == sender_email:
                 self.handle_proposed_filechange_events_message(sender_email, message)
             else:
                 logger.warning(
@@ -828,6 +824,27 @@ class DatasiteOwnerSyncer(BaseModelCallbackMixin):
             )
             return False
 
+    def _change_allowed(
+        self,
+        sender_email: str,
+        change: ProposedFileChange,
+        collections_rel: Path | None,
+    ) -> bool:
+        """Whether ``sender_email`` may make ``change``: it changes a syncable
+        path in this datasite that the sender may write. A change to another
+        datasite is refused with a warning, because a peer may only propose
+        changes to the datasite whose inbox it writes to."""
+        if change.datasite_email != self.email:
+            logger.warning(
+                f"Dropped a proposed change from {sender_email} to "
+                f"{change.datasite_email}/{change.path_in_datasite}: it is not "
+                f"for {self.email}."
+            )
+            return False
+        path = str(change.path_in_datasite)
+        syncable = is_normal_syncable_path(path, collections_path=collections_rel)
+        return syncable and self.check_write_permission(sender_email, path)
+
     def check_write_permission(self, sender_email: str, path: str) -> bool:
         """Check if sender has write access to the given path."""
         self.perm_context._reload()
@@ -840,10 +857,7 @@ class DatasiteOwnerSyncer(BaseModelCallbackMixin):
         allowed_changes = [
             change
             for change in proposed_events_message.proposed_file_changes
-            if is_normal_syncable_path(
-                str(change.path_in_datasite), collections_path=collections_rel
-            )
-            and self.check_write_permission(sender_email, str(change.path_in_datasite))
+            if self._change_allowed(sender_email, change, collections_rel)
         ]
 
         if not allowed_changes:

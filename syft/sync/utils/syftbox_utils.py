@@ -10,6 +10,12 @@ from pathlib import Path
 from syft.sync.environments.environment import Environment
 
 
+def lowercase_email(email: str) -> str:
+    """``email`` in lowercase. An address has no case, so every email is
+    stored and compared this way."""
+    return email.lower()
+
+
 def check_env() -> Environment:
     import os
 

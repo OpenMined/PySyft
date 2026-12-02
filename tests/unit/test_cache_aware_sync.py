@@ -360,29 +360,3 @@ def test_ds_sync_passes_over_unreadable_message():
         warnings.simplefilter("always")
         ds_manager.sync()
     assert not [w for w in caught if unreadable.as_string() in str(w.message)]
-
-
-def test_restored_bookmark_found_for_peer_email_in_other_case(monkeypatch):
-    ds_manager, do_manager = SyftboxManager.pair_with_mock_drive_service_connection(
-        use_in_memory_cache=False
-    )
-    [message] = get_mock_events_messages(1, datasite_email=do_manager.email)
-    do_manager._connection_router.owner_write_event_messages_to_outbox(
-        ds_manager.email, message
-    )
-    ds_manager.sync()
-
-    restarted = ds_manager._copy()
-    restarted.load_peers()
-    cache = restarted.datasite_watcher_syncer.datasite_watcher_cache
-    p2p = cache.connection_router.connections.p2p_con
-    original_receive = p2p.receive
-    afters = []
-
-    def capture_after(*args, **kwargs):
-        afters.append(kwargs.get("after"))
-        return original_receive(*args, **kwargs)
-
-    monkeypatch.setattr(p2p, "receive", capture_after)
-    cache.sync_down(do_manager.email.upper())
-    assert afters == [_msg_id(message)]

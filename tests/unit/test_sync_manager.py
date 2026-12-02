@@ -190,7 +190,7 @@ def test_sync_existing_inbox_state_do():
         ds_manager.email
     )
     proposed_events_messages = get_mock_proposed_events_messages(
-        2, email=ds_manager.email
+        2, email=ds_manager.email, datasite_email=do_manager.email
     )
     for message in proposed_events_messages:
         ds_manager._connection_router.watcher_send_proposed_file_changes_message(

@@ -14,8 +14,9 @@ Flow:
 
 from typing import List
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
+from syft.sync.utils.syftbox_utils import lowercase_email
 from syft.sync.events.file_change_event import (
     FileChangeEvent,
     FileChangeEventsMessage,
@@ -64,6 +65,11 @@ class RollingState(BaseModel):
     # The ids of the events messages that a DS received from this owner. The
     # owner's own rolling state keeps none.
     received_msg_ids: List[str] = Field(default_factory=list)
+
+    @field_validator("email")
+    @classmethod
+    def _lowercase_email(cls, email: str) -> str:
+        return lowercase_email(email)
 
     @property
     def filename(self) -> str:

@@ -15,8 +15,9 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from syft.sync.utils.syftbox_utils import lowercase_email
 from syft.sync.utils.file_content import content_bytes
 from syft.sync.utils.syftbox_utils import (
     compress_data,
@@ -91,6 +92,11 @@ class Checkpoint(BaseModel):
     email: str
     last_event_timestamp: float | None = None  # Timestamp of last event included
     files: List[CheckpointFile] = []
+
+    @field_validator("email")
+    @classmethod
+    def _lowercase_email(cls, email: str) -> str:
+        return lowercase_email(email)
 
     @property
     def filename(self) -> str:
@@ -218,6 +224,11 @@ class IncrementalCheckpoint(BaseModel):
     email: str
     sequence_number: int  # 1, 2, 3, ... (which checkpoint this is)
     events: List["FileChangeEvent"] = Field(default_factory=list)
+
+    @field_validator("email")
+    @classmethod
+    def _lowercase_email(cls, email: str) -> str:
+        return lowercase_email(email)
 
     @property
     def filename(self) -> str:

@@ -4,10 +4,17 @@ from pathlib import Path
 import json
 import uuid
 import time
-from pydantic import Field, model_validator, field_serializer, computed_field
+from pydantic import (
+    Field,
+    model_validator,
+    field_serializer,
+    field_validator,
+    computed_field,
+)
 from pydantic.main import BaseModel
 from syft_migration import MigratableObject
 
+from syft.sync.utils.syftbox_utils import lowercase_email
 from syft.migrations import client_registry, load_current
 from syft.sync.utils.syftbox_utils import compress_data, uncompress_data
 from syft.sync.utils.syftbox_utils import create_event_timestamp
@@ -35,6 +42,11 @@ class ProposedFileChangeV0(BaseModel):
     )
     datasite_email: str
     is_deleted: bool = False
+
+    @field_validator("datasite_email")
+    @classmethod
+    def _lowercase_email(cls, email: str) -> str:
+        return lowercase_email(email)
 
     @computed_field
     @property
@@ -99,6 +111,11 @@ class ProposedFileChangesMessageV0(MigratableObject, registry=client_registry):
     # Platform-specific ID (e.g., Google Drive file ID) - set when retrieving message
     # Used to avoid re-querying the platform when removing the message
     platform_id: str | None = Field(default=None, exclude=True)
+
+    @field_validator("sender_email")
+    @classmethod
+    def _lowercase_email(cls, email: str) -> str:
+        return lowercase_email(email)
 
     @classmethod
     def from_compressed_data(cls, data: bytes) -> "ProposedFileChangesMessage":

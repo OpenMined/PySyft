@@ -31,19 +31,15 @@ logger = logging.getLogger(__name__)
 def _is_within_peer_datasite(event: FileChangeEvent, peer_email: str) -> bool:
     """Whether ``event`` targets a file under ``<syftbox>/<peer_email>/``.
 
-    The email is compared without case, as elsewhere. The path must stay
-    inside the mirror: the file connection only guards the syftbox root, so a
-    ``..`` segment could still reach another datasite's folder.
+    Both emails are lowercase from the moment they are parsed, so they compare
+    exactly. The path must stay inside the mirror: the file connection only
+    guards the syftbox root, so a ``..`` segment could still reach another
+    datasite's folder.
     """
-    if event.datasite_email.casefold() != peer_email.casefold():
+    if event.datasite_email != peer_email:
         return False
     path = event.path_in_datasite
     return not path.is_absolute() and ".." not in path.parts
-
-
-def _peer_key(email: str) -> str:
-    """``email`` without case, as peers' emails are compared elsewhere."""
-    return email.casefold()
 
 
 def _sent_at(msg_id: str) -> float:
@@ -57,6 +53,7 @@ def _events_within_peer_datasite(
     """The events of ``events`` that target ``peer_email``'s datasite; log the rest."""
     accepted = []
     for event in events:
+        # The event's own datasite_email comes from the peer, so check it.
         if _is_within_peer_datasite(event, peer_email):
             accepted.append(event)
         else:
@@ -102,16 +99,15 @@ class DataSiteWatcherCache(BaseModel):
     last_sync: datetime | None = None
     seconds_before_syncing_down: int = SECONDS_BEFORE_SYNCING_DOWN
     peers: List[str] = []
-    # The msg_id of the newest events message received from each peer, keyed
-    # by ``_peer_key``.
+    # The msg_id of the newest events message received from each peer.
     last_msg_id_per_peer: Dict[str, str] = {}
-    # The msg_ids of the events messages received from each peer, keyed by
-    # ``_peer_key``. The connection lists back a bit before the last one for
-    # late messages, and skips these.
+    # The msg_ids of the events messages received from each peer. The
+    # connection lists back a bit before the last one for late messages, and
+    # skips these.
     received_msg_ids_per_peer: Dict[str, Set[str]] = {}
     # Whether the state received from each peer is saved in the DS's storage.
     persist_watcher_state: bool
-    # The changes from each peer since its checkpoint, keyed by ``_peer_key``.
+    # The changes from each peer since its checkpoint.
     # The received ids stay in ``received_msg_ids_per_peer``; a saved copy
     # carries them.
     rolling_state_per_peer: Dict[str, RollingState] = {}
@@ -229,11 +225,12 @@ class DataSiteWatcherCache(BaseModel):
 
         A cache that saves its state saves the state of ``peer_email`` before
         it marks the messages processed."""
-        key = _peer_key(peer_email)
         received = self.connection_router.watcher_receive_events_messages(
             peer_email,
-            after=self.last_msg_id_per_peer.get(key),
-            already_received=self.received_msg_ids_per_peer.get(key, frozenset()),
+            after=self.last_msg_id_per_peer.get(peer_email),
+            already_received=self.received_msg_ids_per_peer.get(
+                peer_email, frozenset()
+            ),
         )
         event_count = 0
         for raw, event_message in received:
@@ -251,11 +248,10 @@ class DataSiteWatcherCache(BaseModel):
     def _record_received(self, peer_email: str, msg_id: str) -> None:
         """Remember ``msg_id``, and make it ``peer_email``'s last message when
         it is newer. A message that landed late is older than the last one."""
-        key = _peer_key(peer_email)
-        self.received_msg_ids_per_peer.setdefault(key, set()).add(msg_id)
-        last = self.last_msg_id_per_peer.get(key)
-        if last is None or _sent_at(msg_id) > _sent_at(last):
-            self.last_msg_id_per_peer[key] = msg_id
+        self.received_msg_ids_per_peer.setdefault(peer_email, set()).add(msg_id)
+        last_msg_id = self.last_msg_id_per_peer.get(peer_email)
+        if last_msg_id is None or _sent_at(msg_id) > _sent_at(last_msg_id):
+            self.last_msg_id_per_peer[peer_email] = msg_id
 
     def apply_event_message(
         self, event_message: FileChangeEventsMessage, peer_email: str
@@ -271,6 +267,7 @@ class DataSiteWatcherCache(BaseModel):
         The record of the message and the saved state of ``peer_email`` hold
         only the accepted events, so a restore never writes a dropped event.
         """
+        # Trusted: this DS owns the outbox folder and only peer_email can write to it.
         accepted = _events_within_peer_datasite(event_message.events, peer_email)
         saved = event_message.model_copy(update={"events": accepted})
         self.events_connection.write_file(saved.message_filepath.as_string(), saved)
@@ -323,7 +320,7 @@ class DataSiteWatcherCache(BaseModel):
 
     def has_peer_state(self, peer_email: str) -> bool:
         """Whether ``init_peer_states`` set up the state of ``peer_email``."""
-        return _peer_key(peer_email) in self.rolling_state_per_peer
+        return peer_email in self.rolling_state_per_peer
 
     def init_peer_states(self, peer_emails: list[str]) -> None:
         """Set up the state of each of ``peer_emails``: restore the files, their
@@ -331,44 +328,45 @@ class DataSiteWatcherCache(BaseModel):
         state. A Colab runtime reset loses the local copy.
 
         The saved state is listed once, so a peer without it costs no further
-        API call. The state of a peer is saved under its ``_peer_key``, so two
-        spellings of one email share it. The checkpoint goes first, because
-        the rolling state holds the changes after it.
+        API call. The checkpoint goes first, because the rolling state holds
+        the changes after it.
 
         Raises:
             ValueError: if this DS key cannot decrypt the saved state, or a
                 later client saved it.
         """
-        saved_peer_keys = set(self.connection_router.watcher_peers_with_saved_state())
+        peers_with_saved_state = set(
+            self.connection_router.watcher_peers_with_saved_state()
+        )
         for peer_email in peer_emails:
-            key = _peer_key(peer_email)
-            if key in saved_peer_keys:
-                self._restore_checkpoint(key)
-                self._restore_rolling_state(key)
+            if peer_email in peers_with_saved_state:
+                self._restore_checkpoint(peer_email)
+                self._restore_rolling_state(peer_email)
             # 0.0 means no checkpoint yet, as for the DO's own rolling state.
             self.rolling_state_per_peer.setdefault(
-                key, RollingState(email=peer_email, base_checkpoint_timestamp=0.0)
+                peer_email,
+                RollingState(email=peer_email, base_checkpoint_timestamp=0.0),
             )
 
-    def _restore_checkpoint(self, peer_key: str) -> None:
-        """Write the files of the saved checkpoint of ``peer_key``, if any."""
-        checkpoint = self.connection_router.watcher_load_checkpoint(peer_key)
+    def _restore_checkpoint(self, peer_email: str) -> None:
+        """Write the files of the saved checkpoint of ``peer_email``, if any."""
+        checkpoint = self.connection_router.watcher_load_checkpoint(peer_email)
         if checkpoint is None:
             return
         for file in checkpoint.files:
             self._restore_checkpoint_file(checkpoint.email, file)
 
-    def _restore_rolling_state(self, peer_key: str) -> None:
-        """Apply the changes of the saved rolling state of ``peer_key``, if any,
+    def _restore_rolling_state(self, peer_email: str) -> None:
+        """Apply the changes of the saved rolling state of ``peer_email``, if any,
         and record the message ids it received."""
-        rolling_state = self.connection_router.watcher_load_rolling_state(peer_key)
+        rolling_state = self.connection_router.watcher_load_rolling_state(peer_email)
         if rolling_state is None:
             return
         for event in rolling_state.events:
             self._apply_event(event)
         for msg_id in rolling_state.received_msg_ids:
-            self._record_received(peer_key, msg_id)
-        self.rolling_state_per_peer[peer_key] = rolling_state.model_copy(
+            self._record_received(peer_email, msg_id)
+        self.rolling_state_per_peer[peer_email] = rolling_state.model_copy(
             update={"received_msg_ids": []}
         )
 
@@ -392,29 +390,25 @@ class DataSiteWatcherCache(BaseModel):
     def _fold_into_checkpoint(self, peer_email: str) -> None:
         """Merge the changes since the checkpoint into it, then save an empty
         rolling state. A deleted path leaves the checkpoint."""
-        key = _peer_key(peer_email)
         rolling_state = self._rolling_state_local(peer_email)
-        checkpoint = self.connection_router.watcher_load_checkpoint(key)
+        checkpoint = self.connection_router.watcher_load_checkpoint(peer_email)
         if checkpoint is None:
-            # Live events write under the email as the DO's events spell it, so
-            # a restore writes the checkpoint files there too.
-            checkpoint = Checkpoint(email=rolling_state.events[-1].datasite_email)
+            checkpoint = Checkpoint(email=peer_email)
         folded = checkpoint.with_events(rolling_state.events)
         # The checkpoint goes first. After a stop between the two saves, the old
         # rolling state only repeats changes that the checkpoint has.
-        self.connection_router.watcher_save_checkpoint(key, folded)
-        self.rolling_state_per_peer[key] = RollingState(
+        self.connection_router.watcher_save_checkpoint(peer_email, folded)
+        self.rolling_state_per_peer[peer_email] = RollingState(
             email=peer_email, base_checkpoint_timestamp=folded.timestamp
         )
         self._save_rolling_state(peer_email)
 
     def _save_rolling_state(self, peer_email: str) -> None:
-        key = _peer_key(peer_email)
-        received_msg_ids = sorted(self.received_msg_ids_per_peer[key])
+        received_msg_ids = sorted(self.received_msg_ids_per_peer[peer_email])
         saved = self._rolling_state_local(peer_email).model_copy(
             update={"received_msg_ids": received_msg_ids}
         )
-        self.connection_router.watcher_save_rolling_state(key, saved)
+        self.connection_router.watcher_save_rolling_state(peer_email, saved)
 
     def _rolling_state_local(self, peer_email: str) -> RollingState:
         """The changes from ``peer_email`` since its checkpoint, as held in
@@ -423,13 +417,12 @@ class DataSiteWatcherCache(BaseModel):
         Raises:
             KeyError: if ``init_peer_states`` did not set up ``peer_email``.
         """
-        key = _peer_key(peer_email)
-        if key not in self.rolling_state_per_peer:
+        if peer_email not in self.rolling_state_per_peer:
             raise KeyError(
                 f"The watcher state of {peer_email} is not set up; "
                 "call init_peer_states first."
             )
-        return self.rolling_state_per_peer[key]
+        return self.rolling_state_per_peer[peer_email]
 
     def get_cached_events(self) -> List[FileChangeEvent]:
         messages = self.events_connection.get_all()

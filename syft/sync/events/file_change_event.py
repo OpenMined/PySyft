@@ -7,10 +7,12 @@ from pydantic import (
     Field,
     model_validator,
     field_serializer,
+    field_validator,
     computed_field,
 )
 from syft_migration import MigratableObject
 
+from syft.sync.utils.syftbox_utils import lowercase_email
 from syft.migrations import client_registry, load_current
 from syft.sync.messages.proposed_filechange import ProposedFileChange
 from syft.sync.utils.syftbox_utils import create_event_timestamp
@@ -73,6 +75,11 @@ class FileChangeEventV0(BaseModel):
     is_deleted: bool = False
     submitted_timestamp: float
     timestamp: float
+
+    @field_validator("datasite_email")
+    @classmethod
+    def _lowercase_email(cls, email: str) -> str:
+        return lowercase_email(email)
 
     @computed_field
     @property

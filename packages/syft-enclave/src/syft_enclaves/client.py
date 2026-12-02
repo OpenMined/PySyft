@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
+from syft.sync.utils.syftbox_utils import lowercase_email
 from syft_datasets import Dataset
 from syft_datasets.dataset_manager import SyftDatasetManager
 from syft_job.read_permissions import (
@@ -108,8 +109,9 @@ class SyftEnclaveClient:
         # generic sync engine (a SyftboxManager) as ``rds.sync_engine``.
         self._rds = rds
         # Data owners whose approval gates every job run on this enclave.
-        # Fixed at launch/deploy time; stored in memory.
-        self.data_owners = list(data_owners or [])
+        # Fixed at launch/deploy time; stored in memory, in lowercase like every
+        # email, so they match the approvals of the data owners.
+        self.data_owners = [lowercase_email(email) for email in data_owners or []]
         # When set, every finished job gets a signed receipt in its outputs.
         self.receipts = receipts
 
