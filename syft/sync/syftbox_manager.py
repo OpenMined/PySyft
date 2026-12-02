@@ -992,8 +992,11 @@ class SyftboxManager(BaseModelCallbackMixin):
         verbose: bool = True,
         sync: bool = True,
     ):
-        """Add a peer. Delegates to PeerManager."""
+        """Add a peer. Delegates to PeerManager, then sets up the watcher state
+        of each new syncable peer."""
         self.peer_manager.add_peer(peer_email, force=force, verbose=verbose)
+        if self._persists_watcher_state():
+            self._init_new_watcher_peer_states()
         self._emit_peers_loaded()
         if self.has_do_role:
             self._post_approve_peer_do(peer_email)
@@ -1130,14 +1133,38 @@ class SyftboxManager(BaseModelCallbackMixin):
                     self.datasite_watcher_syncer.sync_down(peer_emails)
 
     def load_peers(self, force_download: bool = False):
-        """Load peers from connection router. Delegates to PeerManager.
+        """Load peers from connection router. Delegates to PeerManager, then
+        sets up the watcher state of each new syncable peer, restoring the state
+        it saved.
 
         Args:
             force_download: If True, re-fetch SYFT_peers.json from Drive
                 instead of using the cached copy.
         """
         cast(PeerManager, self.peer_manager).load_peers(force_download=force_download)
+        if self._persists_watcher_state():
+            self._init_new_watcher_peer_states()
         self._emit_peers_loaded()
+
+    def _persists_watcher_state(self) -> bool:
+        """Whether this datasite has a DS role that saves the state it receives."""
+        watcher_syncer = self.datasite_watcher_syncer
+        return (
+            watcher_syncer is not None
+            and watcher_syncer.datasite_watcher_cache.persist_watcher_state
+        )
+
+    def _init_new_watcher_peer_states(self) -> None:
+        """Set up the watcher state of each syncable peer that has none yet,
+        restoring the state it saved."""
+        watcher_cache = self.datasite_watcher_syncer.datasite_watcher_cache
+        new_peer_emails = [
+            peer.email
+            for peer in self.peer_manager.syncable_peers
+            if not watcher_cache.has_peer_state(peer.email)
+        ]
+        if new_peer_emails:
+            watcher_cache.init_peer_states(new_peer_emails)
 
     def _check_peer_request_exists(self, email: str) -> bool:
         """Check if a peer request exists. Delegates to PeerManager."""

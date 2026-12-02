@@ -41,10 +41,12 @@ def _event(
 
 
 def _cache() -> DataSiteWatcherCache:
-    return DataSiteWatcherCache.from_config(
+    cache = DataSiteWatcherCache.from_config(
         DataSiteWatcherCacheConfig(email=VICTIM, use_in_memory_cache=True),
         router_with_mock_connection(VICTIM),
     )
+    cache.init_peer_states([PEER])
+    return cache
 
 
 def _has(cache: DataSiteWatcherCache, path: str) -> bool:
@@ -135,7 +137,9 @@ def test_dropped_event_is_not_restored_after_restart():
     )
     ds.sync()
 
-    restarted_syncer = ds._copy().datasite_watcher_syncer
+    restarted_manager = ds._copy()
+    restarted_manager.load_peers()
+    restarted_syncer = restarted_manager.datasite_watcher_syncer
     assert restarted_syncer is not None
     restarted = restarted_syncer.datasite_watcher_cache
 

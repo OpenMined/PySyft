@@ -43,7 +43,7 @@ def _event(
 
 
 def _cache(freeze: bool) -> DataSiteWatcherCache:
-    return DataSiteWatcherCache.from_config(
+    cache = DataSiteWatcherCache.from_config(
         DataSiteWatcherCacheConfig(
             email=DS,
             collection_specs=[PRIVATE_SPEC],
@@ -51,6 +51,8 @@ def _cache(freeze: bool) -> DataSiteWatcherCache:
         ),
         router_with_mock_connection(DS),
     )
+    cache.init_peer_states([DO])
+    return cache
 
 
 def _apply(cache: DataSiteWatcherCache, *events: FileChangeEvent) -> None:
@@ -101,7 +103,9 @@ def test_refused_change_not_restored_after_restart():
         )
         ds.sync()
 
-    restarted_syncer = ds._copy().datasite_watcher_syncer
+    restarted_manager = ds._copy()
+    restarted_manager.load_peers()
+    restarted_syncer = restarted_manager.datasite_watcher_syncer
     assert restarted_syncer is not None
 
     restarted = restarted_syncer.datasite_watcher_cache

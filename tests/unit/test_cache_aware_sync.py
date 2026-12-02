@@ -127,6 +127,7 @@ def test_ds_incremental_sync_downloads_only_new_events(monkeypatch):
 
     # Create a NEW SyftboxManager with the same cache directory (simulating restart)
     new_ds_manager = ds_manager._copy()
+    new_ds_manager.load_peers()
 
     # Verify the new manager restored its state from the DS's storage
     new_cache = new_ds_manager.datasite_watcher_syncer.datasite_watcher_cache
@@ -259,6 +260,7 @@ def test_ds_cache_handles_deletions_correctly():
         ],
     )
     new_cache = DataSiteWatcherCache.from_config(config, ds_manager._connection_router)
+    new_cache.init_peer_states([do_manager.email])
 
     # Verify the restore kept one file and not the deleted one
     kept_path = Path(do_manager.email) / "kept_file.txt"
@@ -370,7 +372,9 @@ def test_restored_bookmark_found_for_peer_email_in_other_case(monkeypatch):
     )
     ds_manager.sync()
 
-    cache = ds_manager._copy().datasite_watcher_syncer.datasite_watcher_cache
+    restarted = ds_manager._copy()
+    restarted.load_peers()
+    cache = restarted.datasite_watcher_syncer.datasite_watcher_cache
     p2p = cache.connection_router.connections.p2p_con
     original_receive = p2p.receive
     afters = []

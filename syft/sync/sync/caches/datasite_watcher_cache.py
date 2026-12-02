@@ -75,8 +75,8 @@ class DataSiteWatcherCacheConfig(BaseModel):
     email: str = ""
     use_in_memory_cache: bool = True
     # Keep the state received from each DO in the DS's storage, and restore it
-    # at startup. Off for a DS that can never restore it, as an enclave with
-    # a new key at each boot.
+    # when the DO is loaded as a peer. Off for a DS that can never restore it,
+    # as an enclave with a new key at each boot.
     persist_watcher_state: bool = True
     syftbox_folder: Path | None = None
     # Collections to sync down (prefix + local subpath per collection type)
@@ -155,8 +155,6 @@ class DataSiteWatcherCache(BaseModel):
                 freeze_private_datasets=config.freeze_private_datasets,
             )
             cache._load_collection_hashes_from_disk()
-        if cache.persist_watcher_state:
-            cache._restore_watcher_state()
         return cache
 
     def _load_collection_hashes_from_disk(self):
@@ -323,16 +321,34 @@ class DataSiteWatcherCache(BaseModel):
 
     # --- State saved in the DS's storage ---
 
-    def _restore_watcher_state(self) -> None:
-        """Restore the files, their hashes and the received message ids of each
-        peer with saved state. A Colab runtime reset loses the local copy.
+    def has_peer_state(self, peer_email: str) -> bool:
+        """Whether ``init_peer_states`` set up the state of ``peer_email``."""
+        return _peer_key(peer_email) in self.rolling_state_per_peer
 
-        The state of a peer is saved under its ``_peer_key``, so two spellings
-        of one email share it. The checkpoint goes first, because the rolling
-        state holds the changes after it."""
-        for peer_key in self.connection_router.watcher_peers_with_saved_state():
-            self._restore_checkpoint(peer_key)
-            self._restore_rolling_state(peer_key)
+    def init_peer_states(self, peer_emails: list[str]) -> None:
+        """Set up the state of each of ``peer_emails``: restore the files, their
+        hashes and the received message ids it saved, or start an empty rolling
+        state. A Colab runtime reset loses the local copy.
+
+        The saved state is listed once, so a peer without it costs no further
+        API call. The state of a peer is saved under its ``_peer_key``, so two
+        spellings of one email share it. The checkpoint goes first, because
+        the rolling state holds the changes after it.
+
+        Raises:
+            ValueError: if this DS key cannot decrypt the saved state, or a
+                later client saved it.
+        """
+        saved_peer_keys = set(self.connection_router.watcher_peers_with_saved_state())
+        for peer_email in peer_emails:
+            key = _peer_key(peer_email)
+            if key in saved_peer_keys:
+                self._restore_checkpoint(key)
+                self._restore_rolling_state(key)
+            # 0.0 means no checkpoint yet, as for the DO's own rolling state.
+            self.rolling_state_per_peer.setdefault(
+                key, RollingState(email=peer_email, base_checkpoint_timestamp=0.0)
+            )
 
     def _restore_checkpoint(self, peer_key: str) -> None:
         """Write the files of the saved checkpoint of ``peer_key``, if any."""
@@ -402,12 +418,16 @@ class DataSiteWatcherCache(BaseModel):
 
     def _rolling_state_local(self, peer_email: str) -> RollingState:
         """The changes from ``peer_email`` since its checkpoint, as held in
-        memory. ``_save_rolling_state`` writes them to the DS's storage."""
+        memory. ``_save_rolling_state`` writes them to the DS's storage.
+
+        Raises:
+            KeyError: if ``init_peer_states`` did not set up ``peer_email``.
+        """
         key = _peer_key(peer_email)
         if key not in self.rolling_state_per_peer:
-            # 0.0 means no checkpoint yet, as for the DO's own rolling state.
-            self.rolling_state_per_peer[key] = RollingState(
-                email=peer_email, base_checkpoint_timestamp=0.0
+            raise KeyError(
+                f"The watcher state of {peer_email} is not set up; "
+                "call init_peer_states first."
             )
         return self.rolling_state_per_peer[key]
 

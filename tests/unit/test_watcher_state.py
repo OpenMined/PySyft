@@ -123,11 +123,13 @@ def test_restart_with_new_key_names_key_file(tmp_path):
     _send_to_ds(do_manager, ds_manager, [get_mock_event(f"{do_manager.email}/a.txt")])
     ds_manager.sync()
 
-    with pytest.raises(ValueError, match="key_file"):
-        SyftboxManager.from_config(
-            _rebooted_config(ds_manager, tmp_path),
-            ds_manager._connection_router.connections,
-        )
+    restarted = SyftboxManager.from_config(
+        _rebooted_config(ds_manager, tmp_path),
+        ds_manager._connection_router.connections,
+    )
+    # Loading the peers finds the new key before the watcher state is read.
+    with pytest.raises(ValueError, match="key file of this account"):
+        restarted.load_peers()
 
 
 def test_watcher_state_off_neither_saved_nor_restored(tmp_path):
@@ -163,6 +165,7 @@ def test_in_memory_cache_restores_watcher_state():
     restarted = SyftboxManager.from_config(
         config, ds_manager._connection_router.connections
     )
+    restarted.load_peers()
 
     restored = _watcher_cache(restarted)
     assert restored.file_hashes[event.path_in_syftbox] == event.new_hash
