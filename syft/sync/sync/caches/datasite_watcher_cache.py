@@ -340,7 +340,7 @@ class DataSiteWatcherCache(BaseModel):
         if checkpoint is None:
             return
         for file in checkpoint.files:
-            self._restore_file(checkpoint.email, file)
+            self._restore_checkpoint_file(checkpoint.email, file)
 
     def _restore_rolling_state(self, peer_key: str) -> None:
         """Apply the changes of the saved rolling state of ``peer_key``, if any,
@@ -356,7 +356,9 @@ class DataSiteWatcherCache(BaseModel):
             update={"received_msg_ids": []}
         )
 
-    def _restore_file(self, datasite_email: str, file: CheckpointFile) -> None:
+    def _restore_checkpoint_file(
+        self, datasite_email: str, file: CheckpointFile
+    ) -> None:
         path_in_syftbox = Path(datasite_email) / file.path
         self.file_connection.write_file(str(path_in_syftbox), file.content)
         self.file_hashes[path_in_syftbox] = file.hash
