@@ -1,4 +1,4 @@
-"""The DS saves each message before it sends it, so a dropped connection or a
+"""The DS saves each push before it sends it, so a dropped connection or a
 stopped kernel does not lose a submission."""
 
 import gc
@@ -13,22 +13,18 @@ from syft.sync.connections.connection_router import ConnectionRouter
 from syft.sync.connections.drive.drive_p2p import DriveP2PConnection
 from syft.sync.connections.exceptions import ConnectionUnavailableError
 from syft.sync.connections.types import MessageKind
-from syft.sync.messages.proposed_filechange import (
-    ProposedFileChange,
-    ProposedFileChangesMessage,
-)
+from syft.sync.messages.proposed_filechange import ProposedFileChange
 from syft.sync.peers.peer import PeerState
 from syft.sync.syftbox_manager import SyftboxManager, SyftboxManagerConfig
+from syft.sync.sync import datasite_watcher_syncer
 from syft.sync.sync.send_queue import (
-    CONTENT_FILE_SUFFIX,
-    SEND_QUEUE_ENTRY_FILE_NAME,
     SEND_QUEUE_ENTRY_VERSION,
     SendQueue,
+    split_by_size,
 )
-from syft.sync.utils.syftbox_utils import get_event_hash_from_content
 from tests.unit.test_persisted_cache import _pair_with_unsent_do_file
 from tests.unit.test_sync_manager import path_for_job
-from tests.unit.utils import grant_job_inbox_access, mock_message
+from tests.unit.utils import grant_job_inbox_access
 
 
 class _Stopped(Exception):
@@ -60,20 +56,47 @@ def _accepted_contents(do_manager) -> list[str]:
     ]
 
 
-def _pair_with_job_inbox(encryption: bool = False):
+def _accepted_contents_by_name(do_manager) -> dict[str, str | bytes]:
+    return {
+        e.path_in_datasite.name: e.content
+        for msg in do_manager._get_all_accepted_events_do()
+        for e in msg.events
+    }
+
+
+def _proposed_messages(ds_manager, do_manager) -> list:
+    return do_manager._connection_router.connections.p2p_con.receive(
+        ds_manager.email, MessageKind.PROPOSED_CHANGES
+    )
+
+
+def _write_job_files(ds_manager, do_manager, contents: dict[str, str | bytes]):
+    """Write the files of a job in the DS's syftbox, and return its folder."""
+    job_dir = Path(ds_manager.syftbox_folder) / path_for_job(
+        do_manager.email, ds_manager.email, "my.job"
+    )
+    job_dir.mkdir(parents=True)
+    for name, content in contents.items():
+        if isinstance(content, bytes):
+            (job_dir / name).write_bytes(content)
+        else:
+            (job_dir / name).write_text(content)
+    return job_dir
+
+
+def _pair_with_job_inbox(encryption: bool = False, use_in_memory_cache: bool = True):
     ds_manager, do_manager = SyftboxManager.pair_with_mock_drive_service_connection(
-        encryption=encryption
+        encryption=encryption, use_in_memory_cache=use_in_memory_cache
     )
     grant_job_inbox_access(do_manager, ds_manager.email)
     return ds_manager, do_manager, path_for_job(do_manager.email, ds_manager.email)
 
 
 def _save_later_version_entry(send_queue: SendQueue, recipient: str) -> int:
-    """Save a message to ``recipient`` as a later client writes it, and return
+    """Save a push to ``recipient`` as a later client writes it, and return
     that later version."""
-    send_queue.add(recipient, mock_message())
-    entry_folder = next(send_queue.recipient_folder(recipient).iterdir())
-    entry_path = entry_folder / SEND_QUEUE_ENTRY_FILE_NAME
+    send_queue.add(recipient, [Path("a.txt")])
+    entry_path = next(send_queue.recipient_folder(recipient).iterdir())
     later_version = SEND_QUEUE_ENTRY_VERSION + 1
     data = json.loads(entry_path.read_text())
     data.update(version=later_version, new_setting=True)
@@ -96,17 +119,17 @@ def test_failed_upload_sent_by_sync_after_restart(monkeypatch):
 def test_crash_after_upload_applies_once(monkeypatch):
     ds_manager, do_manager, file_path = _pair_with_job_inbox()
 
-    def stop(self, recipient, msg_id):
+    def stop(self, recipient, entry_ids, paths):
         raise _Stopped()
 
     with monkeypatch.context() as m:
-        m.setattr(SendQueue, "remove", stop)
+        m.setattr(SendQueue, "remove_paths", stop)
         with pytest.raises(_Stopped):
             ds_manager._send_file_change(file_path, "job")
     do_manager.sync()
 
-    # The restarted DS uploads the saved message again. The DO refuses the
-    # copy: its old hash is no longer the hash of the file.
+    # The restarted DS uploads the saved file again. The DO refuses the copy:
+    # its old hash is no longer the hash of the file.
     _restart(ds_manager).sync()
     with pytest.warns(UserWarning, match="Archived proposed change"):
         do_manager.sync()
@@ -114,10 +137,12 @@ def test_crash_after_upload_applies_once(monkeypatch):
 
 
 def test_push_holds_one_copy_of_content_during_upload(monkeypatch):
-    """While a push uploads, only the message read back from the send queue
-    holds the content of the files."""
+    """While a push uploads, only the message it reads from disk holds the
+    content of the files."""
     ds_manager, _, file_path = _pair_with_job_inbox()
     content = f"job {uuid4().hex}"
+    (ds_manager.syftbox_folder / file_path).parent.mkdir(parents=True)
+    (ds_manager.syftbox_folder / file_path).write_text(content)
     copies_during_upload = []
 
     def count_copies(self, recipient, message):
@@ -135,38 +160,95 @@ def test_push_holds_one_copy_of_content_during_upload(monkeypatch):
     syncer = ds_manager.datasite_watcher_syncer
     assert syncer is not None
 
-    syncer.push_file_changes([(Path(file_path), content)])
+    syncer.push_file_changes([Path(file_path)])
 
     assert copies_during_upload == [1]
 
 
-def test_job_files_saved_and_sent_as_one_message(monkeypatch):
+def test_send_queue_saves_paths_not_content(monkeypatch):
+    ds_manager, do_manager, file_path = _pair_with_job_inbox()
+    content = f"job {uuid4().hex}"
+    with monkeypatch.context() as m:
+        _drop_connection(m)
+        with pytest.raises(ConnectionUnavailableError):
+            ds_manager._send_file_change(file_path, content)
+
+    send_queue = ds_manager.datasite_watcher_syncer.send_queue
+    [entry_id] = send_queue.entry_ids(do_manager.email)
+    entry = send_queue.read_entry(do_manager.email, entry_id)
+    assert entry.paths == [Path(file_path).relative_to(do_manager.email)]
+    saved = [p.read_text() for p in send_queue.folder.rglob("*") if p.is_file()]
+    assert not any(content in text for text in saved)
+
+
+def test_job_saved_as_one_push_sent_as_one_message(monkeypatch):
     ds_manager, do_manager, _ = _pair_with_job_inbox()
-    job_dir = Path(ds_manager.syftbox_folder) / path_for_job(
-        do_manager.email, ds_manager.email, "my.job"
-    )
-    job_dir.mkdir(parents=True)
-    for name in ("run.sh", "main.py", "config.yaml"):
-        (job_dir / name).write_text(name)
+    names = ("run.sh", "main.py", "config.yaml")
+    job_dir = _write_job_files(ds_manager, do_manager, {n: n for n in names})
 
     with monkeypatch.context() as m:
         _drop_connection(m)
         with pytest.raises(ConnectionUnavailableError):
             ds_manager.push_job_files(job_dir)
-    syncer = ds_manager.datasite_watcher_syncer
-    assert syncer is not None
-    [msg_id] = syncer.send_queue.msg_ids(do_manager.email)
-    entry = syncer.send_queue.read_entry(do_manager.email, msg_id)
-    assert len(entry.message.proposed_file_changes) == 3
+    send_queue = ds_manager.datasite_watcher_syncer.send_queue
+    [entry_id] = send_queue.entry_ids(do_manager.email)
+    assert len(send_queue.read_entry(do_manager.email, entry_id).paths) == 3
 
     ds_manager.sync()
-    inbox = do_manager._connection_router.connections.p2p_con.receive(
-        ds_manager.email, MessageKind.PROPOSED_CHANGES
+    assert len(_proposed_messages(ds_manager, do_manager)) == 1
+
+
+def test_saved_pushes_sent_as_one_message(monkeypatch):
+    ds_manager, do_manager, _ = _pair_with_job_inbox()
+    with monkeypatch.context() as m:
+        _drop_connection(m)
+        for name in ("a.job", "b.job"):
+            path = path_for_job(do_manager.email, ds_manager.email, name)
+            with pytest.raises(ConnectionUnavailableError):
+                ds_manager._send_file_change(path, name)
+
+    ds_manager.sync()
+    assert len(_proposed_messages(ds_manager, do_manager)) == 1
+
+
+def test_push_over_max_size_resumes_after_failed_message(monkeypatch):
+    """A push bigger than the max size goes in several messages. When one
+    fails, the files already sent leave the queue and the rest wait."""
+    monkeypatch.setattr(datasite_watcher_syncer, "MAX_MESSAGE_SIZE", 10)
+    ds_manager, do_manager, _ = _pair_with_job_inbox()
+    job_dir = _write_job_files(
+        ds_manager, do_manager, {"a.py": "a" * 8, "b.py": "b" * 8}
     )
-    assert len(inbox) == 1
+    send_message = ConnectionRouter.watcher_send_proposed_file_changes_message
+    sent = []
+
+    def fail_second_message(self, recipient, message):
+        if sent:
+            raise ConnectionUnavailableError("Unable to find the server")
+        send_message(self, recipient, message)
+        sent.append(message)
+
+    with monkeypatch.context() as m:
+        m.setattr(
+            ConnectionRouter,
+            "watcher_send_proposed_file_changes_message",
+            fail_second_message,
+        )
+        with pytest.raises(ConnectionUnavailableError):
+            ds_manager.push_job_files(job_dir)
+    send_queue = ds_manager.datasite_watcher_syncer.send_queue
+    [entry_id] = send_queue.entry_ids(do_manager.email)
+    [waiting] = send_queue.read_entry(do_manager.email, entry_id).paths
+    assert waiting.name == "b.py"
+
+    ds_manager.sync()
+    do_manager.sync()
+    contents = _accepted_contents_by_name(do_manager)
+    assert contents["a.py"] == "a" * 8
+    assert contents["b.py"] == "b" * 8
 
 
-def test_edits_saved_offline_apply_in_order(monkeypatch):
+def test_offline_edits_send_latest_content(monkeypatch):
     ds_manager, do_manager, file_path = _pair_with_job_inbox()
     with monkeypatch.context() as m:
         _drop_connection(m)
@@ -176,10 +258,28 @@ def test_edits_saved_offline_apply_in_order(monkeypatch):
 
     ds_manager.sync()
     do_manager.sync()
-    assert "second" in _accepted_contents(do_manager)
+    accepted = _accepted_contents(do_manager)
+    assert "second" in accepted
+    assert "first" not in accepted
 
 
-def test_edit_after_restart_builds_on_saved_edit(monkeypatch):
+def test_pull_keeps_saved_edit_of_accepted_file(monkeypatch):
+    """The DO's copy of the DS's first edit does not overwrite a second edit
+    that waits in the send queue."""
+    ds_manager, do_manager, file_path = _pair_with_job_inbox(use_in_memory_cache=False)
+    ds_manager._send_file_change(file_path, "first")
+    do_manager.sync()
+    with monkeypatch.context() as m:
+        _drop_connection(m)
+        with pytest.raises(ConnectionUnavailableError):
+            ds_manager._send_file_change(file_path, "second")
+
+    ds_manager.sync()
+    do_manager.sync()
+    assert _accepted_contents(do_manager)[-1] == "second"
+
+
+def test_edit_after_restart_sends_latest_content(monkeypatch):
     ds_manager, do_manager, file_path = _pair_with_job_inbox()
     with monkeypatch.context() as m:
         _drop_connection(m)
@@ -188,28 +288,24 @@ def test_edit_after_restart_builds_on_saved_edit(monkeypatch):
 
     restarted = _restart(ds_manager)
     restarted.load_peers()
-    restarted.datasite_watcher_syncer.on_file_change(file_path, "second")
+    (restarted.syftbox_folder / file_path).write_text("second")
+    restarted.datasite_watcher_syncer.on_file_change(file_path)
     do_manager.sync()
     assert "second" in _accepted_contents(do_manager)
 
 
-def test_restart_records_saved_hashes_without_content(monkeypatch):
-    ds_manager, _, file_path = _pair_with_job_inbox()
+def test_file_gone_before_upload_not_sent(monkeypatch):
+    ds_manager, do_manager, file_path = _pair_with_job_inbox()
     with monkeypatch.context() as m:
         _drop_connection(m)
         with pytest.raises(ConnectionUnavailableError):
             ds_manager._send_file_change(file_path, "job")
-    syncer = ds_manager.datasite_watcher_syncer
-    assert syncer is not None
-    content_paths = list(syncer.send_queue.folder.rglob(f"*{CONTENT_FILE_SUFFIX}"))
-    assert content_paths
-    for path in content_paths:
-        path.unlink()
+    (ds_manager.syftbox_folder / file_path).unlink()
 
-    restarted = _restart(ds_manager).datasite_watcher_syncer
-    assert restarted is not None
-    hashes = restarted.datasite_watcher_cache.file_hashes
-    assert hashes[Path(file_path)] == get_event_hash_from_content("job")
+    with pytest.warns(UserWarning, match="gone"):
+        ds_manager.sync()
+    send_queue = ds_manager.datasite_watcher_syncer.send_queue
+    assert send_queue.entry_ids(do_manager.email) == []
 
 
 def test_saved_message_encrypted_with_peer_key_at_upload(monkeypatch):
@@ -233,42 +329,46 @@ def test_saved_message_encrypted_with_peer_key_at_upload(monkeypatch):
     assert "job" in _accepted_contents(do_manager)
 
 
-def test_saved_message_read_back_with_text_and_binary_content(tmp_path):
-    send_queue = SendQueue(tmp_path)
-    message = ProposedFileChangesMessage(
-        sender_email="ds@example.com",
-        proposed_file_changes=[
-            ProposedFileChange(
-                datasite_email="do@example.com",
-                path_in_datasite=Path("a.txt"),
-                content="é",
-            ),
-            ProposedFileChange(
-                datasite_email="do@example.com",
-                path_in_datasite=Path("b.bin"),
-                content=b"\x00\xff",
-            ),
-            ProposedFileChange(
-                datasite_email="do@example.com",
-                path_in_datasite=Path("c.txt"),
-                old_hash="old",
-                is_deleted=True,
-            ),
-        ],
+def test_upload_sends_text_and_binary_files():
+    ds_manager, do_manager, _ = _pair_with_job_inbox()
+    job_dir = _write_job_files(
+        ds_manager, do_manager, {"a.txt": "é", "b.bin": b"\x00\xff"}
     )
-    send_queue.add("do@example.com", message)
 
-    [msg_id] = send_queue.msg_ids("do@example.com")
-    assert send_queue.read_message("do@example.com", msg_id) == message
+    ds_manager.push_job_files(job_dir)
+    do_manager.sync()
+    contents = _accepted_contents_by_name(do_manager)
+    assert contents["a.txt"] == "é"
+    assert contents["b.bin"] == b"\x00\xff"
+
+
+def test_split_by_size_keeps_big_file_alone():
+    sized_paths = [(Path("a"), 4), (Path("b"), 4), (Path("big"), 20), (Path("c"), 4)]
+
+    groups = split_by_size(sized_paths, max_size=10)
+
+    assert groups == [[Path("a"), Path("b")], [Path("big")], [Path("c")]]
+
+
+def test_remove_paths_keeps_push_saved_later(tmp_path):
+    send_queue = SendQueue(tmp_path)
+    send_queue.add("do@example.com", [Path("a.txt")])
+    listed = send_queue.entry_ids("do@example.com")
+    send_queue.add("do@example.com", [Path("a.txt")])
+
+    send_queue.remove_paths("do@example.com", listed, [Path("a.txt")])
+
+    [entry_id] = send_queue.entry_ids("do@example.com")
+    assert entry_id not in listed
 
 
 def test_send_queue_entry_of_later_version_refused(tmp_path):
     send_queue = SendQueue(tmp_path)
     later_version = _save_later_version_entry(send_queue, "do@example.com")
-    [msg_id] = send_queue.msg_ids("do@example.com")
+    [entry_id] = send_queue.entry_ids("do@example.com")
 
     with pytest.raises(ValueError, match=f"version {later_version}"):
-        send_queue.read_entry("do@example.com", msg_id)
+        send_queue.read_entry("do@example.com", entry_id)
 
 
 def test_stuck_message_does_not_block_pull():

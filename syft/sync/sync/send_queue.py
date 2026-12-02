@@ -1,40 +1,38 @@
-"""The send queue: the messages a DS saves before it sends them, in send order.
+"""The send queue: the files a DS pushed and has not sent yet, in push order.
 
 A dropped connection or a stopped kernel must not lose a job submission. Each
-message to a peer is saved to
-``<syftbox>/<me>/private/send_queue/<peer>/<msg_id>/`` before any network
-call, and it is removed when the peer has it. ``private/`` is never synced.
+push to a peer is saved to
+``<syftbox>/<me>/private/send_queue/<peer>/<entry_id>.json`` before any network
+call. ``private/`` is never synced.
 
-An entry is a folder. ``entry.json`` holds the message without the content of
-its files, and each content is in its own file next to it, so only an upload
-reads the content. ``add`` writes ``entry.json`` last and ``remove`` deletes it
-first: a folder without it is not an entry.
+An entry holds the paths of one push, not their content. The upload reads each
+file when it sends it, so it sends the content the file has at that time. One
+entry is written in one step, so the queue holds a whole push or none of it. A
+path leaves its entry once the peer has the file.
 
-A saved message is the message before the downgrade and the encryption for its
-peer. The upload does both, so it uses the protocol and the key that the peer
-has at that time. An enclave gets a new key at every boot.
+The upload puts the files of several pushes in one message, up to
+``MAX_MESSAGE_SIZE``, and splits a bigger push over several messages.
 """
 
+import time
 from contextlib import AbstractContextManager
 from pathlib import Path
+from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict
 
-from syft.sync.messages.proposed_filechange import (
-    MessageFileName,
-    ProposedFileChangesMessage,
-)
 from syft.sync.peers.peer_store import PRIVATE_DIR_NAME
 from syft.sync.sync.caches.persisted_dict import locked_file, write_text_atomic
-from syft.sync.utils.file_content import ContentType, content_bytes
 from syft.sync.utils.versioned_file import read_versioned_json
 
 SEND_QUEUE_DIR_NAME = "send_queue"
-SEND_QUEUE_ENTRY_FILE_NAME = "entry.json"
-CONTENT_FILE_SUFFIX = ".content"
+SEND_QUEUE_ENTRY_SUFFIX = ".json"
 # Format of a send queue entry. Raise it when the layout of an entry changes. An
 # entry of a later version is refused.
-SEND_QUEUE_ENTRY_VERSION = 2
+SEND_QUEUE_ENTRY_VERSION = 3
+# The most file content, in bytes, that one message holds. A bigger file goes
+# alone.
+MAX_MESSAGE_SIZE = 10 * 1024 * 1024
 
 
 def datasite_send_queue_path(syftbox_folder: Path | str, email: str) -> Path:
@@ -42,17 +40,32 @@ def datasite_send_queue_path(syftbox_folder: Path | str, email: str) -> Path:
     return Path(syftbox_folder) / email / PRIVATE_DIR_NAME / SEND_QUEUE_DIR_NAME
 
 
+def split_by_size(
+    sized_paths: list[tuple[Path, int]], max_size: int
+) -> list[list[Path]]:
+    """Split ``sized_paths`` into groups, in order, of at most ``max_size``
+    bytes. A path bigger than ``max_size`` is a group of its own."""
+    groups: list[list[Path]] = []
+    group: list[Path] = []
+    group_size = 0
+    for path, size in sized_paths:
+        if group and group_size + size > max_size:
+            groups.append(group)
+            group, group_size = [], 0
+        group.append(path)
+        group_size += size
+    if group:
+        groups.append(group)
+    return groups
+
+
 class SendQueueEntry(BaseModel):
-    """One saved message, without the content of its files."""
+    """The paths of one push, in the datasite of the recipient."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     version: int
-    # The message before the downgrade and the encryption for its peer. Its
-    # changes have no content.
-    message: ProposedFileChangesMessage
-    # The type of the content of each change, in order. None for a delete.
-    content_types: list[ContentType | None]
+    paths: list[Path]
 
     @classmethod
     def read(cls, path: Path) -> "SendQueueEntry":
@@ -67,49 +80,17 @@ class SendQueueEntry(BaseModel):
         )
 
 
-def _content_path(entry_folder: Path, index: int) -> Path:
-    """The file that holds the content of change ``index`` of an entry."""
-    return entry_folder / f"{index}{CONTENT_FILE_SUFFIX}"
-
-
-def _read_content(path: Path, content_type: ContentType | None) -> str | bytes | None:
-    if content_type is None:
-        return None
-    data = path.read_bytes()
-    return data.decode("utf-8") if content_type == "text" else data
-
-
 class SendQueue:
-    """The saved messages of one DS, in one folder per recipient. An entry is
-    a folder named after the ``msg_id`` its message gets."""
+    """The pushed paths of one DS, in one folder per recipient. An entry is a
+    file named after the time of its push."""
 
     def __init__(self, folder: Path):
         self.folder = folder
 
-    def add(self, recipient: str, message: ProposedFileChangesMessage) -> None:
-        """Save ``message`` to ``recipient``."""
-        msg_id = message.message_filename.as_string()
-        entry_folder = self._entry_folder(recipient, msg_id)
-        entry_folder.mkdir(parents=True)
-        changes = message.proposed_file_changes
-        for index, change in enumerate(changes):
-            if change.content is not None:
-                _content_path(entry_folder, index).write_bytes(
-                    content_bytes(change.content)
-                )
-        changes_without_content = [
-            change.model_copy(update={"content": None}) for change in changes
-        ]
-        entry = SendQueueEntry(
-            version=SEND_QUEUE_ENTRY_VERSION,
-            message=message.model_copy(
-                update={"proposed_file_changes": changes_without_content}
-            ),
-            content_types=[change.content_type for change in changes],
-        )
-        write_text_atomic(
-            entry_folder / SEND_QUEUE_ENTRY_FILE_NAME, entry.model_dump_json()
-        )
+    def add(self, recipient: str, paths: list[Path]) -> None:
+        """Save a push of ``paths``, in the datasite of ``recipient``."""
+        entry_id = f"{time.time_ns()}-{uuid4().hex}"
+        self._write_entry(recipient, entry_id, list(dict.fromkeys(paths)))
 
     def recipients(self) -> list[str]:
         """The recipients that have a folder in the send queue."""
@@ -117,57 +98,49 @@ class SendQueue:
             return []
         return sorted(p.name for p in self.folder.iterdir() if p.is_dir())
 
-    def msg_ids(self, recipient: str) -> list[str]:
-        """The ids of the saved messages to ``recipient``, oldest first."""
-        msg_ids = [
-            p.name
+    def entry_ids(self, recipient: str) -> list[str]:
+        """The ids of the saved pushes to ``recipient``, oldest first."""
+        entry_ids = [
+            p.stem
             for p in self.recipient_folder(recipient).iterdir()
-            if (p / SEND_QUEUE_ENTRY_FILE_NAME).is_file()
+            if p.is_file() and p.suffix == SEND_QUEUE_ENTRY_SUFFIX
         ]
-        return sorted(
-            msg_ids, key=lambda m: MessageFileName.from_string(m).submitted_timestamp
-        )
+        return sorted(entry_ids, key=lambda e: int(e.split("-")[0]))
 
-    def read_entry(self, recipient: str, msg_id: str) -> SendQueueEntry:
-        """The saved message ``msg_id`` to ``recipient``, without its content.
+    def read_entry(self, recipient: str, entry_id: str) -> SendQueueEntry:
+        """The saved push ``entry_id`` to ``recipient``.
 
         Raises:
             ValueError: if the entry is of a later version, or has another shape.
         """
-        return SendQueueEntry.read(
-            self._entry_folder(recipient, msg_id) / SEND_QUEUE_ENTRY_FILE_NAME
-        )
+        return SendQueueEntry.read(self._entry_path(recipient, entry_id))
 
-    def read_message(self, recipient: str, msg_id: str) -> ProposedFileChangesMessage:
-        """The saved message ``msg_id`` to ``recipient``, with its content.
-
-        Raises:
-            ValueError: if the entry is of a later version, or has another shape.
-        """
-        entry_folder = self._entry_folder(recipient, msg_id)
-        entry = self.read_entry(recipient, msg_id)
-        changes_and_types = zip(
-            entry.message.proposed_file_changes, entry.content_types, strict=True
-        )
-        changes = [
-            change.model_copy(
-                update={
-                    "content": _read_content(
-                        _content_path(entry_folder, index), content_type
-                    )
-                }
-            )
-            for index, (change, content_type) in enumerate(changes_and_types)
+    def paths(self, recipient: str, entry_ids: list[str]) -> list[Path]:
+        """The paths in the entries ``entry_ids`` to ``recipient``, in push
+        order, each once."""
+        paths = [
+            path
+            for entry_id in entry_ids
+            for path in self.read_entry(recipient, entry_id).paths
         ]
-        return entry.message.model_copy(update={"proposed_file_changes": changes})
+        return list(dict.fromkeys(paths))
 
-    def remove(self, recipient: str, msg_id: str) -> None:
-        """Remove the saved message ``msg_id`` to ``recipient``."""
-        entry_folder = self._entry_folder(recipient, msg_id)
-        (entry_folder / SEND_QUEUE_ENTRY_FILE_NAME).unlink()
-        for content_path in entry_folder.iterdir():
-            content_path.unlink()
-        entry_folder.rmdir()
+    def remove_paths(
+        self, recipient: str, entry_ids: list[str], paths: list[Path]
+    ) -> None:
+        """Remove ``paths`` from the entries ``entry_ids`` to ``recipient``. An
+        entry with no path left is removed. A push saved after ``entry_ids``
+        were listed keeps its paths, because its content is not sent yet."""
+        for entry_id in entry_ids:
+            entry_path = self._entry_path(recipient, entry_id)
+            if not entry_path.is_file():
+                continue
+            entry_paths = self.read_entry(recipient, entry_id).paths
+            remaining = [p for p in entry_paths if p not in paths]
+            if not remaining:
+                entry_path.unlink()
+            elif len(remaining) < len(entry_paths):
+                self._write_entry(recipient, entry_id, remaining)
 
     def locked(self) -> AbstractContextManager[None]:
         """A lock that one process at a time holds while it uploads."""
@@ -176,5 +149,11 @@ class SendQueue:
     def recipient_folder(self, recipient: str) -> Path:
         return self.folder / recipient
 
-    def _entry_folder(self, recipient: str, msg_id: str) -> Path:
-        return self.recipient_folder(recipient) / msg_id
+    def _write_entry(self, recipient: str, entry_id: str, paths: list[Path]) -> None:
+        entry = SendQueueEntry(version=SEND_QUEUE_ENTRY_VERSION, paths=paths)
+        write_text_atomic(
+            self._entry_path(recipient, entry_id), entry.model_dump_json()
+        )
+
+    def _entry_path(self, recipient: str, entry_id: str) -> Path:
+        return self.recipient_folder(recipient) / f"{entry_id}{SEND_QUEUE_ENTRY_SUFFIX}"

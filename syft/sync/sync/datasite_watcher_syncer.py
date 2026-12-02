@@ -1,7 +1,7 @@
 import warnings
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Dict, Iterable, List
+from typing import Iterable
 
 from pydantic import BaseModel, Field, PrivateAttr
 
@@ -17,7 +17,12 @@ from syft.sync.sync.caches.datasite_watcher_cache import (
     DataSiteWatcherCache,
     DataSiteWatcherCacheConfig,
 )
-from syft.sync.sync.send_queue import SendQueue, datasite_send_queue_path
+from syft.sync.sync.send_queue import (
+    MAX_MESSAGE_SIZE,
+    SendQueue,
+    datasite_send_queue_path,
+    split_by_size,
+)
 
 
 class DatasiteWatcherSyncerConfig(BaseModel):
@@ -52,7 +57,7 @@ class DatasiteWatcherSyncer(BaseModelCallbackMixin):
         shared with the other parts of the manager, so the caller builds it
         once and passes it in next to the config (see
         ``SyftboxManager.from_config``)."""
-        syncer = cls(
+        return cls(
             syftbox_folder=config.syftbox_folder,
             email=config.email,
             connection_router=connection_router,
@@ -63,19 +68,8 @@ class DatasiteWatcherSyncer(BaseModelCallbackMixin):
                 datasite_send_queue_path(config.syftbox_folder, config.email)
             ),
         )
-        syncer._record_queued_hashes()
-        return syncer
 
     # --- Pushing proposed file changes ---
-
-    def _record_queued_hashes(self) -> None:
-        """Record the hashes of the saved messages, so that a change after a
-        restart builds on a saved change that is not sent yet. The content of
-        the files is not read."""
-        for recipient in self.send_queue.recipients():
-            for msg_id in self.send_queue.msg_ids(recipient):
-                entry = self.send_queue.read_entry(recipient, msg_id)
-                self._record_proposed_hashes(entry.message)
 
     def get_proposed_file_change_object(
         self,
@@ -94,22 +88,21 @@ class DatasiteWatcherSyncer(BaseModelCallbackMixin):
             old_hash=old_hash,
         )
 
-    def push_file_changes(self, files: list[tuple[Path, str | bytes | None]]) -> None:
-        """Save the changes to ``files`` as one message per datasite, then
-        upload the saved messages to those datasites. A message that an upload
-        error stops stays saved, and so do the messages after it.
+    def push_file_changes(self, paths: list[Path]) -> None:
+        """Save a push of ``paths`` for each datasite, then upload the saved
+        files to those datasites. The upload reads each file from disk. The
+        files that an upload error stops stay saved.
 
-        Each of ``files`` is a path in the syftbox and its content. A content of
-        None is read from the file on disk.
+        Each of ``paths`` is a path in the syftbox, ``<datasite email>/...``.
 
         Raises:
             SyftPeerNotReadyError: when a recipient cannot receive yet.
-                ``sync_up`` sends its message later. The other recipients still
-                get their messages.
+                ``sync_up`` sends its files later. The other recipients still
+                get their files.
             ConnectionUnavailableError: when the backend cannot be reached.
-                ``sync_up`` sends the messages later.
+                ``sync_up`` sends the files later.
         """
-        recipients = self._queue_file_changes(files)
+        recipients = self._queue_paths(paths)
         try:
             not_ready_errors = self._upload_queued(recipients)
         except ConnectionUnavailableError as e:
@@ -125,50 +118,19 @@ class DatasiteWatcherSyncer(BaseModelCallbackMixin):
                 "sends it once the peer is ready.",
             ) from error
 
-    def _queue_file_changes(
-        self, files: list[tuple[Path, str | bytes | None]]
-    ) -> list[str]:
-        """Save the changes to ``files`` in the send queue, as one message per
-        datasite, and return those datasites. The content of the files is not
-        held in memory after this returns, so the upload reads it back one
-        message at a time."""
-        # One message per datasite: each change goes to the owner of its path.
-        changes_by_recipient: Dict[str, List[ProposedFileChange]] = {}
-        for relative_path, content in files:
-            # for in memory connection we pass content directly
-            if content is None:
-                raw = (self.syftbox_folder / relative_path).read_bytes()
-                # A text file goes as text, any other file as bytes.
-                try:
-                    content = raw.decode("utf-8")
-                except UnicodeDecodeError:
-                    content = raw
+    def _queue_paths(self, paths: list[Path]) -> list[str]:
+        """Save ``paths`` in the send queue, as one push per datasite, and
+        return those datasites."""
+        # Each path goes to the owner of its datasite.
+        paths_by_recipient: dict[str, list[Path]] = {}
+        for path in paths:
+            recipient, *path_in_datasite = path.parts
+            paths_by_recipient.setdefault(recipient, []).append(Path(*path_in_datasite))
+        for recipient, recipient_paths in paths_by_recipient.items():
+            self.send_queue.add(recipient, recipient_paths)
+        return list(paths_by_recipient)
 
-            datasite_email = relative_path.parts[0]
-            path_in_datasite = (
-                Path(*relative_path.parts[1:])
-                if len(relative_path.parts) > 1
-                else Path()
-            )
-
-            # TODO: add some better parsing logic here
-            recipient = datasite_email
-            path_in_datasite = path_in_datasite
-
-            file_change = self.get_proposed_file_change_object(
-                path_in_datasite, content, datasite_email=recipient
-            )
-            changes_by_recipient.setdefault(recipient, []).append(file_change)
-        for recipient, changes in changes_by_recipient.items():
-            message = ProposedFileChangesMessage(
-                sender_email=self.email, proposed_file_changes=changes
-            )
-            self.send_queue.add(recipient, message)
-            # The next change to a path builds on this one, sent or not.
-            self._record_proposed_hashes(message)
-        return list(changes_by_recipient)
-
-    def _record_proposed_hashes(self, message: ProposedFileChangesMessage) -> None:
+    def _record_sent_hashes(self, message: ProposedFileChangesMessage) -> None:
         hashes = self.datasite_watcher_cache.file_hashes
         for fc in message.proposed_file_changes:
             path_key = Path(fc.datasite_email) / fc.path_in_datasite
@@ -180,16 +142,16 @@ class DatasiteWatcherSyncer(BaseModelCallbackMixin):
     def _upload_queued(
         self, recipients: Iterable[str]
     ) -> dict[str, SyftPeerNotReadyError]:
-        """Upload the saved messages to each of ``recipients``, oldest first,
-        and remove each message once its recipient has it.
+        """Upload the saved files to each of ``recipients``, oldest push first,
+        and remove each file from the send queue once its recipient has it.
 
-        Returns why the messages to each recipient that cannot receive yet
-        wait, by recipient email. They stay saved, in order.
+        Returns why the files to each recipient that cannot receive yet wait,
+        by recipient email. They stay saved.
 
         Raises:
             ConnectionUnavailableError: when the backend cannot be reached. An
-                upload that fails for another reason raises too. That message
-                and the later ones stay saved.
+                upload that fails for another reason raises too. The files of
+                that message and of the later ones stay saved.
         """
         not_ready_errors = {}
         with self.send_queue.locked():
@@ -201,19 +163,59 @@ class DatasiteWatcherSyncer(BaseModelCallbackMixin):
         return not_ready_errors
 
     def _upload_queued_to(self, recipient: str) -> None:
-        """Send the saved messages to ``recipient``, one message in memory at
-        a time."""
-        for msg_id in self.send_queue.msg_ids(recipient):
-            message = self.send_queue.read_message(recipient, msg_id)
+        """Send the saved files to ``recipient`` in messages of at most
+        ``MAX_MESSAGE_SIZE``, with one message in memory at a time. A file that
+        is gone from disk is not sent."""
+        entry_ids = self.send_queue.entry_ids(recipient)
+        paths = self.send_queue.paths(recipient, entry_ids)
+        missing = [p for p in paths if not self._local_path(recipient, p).is_file()]
+        if missing:
+            warnings.warn(f"Not sending files to {recipient} that are gone: {missing}")
+            self.send_queue.remove_paths(recipient, entry_ids, missing)
+        sized_paths = [
+            (p, self._local_path(recipient, p).stat().st_size)
+            for p in paths
+            if p not in missing
+        ]
+        for message_paths in split_by_size(sized_paths, MAX_MESSAGE_SIZE):
+            message = self._message_from_files(recipient, message_paths)
             # The DO refuses a copy that an upload stored before a stop.
             self.connection_router.watcher_send_proposed_file_changes_message(
                 recipient, message
             )
-            self.send_queue.remove(recipient, msg_id)
+            self._record_sent_hashes(message)
+            self.send_queue.remove_paths(recipient, entry_ids, message_paths)
+
+    def _message_from_files(
+        self, recipient: str, paths: list[Path]
+    ) -> ProposedFileChangesMessage:
+        """A message that proposes the content on disk of ``paths``, in the
+        datasite of ``recipient``."""
+        changes = [
+            self.get_proposed_file_change_object(
+                path, self._read_file(recipient, path), datasite_email=recipient
+            )
+            for path in paths
+        ]
+        return ProposedFileChangesMessage(
+            sender_email=self.email, proposed_file_changes=changes
+        )
+
+    def _read_file(self, recipient: str, path: Path) -> str | bytes:
+        """The content of ``path`` in the datasite of ``recipient``: text when
+        it is UTF-8, bytes otherwise."""
+        raw = self._local_path(recipient, path).read_bytes()
+        try:
+            return raw.decode("utf-8")
+        except UnicodeDecodeError:
+            return raw
+
+    def _local_path(self, recipient: str, path: Path) -> Path:
+        return self.syftbox_folder / recipient / path
 
     def sync_up(self) -> None:
-        """Upload every saved message. Warn for each recipient that cannot
-        receive yet; its messages wait for the next sync."""
+        """Upload every saved file. Warn for each recipient that cannot receive
+        yet; its files wait for the next sync."""
         not_ready_errors = self._upload_queued(self.send_queue.recipients())
         for recipient, error in not_ready_errors.items():
             warnings.warn(
@@ -221,11 +223,9 @@ class DatasiteWatcherSyncer(BaseModelCallbackMixin):
                 f"{self.send_queue.recipient_folder(recipient)}: {error}"
             )
 
-    def on_file_change(
-        self, relative_path: Path | str, content: str | bytes | None = None
-    ) -> None:
+    def on_file_change(self, relative_path: Path | str) -> None:
         """Push the change to one file; see ``push_file_changes``."""
-        self.push_file_changes([(Path(relative_path), content)])
+        self.push_file_changes([Path(relative_path)])
 
     # --- Pulling from datasite outboxes ---
 

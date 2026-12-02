@@ -520,6 +520,16 @@ def test_send_to_non_peer_raises():
         ds_manager._send_file_change(file_path, "content")
 
 
+def _write_ds_files(ds_manager, paths: list[Path]) -> list[Path]:
+    """Write each of ``paths`` in the syftbox of ``ds_manager``, so a push can
+    read it."""
+    for path in paths:
+        file_path = ds_manager.syftbox_folder / path
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        file_path.write_text(path.name)
+    return paths
+
+
 def test_changes_for_two_datasites_go_to_each(monkeypatch):
     ds_manager, do_manager = SyftboxManager.pair_with_mock_drive_service_connection()
     sent = []
@@ -530,12 +540,10 @@ def test_changes_for_two_datasites_go_to_each(monkeypatch):
             (recipient, {fc.datasite_email for fc in message.proposed_file_changes})
         ),
     )
-    ds_manager.datasite_watcher_syncer.push_file_changes(
-        [
-            (Path(do_manager.email) / "a.txt", "a"),
-            (Path("other@example.com/b.txt"), "b"),
-        ]
+    paths = _write_ds_files(
+        ds_manager, [Path(do_manager.email) / "a.txt", Path("other@example.com/b.txt")]
     )
+    ds_manager.datasite_watcher_syncer.push_file_changes(paths)
     assert sorted(sent) == sorted(
         [
             (do_manager.email, {do_manager.email}),
@@ -560,13 +568,11 @@ def test_failure_for_one_recipient_still_sends_to_other(monkeypatch):
     monkeypatch.setattr(
         ConnectionRouter, "watcher_send_proposed_file_changes_message", send_message
     )
+    paths = _write_ds_files(
+        ds_manager, [Path("other@example.com/a.txt"), Path(do_manager.email) / "b.txt"]
+    )
     with pytest.raises(SyftPeerNotReadyError):
-        ds_manager.datasite_watcher_syncer.push_file_changes(
-            [
-                (Path("other@example.com/a.txt"), "a"),
-                (Path(do_manager.email) / "b.txt", "b"),
-            ]
-        )
+        ds_manager.datasite_watcher_syncer.push_file_changes(paths)
     assert sent == [do_manager.email]
 
 

@@ -131,7 +131,6 @@ def default_collection_variants(
 class SyftboxManagerConfig(BaseModel):
     email: str
     syftbox_folder: Path
-    write_files: bool = True
     has_ds_role: bool = False
     has_do_role: bool = False
     use_in_memory_cache: bool = True
@@ -319,7 +318,6 @@ class SyftboxManagerConfig(BaseModel):
         cls,
         email: str | None = None,
         syftbox_folder: Path | None = None,
-        write_files: bool = False,
         has_ds_role: bool = False,
         has_do_role: bool = False,
         use_in_memory_cache: bool = True,
@@ -349,7 +347,6 @@ class SyftboxManagerConfig(BaseModel):
             syftbox_folder=syftbox_folder,
             collections_folder=collections_folder,
             collection_specs=collection_specs,
-            write_files=write_files,
             cache_config=DataSiteOwnerEventCacheConfig(
                 email=email,
                 use_in_memory_cache=use_in_memory_cache,
@@ -384,7 +381,6 @@ class SyftboxManagerConfig(BaseModel):
         return cls(
             email=email,
             syftbox_folder=syftbox_folder,
-            write_files=write_files,
             has_ds_role=has_ds_role,
             has_do_role=has_do_role,
             use_in_memory_cache=use_in_memory_cache,
@@ -400,7 +396,6 @@ class SyftboxManagerConfig(BaseModel):
         email: str,
         token_path: Path,
         syftbox_folder: str | None = None,
-        write_files: bool = False,
         has_ds_role: bool = False,
         has_do_role: bool = False,
         use_in_memory_cache: bool = True,
@@ -459,7 +454,6 @@ class SyftboxManagerConfig(BaseModel):
             email=email,
             syftbox_folder=syftbox_folder,
             connection_router_config=connection_router_config,
-            write_files=write_files,
             persist_owner_state=persist_owner_state,
             datasite_owner_syncer_config=datasite_owner_syncer_config,
             datasite_watcher_syncer_config=datasite_watcher_syncer_config,
@@ -570,9 +564,7 @@ class SyftboxManager(BaseModelCallbackMixin):
         connection_router = ConnectionRouter(
             connections=connections, peer_store=peer_store
         )
-        file_writer = FileWriter(
-            base_path=config.syftbox_folder, write_files=config.write_files
-        )
+        file_writer = FileWriter(base_path=config.syftbox_folder)
 
         datasite_owner_syncer = None
         job_file_change_handler = None
@@ -1018,10 +1010,8 @@ class SyftboxManager(BaseModelCallbackMixin):
             if not is_normal_syncable_path(datasite_rel):
                 logger.warning(f"push_job_files: pushing non-syncable path {rel}")
 
-        # One call, so the whole job goes to its datasite as one message. A
-        # content of None is read from disk.
-        job_files = [(rel, None) for rel in relative_file_paths]
-        self.datasite_watcher_syncer.push_file_changes(job_files)
+        # One call, so the whole job is saved as one push to its datasite.
+        self.datasite_watcher_syncer.push_file_changes(relative_file_paths)
 
     # --- collection operations (used by the product layer) ---
 
@@ -1131,9 +1121,13 @@ class SyftboxManager(BaseModelCallbackMixin):
             if self.has_ds_role:
                 peer_emails = [peer.email for peer in self.peer_manager.syncable_peers]
                 self.peer_manager.warn_if_all_peers_incompatible(peer_emails)
-                self.datasite_watcher_syncer.sync_down(peer_emails)
-                # After the pull, so a saved message that cannot go never holds back results.
-                self.datasite_watcher_syncer.sync_up()
+                # Upload before the pull: the send queue holds paths, and the
+                # pull can overwrite a saved file before its upload reads it.
+                # The pull still runs when the upload raises.
+                try:
+                    self.datasite_watcher_syncer.sync_up()
+                finally:
+                    self.datasite_watcher_syncer.sync_down(peer_emails)
 
     def load_peers(self, force_download: bool = False):
         """Load peers from connection router. Delegates to PeerManager.
