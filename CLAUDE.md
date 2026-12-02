@@ -11,6 +11,9 @@ rates PRs against the same guidelines.
 @dev-guidelines/guidelines.md
 @dev-guidelines/language.md
 
+Before you commit, check every new or changed name and line in the diff against the low-level
+section of `guidelines.md`, and fix what breaks it. Ruff and the tests do not check this.
+
 If keeping an import at the top of a file causes a hard circular import, ask the user whether to
 resolve it now or later.
 
