@@ -16,6 +16,7 @@ def create_configs(
     use_in_memory_cache,
     policies,
     enclave_persist_owner_state=False,
+    enclave_persist_watcher_state=False,
 ) -> tuple:
     """Configs of the enclave, DO1, DO2 and DS, with ``policies`` in that order."""
     enclave_policy, do1_policy, do2_policy, ds_policy = policies
@@ -25,7 +26,7 @@ def create_configs(
         has_ds_role=True,
         use_in_memory_cache=use_in_memory_cache,
         persist_owner_state=enclave_persist_owner_state,
-        persist_watcher_state=enclave_persist_owner_state,
+        persist_watcher_state=enclave_persist_watcher_state,
         encryption_policy=enclave_policy,
         freeze_private_datasets=True,
     )

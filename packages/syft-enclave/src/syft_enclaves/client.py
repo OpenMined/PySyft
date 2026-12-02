@@ -841,6 +841,7 @@ class SyftEnclaveClient:
         token_path: Path | str | None = None,
         data_owners: list[str] | None = None,
         persist_owner_state: bool = False,
+        persist_watcher_state: bool = False,
     ) -> "SyftEnclaveClient":
         """Build an enclave client backed by a real Google Drive connection.
 
@@ -851,10 +852,13 @@ class SyftEnclaveClient:
             token_path: Path to a pre-authorized Google Drive OAuth token.
             data_owners: Emails whose approval gates every job on this enclave.
             persist_owner_state: Keep the state used to restore this datasite
-                later: the owner's event log, rolling state and checkpoints,
-                and the watcher state of its DS role. Off by default - an
-                enclave gets ephemeral keys and wipes its state on boot, so
-                there is never anything to restore.
+                later: the owner's event log, rolling state and checkpoints.
+                Off by default - an enclave gets ephemeral keys and wipes its
+                state on boot, so there is never anything to restore.
+            persist_watcher_state: Keep the watcher state of its DS role on its
+                Drive: the files it received from each DO and their hashes.
+                Off by default, because an enclave gets a new key at each boot
+                and cannot read state saved with an older key.
         """
         config = SyftRDSClientConfig.for_jupyter(
             email=email,
@@ -863,7 +867,7 @@ class SyftEnclaveClient:
             token_path=Path(token_path) if token_path is not None else None,
             encryption=True,
             persist_owner_state=persist_owner_state,
-            persist_watcher_state=persist_owner_state,
+            persist_watcher_state=persist_watcher_state,
             freeze_private_datasets=True,
         )
 
@@ -882,6 +886,7 @@ class SyftEnclaveClient:
         use_in_memory_cache: bool = True,
         encryption: bool = False,
         enclave_persist_owner_state: bool = False,
+        enclave_persist_watcher_state: bool = False,
     ) -> tuple[
         "SyftEnclaveClient",
         "SyftEnclaveClient",
@@ -901,6 +906,8 @@ class SyftEnclaveClient:
                 requires encryption.
             enclave_persist_owner_state: Whether the enclave keeps restorable
                 owner state. Off by default, as in production.
+            enclave_persist_watcher_state: Whether the enclave keeps the watcher
+                state of its DS role. Off by default, as in production.
         Returns:
             Tuple of (enclave, do1, do2, ds)
         """
@@ -914,7 +921,8 @@ class SyftEnclaveClient:
             ds_email,
             use_in_memory_cache,
             policies,
-            enclave_persist_owner_state,
+            enclave_persist_owner_state=enclave_persist_owner_state,
+            enclave_persist_watcher_state=enclave_persist_watcher_state,
         )
         clients = create_clients(configs)
         enclave, do1, do2, ds = clients

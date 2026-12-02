@@ -141,21 +141,37 @@ def test_persist_owner_state_reaches_do_syncer_config():
     assert default.sync.datasite_owner_syncer_config.persist_owner_state is True
 
 
-def test_for_enclave_keeps_no_watcher_state_by_default(monkeypatch):
-    """An enclave gets a new key at each boot and cannot read its saved
-    watcher state, so by default it keeps none."""
-    built = []
+def _config_from_for_enclave(monkeypatch, **kwargs) -> SyftRDSClientConfig:
+    """The config that ``SyftEnclaveClient.for_enclave`` builds, without a
+    connection."""
+    built_configs = []
     monkeypatch.setattr(
         SyftEnclaveClient,
         "from_config",
-        classmethod(lambda cls, config, data_owners=None: built.append(config)),
+        classmethod(lambda cls, config, data_owners=None: built_configs.append(config)),
     )
+    SyftEnclaveClient.for_enclave("enclave@openmined.org", **kwargs)
+    [config] = built_configs
+    return config
 
-    SyftEnclaveClient.for_enclave("enclave@openmined.org")
 
-    [config] = built
+def test_for_enclave_keeps_no_watcher_state_by_default(monkeypatch):
+    """An enclave gets a new key at each boot and cannot read its saved
+    watcher state, so by default it keeps none."""
+    config = _config_from_for_enclave(monkeypatch)
+
     watcher_syncer_config = config.sync.datasite_watcher_syncer_config
     assert (
         watcher_syncer_config.datasite_watcher_cache_config.persist_watcher_state
         is False
     )
+
+
+def test_for_enclave_watcher_state_independent_of_owner_state(monkeypatch):
+    config = _config_from_for_enclave(
+        monkeypatch, persist_owner_state=False, persist_watcher_state=True
+    )
+
+    watcher_syncer_config = config.sync.datasite_watcher_syncer_config
+    assert watcher_syncer_config.datasite_watcher_cache_config.persist_watcher_state
+    assert config.sync.datasite_owner_syncer_config.persist_owner_state is False
