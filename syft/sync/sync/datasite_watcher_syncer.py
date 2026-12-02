@@ -166,16 +166,22 @@ class DatasiteWatcherSyncer(BaseModelCallbackMixin):
         """Send the saved files to ``recipient`` in messages of at most
         ``MAX_MESSAGE_SIZE``, with one message in memory at a time. A file that
         is gone from disk is not sent."""
-        entry_ids = self.send_queue.entry_ids(recipient)
-        paths = self.send_queue.paths(recipient, entry_ids)
-        missing = [p for p in paths if not self._local_path(recipient, p).is_file()]
-        if missing:
-            warnings.warn(f"Not sending files to {recipient} that are gone: {missing}")
-            self.send_queue.remove_paths(recipient, entry_ids, missing)
+        recipient_datasite_entry_ids = self.send_queue.entry_ids_in_datasite(recipient)
+        paths = self.send_queue.paths(recipient, recipient_datasite_entry_ids)
+        missing_files = [
+            p for p in paths if not self._local_path(recipient, p).is_file()
+        ]
+        if missing_files:
+            warnings.warn(
+                f"Not sending files to {recipient} that are gone: {missing_files}"
+            )
+            self.send_queue.remove_paths(
+                recipient, recipient_datasite_entry_ids, missing_files
+            )
         sized_paths = [
             (p, self._local_path(recipient, p).stat().st_size)
             for p in paths
-            if p not in missing
+            if p not in missing_files
         ]
         for message_paths in split_by_size(sized_paths, MAX_MESSAGE_SIZE):
             message = self._message_from_files(recipient, message_paths)
@@ -184,7 +190,9 @@ class DatasiteWatcherSyncer(BaseModelCallbackMixin):
                 recipient, message
             )
             self._record_sent_hashes(message)
-            self.send_queue.remove_paths(recipient, entry_ids, message_paths)
+            self.send_queue.remove_paths(
+                recipient, recipient_datasite_entry_ids, message_paths
+            )
 
     def _message_from_files(
         self, recipient: str, paths: list[Path]

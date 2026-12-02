@@ -174,7 +174,7 @@ def test_send_queue_saves_paths_not_content(monkeypatch):
             ds_manager._send_file_change(file_path, content)
 
     send_queue = ds_manager.datasite_watcher_syncer.send_queue
-    [entry_id] = send_queue.entry_ids(do_manager.email)
+    [entry_id] = send_queue.entry_ids_in_datasite(do_manager.email)
     entry = send_queue.read_entry(do_manager.email, entry_id)
     assert entry.paths == [Path(file_path).relative_to(do_manager.email)]
     saved = [p.read_text() for p in send_queue.folder.rglob("*") if p.is_file()]
@@ -191,7 +191,7 @@ def test_job_saved_as_one_push_sent_as_one_message(monkeypatch):
         with pytest.raises(ConnectionUnavailableError):
             ds_manager.push_job_files(job_dir)
     send_queue = ds_manager.datasite_watcher_syncer.send_queue
-    [entry_id] = send_queue.entry_ids(do_manager.email)
+    [entry_id] = send_queue.entry_ids_in_datasite(do_manager.email)
     assert len(send_queue.read_entry(do_manager.email, entry_id).paths) == 3
 
     ds_manager.sync()
@@ -237,7 +237,7 @@ def test_push_over_max_size_resumes_after_failed_message(monkeypatch):
         with pytest.raises(ConnectionUnavailableError):
             ds_manager.push_job_files(job_dir)
     send_queue = ds_manager.datasite_watcher_syncer.send_queue
-    [entry_id] = send_queue.entry_ids(do_manager.email)
+    [entry_id] = send_queue.entry_ids_in_datasite(do_manager.email)
     [waiting] = send_queue.read_entry(do_manager.email, entry_id).paths
     assert waiting.name == "b.py"
 
@@ -305,7 +305,7 @@ def test_file_gone_before_upload_not_sent(monkeypatch):
     with pytest.warns(UserWarning, match="gone"):
         ds_manager.sync()
     send_queue = ds_manager.datasite_watcher_syncer.send_queue
-    assert send_queue.entry_ids(do_manager.email) == []
+    assert send_queue.entry_ids_in_datasite(do_manager.email) == []
 
 
 def test_saved_message_encrypted_with_peer_key_at_upload(monkeypatch):
@@ -353,19 +353,19 @@ def test_split_by_size_keeps_big_file_alone():
 def test_remove_paths_keeps_push_saved_later(tmp_path):
     send_queue = SendQueue(tmp_path)
     send_queue.add("do@example.com", [Path("a.txt")])
-    listed = send_queue.entry_ids("do@example.com")
+    listed = send_queue.entry_ids_in_datasite("do@example.com")
     send_queue.add("do@example.com", [Path("a.txt")])
 
     send_queue.remove_paths("do@example.com", listed, [Path("a.txt")])
 
-    [entry_id] = send_queue.entry_ids("do@example.com")
+    [entry_id] = send_queue.entry_ids_in_datasite("do@example.com")
     assert entry_id not in listed
 
 
 def test_send_queue_entry_of_later_version_refused(tmp_path):
     send_queue = SendQueue(tmp_path)
     later_version = _save_later_version_entry(send_queue, "do@example.com")
-    [entry_id] = send_queue.entry_ids("do@example.com")
+    [entry_id] = send_queue.entry_ids_in_datasite("do@example.com")
 
     with pytest.raises(ValueError, match=f"version {later_version}"):
         send_queue.read_entry("do@example.com", entry_id)

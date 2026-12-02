@@ -32,7 +32,8 @@ SEND_QUEUE_ENTRY_SUFFIX = ".json"
 SEND_QUEUE_ENTRY_VERSION = 3
 # The most file content, in bytes, that one message holds. A bigger file goes
 # alone.
-MAX_MESSAGE_SIZE = 10 * 1024 * 1024
+# max 50 MB
+MAX_MESSAGE_SIZE = 50 * 1024 * 1024
 
 
 def datasite_send_queue_path(syftbox_folder: Path | str, email: str) -> Path:
@@ -98,7 +99,7 @@ class SendQueue:
             return []
         return sorted(p.name for p in self.folder.iterdir() if p.is_dir())
 
-    def entry_ids(self, recipient: str) -> list[str]:
+    def entry_ids_in_datasite(self, recipient: str) -> list[str]:
         """The ids of the saved pushes to ``recipient``, oldest first."""
         entry_ids = [
             p.stem
