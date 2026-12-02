@@ -168,6 +168,8 @@ Integration tests need OAuth tokens in the `credentials/` folder, and the env va
   it out in the PR description.
 - Variable names are precise, but brief. When a folder is the review folder, name it
   `review_folder`, not `folder`.
+- A name says what the thing is. Do not name a variable after a state alone, such as
+  `missing`, `pending` or `new`: name it `missing_files`, `pending_paths` or `new_hash`.
 - Drop articles and padding words from every name. Length is fine when every word earns it.
 - Functions and variables use `snake_case`, classes use `PascalCase`, and constants use
   `UPPER_SNAKE_CASE`. Private methods start with an underscore: `_helper()`.
