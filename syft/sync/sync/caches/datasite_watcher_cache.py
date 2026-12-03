@@ -387,6 +387,7 @@ class DataSiteWatcherCache(BaseModel):
             self._rolling_state_local(peer_email).event_count
             >= DEFAULT_CHECKPOINT_EVENT_THRESHOLD
         ):
+            # this only runs once 50 events have built up
             self._fold_rolling_state_into_checkpoint(peer_email)
 
     def _fold_rolling_state_into_checkpoint(self, peer_email: str) -> None:
