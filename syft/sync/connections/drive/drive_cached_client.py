@@ -192,8 +192,9 @@ class DriveCachedClient:
     """The Drive client of one account, and where syft's folders are in it.
 
     It logs in, finds and creates syft's folders, follows the version rules for
-    a versioned folder name, and caches the folder ids so a lookup costs no
-    Drive call the second time. The router's connections share one.
+    a versioned folder name, and caches the folder ids, and the ids of the files
+    peers share, so a lookup costs no Drive call the second time. The router's
+    connections share one.
     """
 
     client: GDriveClient
@@ -210,6 +211,10 @@ class DriveCachedClient:
     own_datasite_outbox_cache: dict[str, str] = field(default_factory=dict, init=False)
     # sender email -> id of my archive folder for that sender.
     archive_folder_id_cache: dict[str, str] = field(default_factory=dict, init=False)
+    # peer email -> id of its SYFT_version.json, from the changes feed.
+    peer_info_file_id_cache: dict[str, str] = field(default_factory=dict, init=False)
+    # peer email -> id of the key bundle it published for me, from the changes feed.
+    peer_bundle_file_id_cache: dict[str, str] = field(default_factory=dict, init=False)
     # Shows what peers shared after its bookmark. None in a copy for another thread.
     changes_feed: DriveChangesFeedAPI | None = field(default=None, init=False)
 
@@ -295,7 +300,7 @@ class DriveCachedClient:
         return clone
 
     def copy_caches_to(self, other: "DriveCachedClient") -> None:
-        """Seed the folder ids of ``other`` from this one."""
+        """Seed the folder and file ids of ``other`` from this one."""
         other._syftbox_folder_id = self._syftbox_folder_id
         other._personal_syftbox_folder_id = self._personal_syftbox_folder_id
         other.peer_datasite_inbox_cache = dict(self.peer_datasite_inbox_cache)
@@ -303,6 +308,8 @@ class DriveCachedClient:
         other.own_datasite_inbox_cache = dict(self.own_datasite_inbox_cache)
         other.own_datasite_outbox_cache = dict(self.own_datasite_outbox_cache)
         other.archive_folder_id_cache = dict(self.archive_folder_id_cache)
+        other.peer_info_file_id_cache = dict(self.peer_info_file_id_cache)
+        other.peer_bundle_file_id_cache = dict(self.peer_bundle_file_id_cache)
 
     def reset_caches(self) -> None:
         self._syftbox_folder_id = None
@@ -312,6 +319,8 @@ class DriveCachedClient:
         self.own_datasite_inbox_cache.clear()
         self.own_datasite_outbox_cache.clear()
         self.archive_folder_id_cache.clear()
+        self.peer_info_file_id_cache.clear()
+        self.peer_bundle_file_id_cache.clear()
 
     def get_syftbox_folder_id(self) -> str:
         """/SyftBox"""
@@ -539,19 +548,17 @@ class DriveCachedClient:
             self.own_datasite_inbox_cache.keys() | self.own_datasite_outbox_cache.keys()
         )
 
-    def forget_own_inbox_folder_id(self, folder_id: str) -> None:
-        """Drop ``folder_id`` from the inbox folders that peers made for my
-        datasite."""
-        cache = self.own_datasite_inbox_cache
-        for peer_email in [p for p, cached in cache.items() if cached == folder_id]:
-            del cache[peer_email]
-
-    def forget_own_outbox_folder_id(self, folder_id: str) -> None:
-        """Drop ``folder_id`` from the outbox folders that peers made for my
-        datasite."""
-        cache = self.own_datasite_outbox_cache
-        for peer_email in [p for p, cached in cache.items() if cached == folder_id]:
-            del cache[peer_email]
+    def forget_peer_file_id(self, file_id: str) -> None:
+        """Drop ``file_id`` from every cache the changes feed fills: the folders
+        peers made for my datasite, and their version files and key bundles."""
+        for cache in (
+            self.own_datasite_inbox_cache,
+            self.own_datasite_outbox_cache,
+            self.peer_info_file_id_cache,
+            self.peer_bundle_file_id_cache,
+        ):
+            for peer_email in [p for p, cached in cache.items() if cached == file_id]:
+                del cache[peer_email]
 
     def get_own_datasite_inbox_id(self, peer_email: str) -> str | None:
         """Get folder: syft_datasite_{self}_inbox_{peer}, owned by peer."""

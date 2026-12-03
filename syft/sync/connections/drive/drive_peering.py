@@ -60,11 +60,6 @@ class DrivePeeringConnection(PeeringConnection):
         # SYFT_peers.json as loaded: peer email -> {"state", "public_encryption_bundle"},
         # plus "_meta" -> {"version"}. None until the first read.
         self._peers_json_cache: dict[str, dict[str, Any]] | None = None
-        # What the changes feed showed, before Drive's search finds it:
-        # peer email -> id of its SYFT_version.json,
-        self._peer_info_file_ids: dict[str, str] = {}
-        # peer email -> id of the key bundle it published for me.
-        self._peer_bundle_file_ids: dict[str, str] = {}
 
     def clone_for_thread(self) -> "DrivePeeringConnection":
         """Peering over a new Drive client, for use from another thread, with
@@ -74,16 +69,12 @@ class DrivePeeringConnection(PeeringConnection):
         clone._peers_json_cache = (
             dict(self._peers_json_cache) if self._peers_json_cache is not None else None
         )
-        clone._peer_info_file_ids = dict(self._peer_info_file_ids)
-        clone._peer_bundle_file_ids = dict(self._peer_bundle_file_ids)
         return clone
 
     def reset_caches(self) -> None:
         self._cached_client.reset_caches()
         self._encryption_bundles_folder_id = None
         self._peers_json_cache = None
-        self._peer_info_file_ids.clear()
-        self._peer_bundle_file_ids.clear()
 
     def whoami(self) -> str:
         """Return the email of the Google account behind the Drive service."""
@@ -281,7 +272,8 @@ class DrivePeeringConnection(PeeringConnection):
             )
         for change in changes_feed.read_new_changes():
             if change.removed:
-                self._forget_peer_file_id(change.file_id)
+                # A removed file has no name, so it may be in any of the caches.
+                self._cached_client.forget_peer_file_id(change.file_id)
             elif change.owner_email not in (None, self._cached_client.email):
                 self._cache_file_id_from_change(change)
 
@@ -305,19 +297,9 @@ class DrivePeeringConnection(PeeringConnection):
                     folder.peer_email, change.file_id
                 )
         elif is_file and name == SYFT_VERSION_FILE:
-            self._peer_info_file_ids[owner_email] = change.file_id
+            self._cached_client.peer_info_file_id_cache[owner_email] = change.file_id
         elif is_file and name == bundle_name:
-            self._peer_bundle_file_ids[owner_email] = change.file_id
-
-    def _forget_peer_file_id(self, file_id: str) -> None:
-        """Forget ``file_id``, a file that was removed or trashed. Its change
-        has no name, so it may be any of the cached files."""
-        self._cached_client.forget_own_inbox_folder_id(file_id)
-        self._cached_client.forget_own_outbox_folder_id(file_id)
-        for peer_file_ids in (self._peer_info_file_ids, self._peer_bundle_file_ids):
-            removed = [p for p, kept in peer_file_ids.items() if kept == file_id]
-            for peer_email in removed:
-                del peer_file_ids[peer_email]
+            self._cached_client.peer_bundle_file_id_cache[owner_email] = change.file_id
 
     def _get_own_peer_info_file_id(self) -> Optional[str]:
         """Find the own peer info file, SYFT_version.json, in /SyftBox."""
@@ -359,8 +341,9 @@ class DrivePeeringConnection(PeeringConnection):
     def _get_peer_info_file_id_of(self, peer_email: str) -> Optional[str]:
         """Find the peer info file, SYFT_version.json, of ``peer_email``: in the
         changes feed, else with a Drive search."""
-        if peer_email in self._peer_info_file_ids:
-            return self._peer_info_file_ids[peer_email]
+        peer_info_file_ids = self._cached_client.peer_info_file_id_cache
+        if peer_email in peer_info_file_ids:
+            return peer_info_file_ids[peer_email]
         query = (
             f"name='{SYFT_VERSION_FILE}' and trashed=false and '{peer_email}' in owners"
         )
@@ -517,8 +500,9 @@ class DrivePeeringConnection(PeeringConnection):
     def _find_peer_bundle_file_id(self, peer: str) -> str | None:
         """The id of the bundle ``peer`` wrote for me: from the changes feed,
         else with a Drive search. None when there is none."""
-        if peer in self._peer_bundle_file_ids:
-            return self._peer_bundle_file_ids[peer]
+        peer_bundle_file_ids = self._cached_client.peer_bundle_file_id_cache
+        if peer in peer_bundle_file_ids:
+            return peer_bundle_file_ids[peer]
         filename = self._encryption_bundle_filename(peer, self._cached_client.email)
         query = f"name='{filename}' and trashed=false and '{peer}' in owners"
         results = execute_with_retries(
