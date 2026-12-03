@@ -7,6 +7,7 @@ instead of the "not approved yet" one, and peering still completes.
 import pytest
 from syft.sync.connections.drive.drive_peering import DrivePeeringConnection
 from syft.sync.connections.drive.gdrive_client import GDriveClient
+from syft.sync.peers.peer import PeerSetupError
 from syft.sync.syftbox_manager import SyftboxManager
 from syft.sync.version.exceptions import UnreadablePeerInfoError, VersionUnknownError
 from syft.sync.version.peer_manager import CompatAction
@@ -84,3 +85,15 @@ def test_peering_with_unsupported_peer_completes(monkeypatch):
         do_manager.email, CompatAction.SYNC
     )
     assert result.should_skip and "does not support" in result.unknown_reason
+
+
+def test_approved_peer_with_unreadable_file_is_invalid(monkeypatch):
+    ds_manager, do_manager = SyftboxManager.pair_with_mock_drive_service_connection()
+    monkeypatch.setattr(
+        GDriveClient, "download_file", _download_file_returning(EARLIER_RELEASE_FILE)
+    )
+    with pytest.warns(UserWarning, match="does not support"):
+        ds_manager.peer_manager.load_peer_infos_parallel([do_manager.email])
+
+    with pytest.raises(PeerSetupError, match="does not support"):
+        ds_manager.peer_manager.validate_peer_ready(do_manager.email)
