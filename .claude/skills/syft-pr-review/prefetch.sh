@@ -44,10 +44,15 @@ grep -E '(\.lock|lock\.json|\.ipynb|\.min\.(js|css)|\.svg|\.png|\.csv|\.parquet)
   "$OUT/files.txt" >"$OUT/files-skippable.txt" || true
 
 # ----------------------------------------------------------------- history ---
-git fetch -q origin "$HEAD_REF" "$BASE_REF" "$DEFAULT_REF" 2>/dev/null || true
+git fetch -q origin "$BASE_REF" "$DEFAULT_REF" 2>/dev/null || true
 
-git log --oneline --no-merges "origin/$HEAD_REF" "^origin/$BASE_REF" >"$OUT/commits.txt"
-git log --oneline --merges "origin/$HEAD_REF" "^origin/$BASE_REF" >"$OUT/merges.txt"
+# A PR from a fork has no origin/<head> branch, so the head is always read
+# from GitHub's pull/<N>/head ref, which exists for every PR.
+HEAD_REV="refs/pr-review/$PR"
+git fetch -q -f origin "pull/$PR/head:$HEAD_REV"
+
+git log --oneline --no-merges "$HEAD_REV" "^origin/$BASE_REF" >"$OUT/commits.txt"
+git log --oneline --merges "$HEAD_REV" "^origin/$BASE_REF" >"$OUT/merges.txt"
 
 # Step 1 of the skill: does the description name a base branch that has not
 # landed yet? Every local branch named in the body is tested for ancestry, so
@@ -94,8 +99,8 @@ while IFS=$'\t' read -r path chunk; do
     # No \b: git grep's ERE does not support it. A def is followed by "(",
     # a class by "(" or ":", which is boundary enough to not match a prefix.
     git grep -nE "^[[:space:]]*(async def|def|class)[[:space:]]+${name}[[:space:]]*[(:]" \
-      "origin/$HEAD_REF" -- "$path" 2>/dev/null \
-      | sed "s|^origin/$HEAD_REF:|  |" >>"$OUT/new-symbols.txt" || true
+      "$HEAD_REV" -- "$path" 2>/dev/null \
+      | sed "s|^$HEAD_REV:|  |" >>"$OUT/new-symbols.txt" || true
   done
 done <"$OUT/diff-index.txt"
 sort -u -o "$OUT/new-symbols.txt" "$OUT/new-symbols.txt"

@@ -125,11 +125,11 @@ def test_do_cache_aware_sync_gdrive():
 @pytest.mark.flaky(reruns=3, reruns_delay=2)
 @pytest.mark.usefixtures("setup_delete_syftboxes")
 def test_ds_cache_aware_sync_gdrive():
-    """Real GDrive test: Create DS, sync 3 files, create 2 more, restart with same cache,
-    verify cache has 3 events, sync and end up with 5.
+    """Real GDrive test: Create DS, sync 3 files, create 2 more, restart the DS,
+    verify its state is restored, sync and end up with 5.
 
-    This test verifies that when a DS manager is restarted with a persisted filesystem cache,
-    it uses the cached last_msg_id_per_peer to only download new events.
+    This test verifies that a restarted DS restores the received message ids
+    from its saved state, so it downloads only new events.
     """
     # Create initial pair with filesystem cache
     ds_manager1, do_manager1 = (
@@ -171,8 +171,8 @@ def test_ds_cache_aware_sync_gdrive():
     assert initial_hash_count >= 3, (
         f"Should have at least 3 file hashes cached, got {initial_hash_count}"
     )
-    assert len(ds_cache1.last_msg_id_per_peer) > 0, (
-        "Should have the last message of each peer"
+    assert ds_cache1.rolling_state_per_peer[do_manager1.email].received_msg_ids, (
+        "Should have the received message ids of the DO"
     )
 
     # Save the syftbox_folder for creating a new manager
@@ -196,18 +196,15 @@ def test_ds_cache_aware_sync_gdrive():
         check_versions=False,
     )
     new_ds_manager = SyftboxManager.from_config(new_ds_config)
+    new_ds_manager.load_peers()
 
-    # Verify the new manager's cache loaded existing events from disk
+    # Verify the new manager restored its state from the DS's storage
     new_cache = new_ds_manager.datasite_watcher_syncer.datasite_watcher_cache
-    assert len(new_cache.events_connection) == initial_cache_count, (
-        f"New manager cache should have loaded {initial_cache_count} events from disk, "
-        f"got {len(new_cache.events_connection)}"
-    )
-    assert len(new_cache.last_msg_id_per_peer) > 0, (
-        "last_msg_id_per_peer should be pre-populated from disk cache"
+    assert new_cache.rolling_state_per_peer[do_manager1.email].received_msg_ids, (
+        "the received message ids should be restored from the saved state"
     )
     assert len(new_cache.file_hashes) >= 3, (
-        f"New manager should have at least 3 file hashes pre-populated, got {len(new_cache.file_hashes)}"
+        f"New manager should have at least 3 file hashes restored, got {len(new_cache.file_hashes)}"
     )
 
     # Sync the new manager - should only download the new events

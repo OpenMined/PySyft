@@ -9,9 +9,10 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from syft_migration import MigrationError
 
+from syft.sync.utils.syftbox_utils import lowercase_email
 from syft.sync.connections.drive.gdrive_client import GOOGLE_FOLDER_MIME_TYPE
 from syft.sync.connections.drive.drive_cached_client import (
     GDRIVE_P2P_FOLDER_DATASITE_PREFIX,
@@ -39,6 +40,11 @@ class GdriveEncryptionBundlesFolder(BaseModel):
     """Folder for encryption bundles: syft_encryption_bundles#email"""
 
     email: str
+
+    @field_validator("email")
+    @classmethod
+    def _lowercase_email(cls, email: str) -> str:
+        return lowercase_email(email)
 
     def as_string(self) -> str:
         return f"syft_encryption_bundles#{self.email}"
@@ -221,8 +227,8 @@ class DrivePeeringConnection(PeeringConnection):
             owners = f.get("owners", [])
             if (
                 len(owners) != 1
-                or owners[0].get("emailAddress", "").casefold()
-                != folder.peer_email.casefold()
+                or lowercase_email(owners[0].get("emailAddress", ""))
+                != folder.peer_email
             ):
                 continue
             if folder.datasite_email == self._cached_client.email:
