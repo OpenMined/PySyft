@@ -21,6 +21,7 @@ from syft.sync.connections.drive.gdrive_client import (
     GDriveClient,
     build_drive_service,
 )
+from syft.sync.connections.drive.drive_changes_feed import DriveChangesFeedAPI
 from syft.sync.connections.drive.gdrive_retry import execute_with_retries
 from syft.sync.events.file_change_event import FileChangeEventsMessageFileName
 from syft.sync.connections.naming import timestamp_from_message_name
@@ -207,8 +208,9 @@ class DriveCachedClient:
     """The Drive client of one account, and where syft's folders are in it.
 
     It logs in, finds and creates syft's folders, follows the version rules for
-    a versioned folder name, and caches the folder ids so a lookup costs no
-    Drive call the second time. The router's connections share one.
+    a versioned folder name, and caches the folder ids, and the ids of the files
+    peers share, so a lookup costs no Drive call the second time. The router's
+    connections share one.
     """
 
     client: GDriveClient
@@ -225,13 +227,23 @@ class DriveCachedClient:
     own_datasite_outbox_cache: dict[str, str] = field(default_factory=dict, init=False)
     # sender email -> id of my archive folder for that sender.
     archive_folder_id_cache: dict[str, str] = field(default_factory=dict, init=False)
+    # peer email -> id of its SYFT_version.json, from the changes feed.
+    peer_info_file_id_cache: dict[str, str] = field(default_factory=dict, init=False)
+    # peer email -> id of the key bundle it published for me, from the changes feed.
+    peer_bundle_file_id_cache: dict[str, str] = field(default_factory=dict, init=False)
+    # Shows what peers shared after its bookmark. None in a copy for another thread.
+    changes_feed: DriveChangesFeedAPI | None = field(default=None, init=False)
 
     def __post_init__(self) -> None:
         self.email = lowercase_email(self.email)
 
     @classmethod
     def from_config(cls, config: "GdriveConnectionConfig") -> "DriveCachedClient":
-        return cls.from_token_path(config.email, config.token_path)
+        return cls.from_token_path(
+            config.email,
+            config.token_path,
+            bookmark_at_build=config.bookmark_at_build,
+        )
 
     @classmethod
     def from_token_path(
@@ -239,6 +251,7 @@ class DriveCachedClient:
         email: str,
         token_path: Path | None,
         warm_syftbox_folder_id_cache: bool = True,
+        bookmark_at_build: bool = True,
     ) -> "DriveCachedClient":
         """Log in with the OAuth token at ``token_path``, or with Colab's own
         login when ``token_path`` is None."""
@@ -248,7 +261,9 @@ class DriveCachedClient:
             else None
         )
         new_service = partial(build_drive_service, credentials, environment=check_env())
-        return cls._build(email, new_service, warm_syftbox_folder_id_cache)
+        return cls._build(
+            email, new_service, warm_syftbox_folder_id_cache, bookmark_at_build
+        )
 
     @classmethod
     def from_service(
@@ -256,6 +271,7 @@ class DriveCachedClient:
         email: str,
         mock_service: "MockDriveService",
         warm_syftbox_folder_id_cache: bool = True,
+        bookmark_at_build: bool = True,
     ) -> "DriveCachedClient":
         """A client for ``email`` over the backing store of ``mock_service``,
         for tests."""
@@ -264,7 +280,9 @@ class DriveCachedClient:
         )
 
         new_service = partial(MockDriveService, mock_service._backing_store, email)
-        return cls._build(email, new_service, warm_syftbox_folder_id_cache)
+        return cls._build(
+            email, new_service, warm_syftbox_folder_id_cache, bookmark_at_build
+        )
 
     @classmethod
     def _build(
@@ -272,6 +290,7 @@ class DriveCachedClient:
         email: str,
         new_service: Callable[[], Any],
         warm_syftbox_folder_id_cache: bool,
+        bookmark_at_build: bool,
     ) -> "DriveCachedClient":
         """A client over a Drive service from ``new_service``, which also builds
         the service of each copy for another thread.
@@ -280,8 +299,14 @@ class DriveCachedClient:
             warm_syftbox_folder_id_cache: If True, eagerly resolve the personal
                 SyftBox folder id (2-3 API calls). Pass False when the caller
                 seeds the caches.
+            bookmark_at_build: If True, take the changes feed's bookmark now (1
+                API call). Pass False for a client that never loads peers; the
+                feed then takes it at its first read.
         """
         cached_client = cls(GDriveClient(new_service(), new_service), email)
+        cached_client.changes_feed = DriveChangesFeedAPI(cached_client.client)
+        if bookmark_at_build:
+            cached_client.changes_feed.take_bookmark()
         if warm_syftbox_folder_id_cache:
             cached_client.get_personal_syftbox_folder_id()
         return cached_client
@@ -294,7 +319,7 @@ class DriveCachedClient:
         return clone
 
     def copy_caches_to(self, other: "DriveCachedClient") -> None:
-        """Seed the folder ids of ``other`` from this one."""
+        """Seed the folder and file ids of ``other`` from this one."""
         other._syftbox_folder_id = self._syftbox_folder_id
         other._personal_syftbox_folder_id = self._personal_syftbox_folder_id
         other.peer_datasite_inbox_cache = dict(self.peer_datasite_inbox_cache)
@@ -302,6 +327,8 @@ class DriveCachedClient:
         other.own_datasite_inbox_cache = dict(self.own_datasite_inbox_cache)
         other.own_datasite_outbox_cache = dict(self.own_datasite_outbox_cache)
         other.archive_folder_id_cache = dict(self.archive_folder_id_cache)
+        other.peer_info_file_id_cache = dict(self.peer_info_file_id_cache)
+        other.peer_bundle_file_id_cache = dict(self.peer_bundle_file_id_cache)
 
     def reset_caches(self) -> None:
         self._syftbox_folder_id = None
@@ -311,6 +338,8 @@ class DriveCachedClient:
         self.own_datasite_inbox_cache.clear()
         self.own_datasite_outbox_cache.clear()
         self.archive_folder_id_cache.clear()
+        self.peer_info_file_id_cache.clear()
+        self.peer_bundle_file_id_cache.clear()
 
     def get_syftbox_folder_id(self) -> str:
         """/SyftBox"""
@@ -521,6 +550,34 @@ class DriveCachedClient:
         if folder_id is not None:
             self.peer_datasite_outbox_cache[peer_email] = folder_id
         return folder_id
+
+    def cache_own_inbox_folder_id(self, peer_email: str, folder_id: str) -> None:
+        """Keep the id of the inbox folder that ``peer_email`` made for my
+        datasite, unless one is cached already."""
+        self.own_datasite_inbox_cache.setdefault(peer_email, folder_id)
+
+    def cache_own_outbox_folder_id(self, peer_email: str, folder_id: str) -> None:
+        """Keep the id of the outbox folder that ``peer_email`` made for my
+        datasite, unless one is cached already."""
+        self.own_datasite_outbox_cache.setdefault(peer_email, folder_id)
+
+    def peers_with_cached_own_datasite_folder(self) -> set[str]:
+        """The peers whose folder for my datasite is cached."""
+        return (
+            self.own_datasite_inbox_cache.keys() | self.own_datasite_outbox_cache.keys()
+        )
+
+    def forget_peer_file_id(self, file_id: str) -> None:
+        """Drop ``file_id`` from every cache the changes feed fills: the folders
+        peers made for my datasite, and their version files and key bundles."""
+        for cache in (
+            self.own_datasite_inbox_cache,
+            self.own_datasite_outbox_cache,
+            self.peer_info_file_id_cache,
+            self.peer_bundle_file_id_cache,
+        ):
+            for peer_email in [p for p, cached in cache.items() if cached == file_id]:
+                del cache[peer_email]
 
     def get_own_datasite_inbox_id(self, peer_email: str) -> str | None:
         """Get folder: syft_datasite_{self}_inbox_{peer}, owned by peer."""

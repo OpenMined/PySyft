@@ -101,6 +101,15 @@ class MockDriveBackingStore(BaseModel):
 
     files: Dict[str, MockDriveFile] = Field(default_factory=dict)
     permissions: Dict[str, List[MockPermission]] = Field(default_factory=dict)
+    # Ids of the files that changed, oldest first: the changes feed of every user.
+    change_log: List[str] = Field(default_factory=list)
+    # Like a Workspace account, search leaves out the files another account
+    # owns, while listing a folder by id still shows them.
+    search_hides_shared_files: bool = False
+
+    def record_change(self, file_id: str) -> None:
+        """Add ``file_id`` to the changes feed."""
+        self.change_log.append(file_id)
 
     def add_file(self, file: MockDriveFile) -> None:
         """Add a file to the backing store."""
@@ -112,6 +121,7 @@ class MockDriveBackingStore(BaseModel):
                 emailAddress=file.owners[0]["emailAddress"] if file.owners else None,
             )
         ]
+        self.record_change(file.id)
 
     def get_file(self, file_id: str) -> Optional[MockDriveFile]:
         """Get a file by ID."""
@@ -123,12 +133,14 @@ class MockDriveBackingStore(BaseModel):
             del self.files[file_id]
         if file_id in self.permissions:
             del self.permissions[file_id]
+        self.record_change(file_id)
 
     def add_permission(self, file_id: str, permission: MockPermission) -> None:
         """Add a permission to a file."""
         if file_id not in self.permissions:
             self.permissions[file_id] = []
         self.permissions[file_id].append(permission)
+        self.record_change(file_id)
 
     def get_permissions(self, file_id: str) -> List[MockPermission]:
         """Get permissions for a file."""
@@ -446,9 +458,10 @@ class MockListRequest:
         # Filter files and check access (use for_search=True to exclude "anyone" from search)
         matching_files = []
         for file in self._backing_store.files.values():
-            if filter_func(file) and _check_file_access(
+            visible = _check_file_access(
                 self._backing_store, file.id, self._current_user, for_search=True
-            ):
+            ) and not self._hidden_from_search(file)
+            if filter_func(file) and visible:
                 matching_files.append(file)
 
         # Sort files
@@ -490,6 +503,14 @@ class MockListRequest:
             result["nextPageToken"] = str(end_idx)
 
         return result
+
+    def _hidden_from_search(self, file: MockDriveFile) -> bool:
+        """Whether search leaves out ``file``: another account owns it, the
+        store hides such files, and the query does not list a folder by id."""
+        lists_folder = self._q is not None and " in parents" in self._q
+        owned = any(o.get("emailAddress") == self._current_user for o in file.owners)
+        hides = self._backing_store.search_hides_shared_files
+        return hides and not lists_folder and not owned
 
 
 class MockCreateRequest:
@@ -591,6 +612,7 @@ class MockUpdateRequest:
                     file.parents.append(parent_id)
 
         file.modifiedTime = datetime.utcnow().isoformat() + "Z"
+        self._backing_store.record_change(file.id)
 
         return file.to_metadata(self._fields)
 
@@ -915,6 +937,70 @@ class MockAboutResource:
         return MockAboutGetRequest(self._current_user, fields=fields)
 
 
+class MockStartPageTokenRequest:
+    """Mock request for changes().getStartPageToken()."""
+
+    def __init__(self, backing_store: MockDriveBackingStore):
+        self._backing_store = backing_store
+
+    def execute(self) -> Dict[str, Any]:
+        return {"startPageToken": str(len(self._backing_store.change_log))}
+
+
+class MockChangesListRequest:
+    """Mock request for changes().list(): the changes since ``pageToken`` to the
+    files ``current_user`` can see, and to every removed file."""
+
+    def __init__(
+        self,
+        backing_store: MockDriveBackingStore,
+        current_user: str,
+        pageToken: str,
+        fields: str | None = None,
+        pageSize: int = 100,
+    ):
+        self._backing_store = backing_store
+        self._current_user = current_user
+        self._page_token = pageToken
+        self._page_size = pageSize
+
+    def execute(self) -> Dict[str, Any]:
+        change_log = self._backing_store.change_log
+        start = int(self._page_token)
+        end = min(start + self._page_size, len(change_log))
+        changes = []
+        for file_id in dict.fromkeys(change_log[start:end]):
+            file = self._backing_store.get_file(file_id)
+            if file is None:
+                changes.append({"fileId": file_id, "removed": True})
+            elif _check_file_access(self._backing_store, file_id, self._current_user):
+                metadata = _metadata_for_user(
+                    self._backing_store, file, self._current_user, None
+                )
+                changes.append({"fileId": file_id, "removed": False, "file": metadata})
+        if end < len(change_log):
+            return {"changes": changes, "nextPageToken": str(end)}
+        return {"changes": changes, "newStartPageToken": str(len(change_log))}
+
+
+class MockChangesResource:
+    """Mock changes() resource over the change log of the backing store."""
+
+    def __init__(self, backing_store: MockDriveBackingStore, current_user: str):
+        self._backing_store = backing_store
+        self._current_user = current_user
+
+    def getStartPageToken(self) -> MockStartPageTokenRequest:
+        return MockStartPageTokenRequest(self._backing_store)
+
+    def list(
+        self, pageToken: str, fields: str | None = None, pageSize: int = 100
+    ) -> MockChangesListRequest:
+        return MockChangesListRequest(
+            self._backing_store, self._current_user, pageToken, fields, pageSize
+        )
+
+
 class MockBatchHttpRequest:
     """Mock BatchHttpRequest for batch operations."""
 
@@ -977,6 +1063,10 @@ class MockDriveService:
     def permissions(self) -> MockPermissionsResource:
         """Get the permissions resource."""
         return self._permissions_resource
+
+    def changes(self) -> MockChangesResource:
+        """Get the changes resource."""
+        return MockChangesResource(self._backing_store, self._current_user)
 
     def about(self) -> MockAboutResource:
         """Get the about resource (built fresh so _current_user changes are picked up)."""

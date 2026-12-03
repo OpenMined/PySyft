@@ -251,6 +251,11 @@ class PeerStore(BaseModel):
             peer is not None and peer.encryption_policy == EncryptionPolicy.REQUIRED
         )
 
+    def knows_whether_pair_encrypts(self, peer: Peer) -> bool:
+        """Whether this client knows if messages with ``peer`` are encrypted:
+        it requires encryption itself, or it knows the policy of ``peer``."""
+        return self.requires_encryption or peer.encryption_policy is not None
+
     def _peer_for_message(self, email: str) -> Peer:
         """The peer ``email``, to send a message to or read one from.
 
@@ -259,9 +264,7 @@ class PeerStore(BaseModel):
                 whether the pair encrypts depends on a policy not known yet.
         """
         peer = self.get_cached_peer(email)
-        if peer is None or (
-            not self.requires_encryption and peer.encryption_policy is None
-        ):
+        if peer is None or not self.knows_whether_pair_encrypts(peer):
             raise SyftPeerNotReadyError(
                 email,
                 cause=f"The encryption policy of {email} is not known yet.",
