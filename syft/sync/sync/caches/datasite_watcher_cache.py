@@ -230,7 +230,7 @@ class DataSiteWatcherCache(BaseModel):
                 event_count += len(event_message.events)
             self._record_received(peer_email, raw.msg_id)
         if received and self.persist_watcher_state:
-            self._save_watcher_state(peer_email)
+            self._save_watcher_state_remotely(peer_email)
         self.connection_router.mark_all_processed([raw for raw, _ in received])
 
         self.last_sync = datetime.now()
@@ -378,17 +378,18 @@ class DataSiteWatcherCache(BaseModel):
         self.file_connection.write_file(str(path_in_syftbox), file.content)
         self.file_hashes[path_in_syftbox] = file.hash
 
-    def _save_watcher_state(self, peer_email: str) -> None:
-        """Save the rolling state of ``peer_email``. At
-        ``DEFAULT_CHECKPOINT_EVENT_THRESHOLD`` paths, fold it into the checkpoint."""
+    def _save_watcher_state_remotely(self, peer_email: str) -> None:
+        """Save the rolling state of ``peer_email`` in the DS's remote storage.
+        At ``DEFAULT_CHECKPOINT_EVENT_THRESHOLD`` paths, fold it into the
+        checkpoint."""
         self._save_rolling_state(peer_email)
         if (
             self._rolling_state_local(peer_email).event_count
             >= DEFAULT_CHECKPOINT_EVENT_THRESHOLD
         ):
-            self._fold_into_checkpoint(peer_email)
+            self._fold_rolling_state_into_checkpoint(peer_email)
 
-    def _fold_into_checkpoint(self, peer_email: str) -> None:
+    def _fold_rolling_state_into_checkpoint(self, peer_email: str) -> None:
         """Merge the changes since the checkpoint into it, then save a rolling
         state with no changes and the same received ids. A deleted path leaves
         the checkpoint."""
