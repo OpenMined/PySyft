@@ -1011,7 +1011,7 @@ class SyftboxManager(BaseModelCallbackMixin):
         of each new syncable peer."""
         peer_email = lowercase_email(peer_email)
         self.peer_manager.add_peer(peer_email, force=force, verbose=verbose)
-        if self._persists_watcher_state():
+        if self.has_ds_role:
             self._init_new_watcher_peer_states()
         self._emit_peers_loaded()
         if self.has_do_role:
@@ -1151,28 +1151,20 @@ class SyftboxManager(BaseModelCallbackMixin):
     def load_peers(self, force_download: bool = False):
         """Load peers from connection router. Delegates to PeerManager, then
         sets up the watcher state of each new syncable peer, restoring the state
-        it saved.
+        it saved when the DS saves its state.
 
         Args:
             force_download: If True, re-fetch SYFT_peers.json from Drive
                 instead of using the cached copy.
         """
         cast(PeerManager, self.peer_manager).load_peers(force_download=force_download)
-        if self._persists_watcher_state():
+        if self.has_ds_role:
             self._init_new_watcher_peer_states()
         self._emit_peers_loaded()
 
-    def _persists_watcher_state(self) -> bool:
-        """Whether this datasite has a DS role that saves the state it receives."""
-        watcher_syncer = self.datasite_watcher_syncer
-        return (
-            watcher_syncer is not None
-            and watcher_syncer.datasite_watcher_cache.persist_watcher_state
-        )
-
     def _init_new_watcher_peer_states(self) -> None:
         """Set up the watcher state of each syncable peer that has none yet,
-        restoring the state it saved."""
+        restoring the state it saved when the DS saves its state."""
         watcher_cache = self.datasite_watcher_syncer.datasite_watcher_cache
         new_peer_emails = [
             peer.email

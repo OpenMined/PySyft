@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from syft.sync.connections.drive.gdrive_client import GDriveClient
+from syft.sync.connections.protocols import OUTBOX_LOOKBACK_SECONDS
 from syft.sync.connections.types import MessageKind
 from syft.sync.events.file_change_event import (
     FileChangeEventsMessage,
@@ -115,7 +116,10 @@ def test_ds_incremental_sync_downloads_only_new_events(monkeypatch):
     initial_cache_count = len(ds_cache.events_connection)
     assert initial_cache_count == 3
 
-    assert do_manager.email in ds_cache.last_msg_id_per_peer
+    received_msg_ids = ds_cache.rolling_state_per_peer[
+        do_manager.email
+    ].received_msg_ids
+    assert len(received_msg_ids) == 3
 
     # Add 2 more events to outbox
     time.sleep(0.01)  # Ensure new events have later timestamps
@@ -132,9 +136,9 @@ def test_ds_incremental_sync_downloads_only_new_events(monkeypatch):
     # Verify the new manager restored its state from the DS's storage
     new_cache = new_ds_manager.datasite_watcher_syncer.datasite_watcher_cache
     assert (
-        new_cache.last_msg_id_per_peer[do_manager.email]
-        == ds_cache.last_msg_id_per_peer[do_manager.email]
-    ), "last_msg_id_per_peer should be restored from the saved state"
+        new_cache.rolling_state_per_peer[do_manager.email].received_msg_ids
+        == received_msg_ids
+    ), "the received message ids should be restored from the saved state"
     assert len(new_cache.file_hashes) == 3, (
         "file_hashes should be restored from the saved state"
     )
@@ -309,7 +313,31 @@ def test_ds_receives_message_landing_after_newer_one():
 
     cache = ds_manager.datasite_watcher_syncer.datasite_watcher_cache
     assert _applied_msg_ids(ds_manager) == {_msg_id(late), _msg_id(newer)}
-    assert cache.last_msg_id_per_peer[do_manager.email] == _msg_id(newer)
+    assert cache.rolling_state_per_peer[do_manager.email].received_msg_ids == [
+        _msg_id(late),
+        _msg_id(newer),
+    ]
+
+
+def test_received_ids_older_than_lookback_dropped():
+    """The outbox is never listed again further back than the look-back, so
+    the DS keeps only the received ids inside it."""
+    ds_manager, do_manager = _pair()
+    old, recent, newest = get_mock_events_messages(3, datasite_email=do_manager.email)
+    old = _sent_at(old, newest.timestamp - OUTBOX_LOOKBACK_SECONDS - 1)
+    recent = _sent_at(recent, newest.timestamp - OUTBOX_LOOKBACK_SECONDS + 1)
+    router = do_manager._connection_router
+    for message in (old, recent, newest):
+        router.owner_write_event_messages_to_outbox(ds_manager.email, message)
+
+    ds_manager.sync()
+
+    cache = ds_manager.datasite_watcher_syncer.datasite_watcher_cache
+    assert _applied_msg_ids(ds_manager) == {_msg_id(m) for m in (old, recent, newest)}
+    assert cache.rolling_state_per_peer[do_manager.email].received_msg_ids == [
+        _msg_id(recent),
+        _msg_id(newest),
+    ]
 
 
 def test_ds_sync_waits_for_message_that_failed_to_download(monkeypatch):

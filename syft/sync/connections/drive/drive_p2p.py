@@ -18,16 +18,11 @@ from syft.sync.connections.drive.gdrive_retry import (
 from syft.sync.events.file_change_event import FileChangeEventsMessageFileName
 from syft.sync.messages.proposed_filechange import FileNameParseError, MessageFileName
 from syft.sync.connections.exceptions import ConnectionUnavailableError
-from syft.sync.connections.protocols import P2PConnection
+from syft.sync.connections.protocols import OUTBOX_LOOKBACK_SECONDS, P2PConnection
 from syft.sync.connections.types import MessageKind, RawMessage, SendStatus
 
 # Threads that download the messages of one receive at the same time.
 DOWNLOAD_WORKERS = 10
-
-# How far before ``after`` the outbox is listed again, for messages that land
-# after newer ones (a retried send, or notebook and syft-bg both writing).
-# The ones in that window the DS already has are in ``already_received``.
-OUTBOX_LOOKBACK_SECONDS = 60
 
 
 def _download_or_skip(client: GDriveClient, listed: dict) -> bytes | None:

@@ -169,9 +169,29 @@ def test_in_memory_cache_restores_watcher_state():
 
     restored = _watcher_cache(restarted)
     assert restored.file_hashes[event.path_in_syftbox] == event.new_hash
-    assert (
-        restored.last_msg_id_per_peer == _watcher_cache(ds_manager).last_msg_id_per_peer
+    received_msg_ids = (
+        _watcher_cache(ds_manager)
+        .rolling_state_per_peer[do_manager.email]
+        .received_msg_ids
     )
+    assert received_msg_ids
+    assert restored.rolling_state_per_peer[do_manager.email].received_msg_ids == (
+        received_msg_ids
+    )
+
+
+def test_fold_keeps_received_msg_ids(monkeypatch):
+    monkeypatch.setattr(datasite_watcher_cache, "DEFAULT_CHECKPOINT_EVENT_THRESHOLD", 1)
+    ds_manager, do_manager = SyftboxManager.pair_with_mock_drive_service_connection()
+    _send_to_ds(do_manager, ds_manager, [get_mock_event(f"{do_manager.email}/a.txt")])
+
+    ds_manager.sync()
+
+    rolling_state = _watcher_cache(ds_manager).rolling_state_per_peer[do_manager.email]
+    saved = ds_manager._connection_router.watcher_load_rolling_state(do_manager.email)
+    assert rolling_state.events == []
+    assert len(rolling_state.received_msg_ids) == 1
+    assert saved.received_msg_ids == rolling_state.received_msg_ids
 
 
 def test_binary_file_restored_from_checkpoint(tmp_path, monkeypatch):

@@ -27,6 +27,12 @@ if TYPE_CHECKING:
     from syft.sync.connections.base_connection import FileCollection
     from syft.sync.version.peer_info import PeerInfo
 
+# How far before ``after`` a connection that keeps processed messages lists
+# again, for messages that land after newer ones (a retried send, or notebook
+# and syft-bg both writing). The receiver keeps the ids it received in that
+# window, and passes them as ``already_received``.
+OUTBOX_LOOKBACK_SECONDS = 60
+
 
 class RouterConnection:
     """What every connection of the router does besides its own work."""
@@ -95,9 +101,10 @@ class P2PConnection(RouterConnection, ABC):
         ``after`` is the ``msg_id`` of the newest message the receiver
         processed. A connection that keeps processed messages, as Drive keeps
         the outbox, returns the later ones with no gap: a message it cannot
-        return now ends the list. It may also list back a bit before ``after``
-        for late messages, skipping the ones in ``already_received``. A
-        connection that drops processed messages ignores both.
+        return now ends the list. It may also list back up to
+        ``OUTBOX_LOOKBACK_SECONDS`` before ``after`` for late messages,
+        skipping the ones in ``already_received``. A connection that drops
+        processed messages ignores both.
 
         A peer whose channel does not exist yet has no messages. The connection
         sets each ``RawMessage.sender`` from where the message came from.

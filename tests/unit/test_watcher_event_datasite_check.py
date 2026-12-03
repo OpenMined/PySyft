@@ -144,7 +144,7 @@ def test_dropped_event_is_not_restored_after_restart():
     restarted = restarted_syncer.datasite_watcher_cache
 
     assert Path(f"{ds.email}/syft.pub.yaml") not in restarted.file_hashes
-    assert set(restarted.last_msg_id_per_peer) == {do.email}
+    assert restarted.rolling_state_per_peer[do.email].received_msg_ids
     assert (
         restarted.file_hashes[Path(f"{do.email}/data/file.txt")] == legitimate.new_hash
     )
