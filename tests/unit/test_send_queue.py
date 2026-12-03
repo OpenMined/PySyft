@@ -239,7 +239,10 @@ def test_push_over_max_size_resumes_after_failed_message(monkeypatch):
     send_queue = ds_manager.datasite_watcher_syncer.send_queue
     [entry_id] = send_queue.entry_ids_in_datasite(do_manager.email)
     [waiting] = send_queue.read_entry(do_manager.email, entry_id).paths
-    assert waiting.name == "b.py"
+    # The filesystem decides which file goes first.
+    [sent_message] = sent
+    [sent_change] = sent_message.proposed_file_changes
+    assert {sent_change.path_in_datasite.name, waiting.name} == {"a.py", "b.py"}
 
     ds_manager.sync()
     do_manager.sync()
