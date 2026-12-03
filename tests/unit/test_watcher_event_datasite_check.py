@@ -111,7 +111,7 @@ def test_event_with_uppercase_email_lands_in_lowercase_folder():
     assert _has(cache, f"{PEER}/file.txt")
 
 
-def test_saved_message_holds_only_accepted_events():
+def test_saved_state_holds_only_accepted_events():
     cache = _cache()
     forged = _event(VICTIM, "syft.pub.yaml")
     legitimate = _event(PEER, "data/file.txt")
@@ -119,9 +119,8 @@ def test_saved_message_holds_only_accepted_events():
 
     cache.apply_event_message(message, PEER)
 
-    assert [e.id for e in cache.get_cached_events()] == [legitimate.id]
-    saved = cache.events_connection.get_latest()
-    assert saved.message_filepath == message.message_filepath
+    saved_events = cache.rolling_state_per_peer[PEER].events
+    assert [e.id for e in saved_events] == [legitimate.id]
 
 
 def test_dropped_event_is_not_restored_after_restart():

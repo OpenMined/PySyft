@@ -83,10 +83,8 @@ def test_google_drive_connection_syncing():
 
     manager_ds.sync()
 
-    events = (
-        manager_ds.datasite_watcher_syncer.datasite_watcher_cache.get_cached_events()
-    )
-    assert len(events) > 0
+    watcher_cache = manager_ds.datasite_watcher_syncer.datasite_watcher_cache
+    assert watcher_cache.rolling_state_per_peer[manager_do.email].events
     # The DS archived what it read, which Drive allows for files the DO owns.
     router_do = manager_do._connection_router
     assert router_do.owner_get_outbox_file_metadatas(EMAIL_DS) == []
@@ -507,8 +505,10 @@ def test_google_drive_connection_load_state():
     )
     assert len(loaded_events_do) == 2
 
-    loaded_events_ds = manager_ds3.sync_engine.datasite_watcher_syncer.datasite_watcher_cache.get_cached_events()
-    assert len(loaded_events_ds) == 2
+    watcher_cache_ds = (
+        manager_ds3.sync_engine.datasite_watcher_syncer.datasite_watcher_cache
+    )
+    assert len(watcher_cache_ds.rolling_state_per_peer[manager_do3.email].events) == 2
 
     # verify datasets were loaded from GDrive
     loaded_datasets = manager_do3.datasets.get_all()

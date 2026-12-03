@@ -286,11 +286,9 @@ def test_encrypted_sync_down_ds():
     # DS syncs down (pulls encrypted events from DO outbox)
     ds_manager.sync()
 
-    # DS should have cached events
-    cached = (
-        ds_manager.datasite_watcher_syncer.datasite_watcher_cache.get_cached_events()
-    )
-    assert len(cached) > 0
+    # DS should have received events
+    watcher_cache = ds_manager.datasite_watcher_syncer.datasite_watcher_cache
+    assert watcher_cache.rolling_state_per_peer[do_manager.email].events
 
 
 def test_no_encryption_backward_compat():

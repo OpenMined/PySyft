@@ -654,6 +654,7 @@ class SyftboxManager(BaseModelCallbackMixin):
         has_do_role: bool = False,
         encryption: bool | None = None,
         persist_owner_state: bool = True,
+        persist_watcher_state: bool = True,
         skip_peer_on_patch_version_diff: Optional[
             bool
         ] = None,  # None: value is determined by the role
@@ -666,6 +667,7 @@ class SyftboxManager(BaseModelCallbackMixin):
                 has_do_role=has_do_role,
                 encryption=encryption,
                 persist_owner_state=persist_owner_state,
+                persist_watcher_state=persist_watcher_state,
                 skip_peer_on_patch_version_diff=skip_peer_on_patch_version_diff,
                 force_ignore_peer_version=force_ignore_peer_version,
             )
@@ -681,6 +683,7 @@ class SyftboxManager(BaseModelCallbackMixin):
         token_path: Path | None = None,
         encryption: bool | None = None,
         persist_owner_state: bool = True,
+        persist_watcher_state: bool = True,
         skip_peer_on_patch_version_diff: Optional[
             bool
         ] = None,  # None: value is determined by the role
@@ -696,6 +699,7 @@ class SyftboxManager(BaseModelCallbackMixin):
                 token_path=token_path,
                 encryption=encryption,
                 persist_owner_state=persist_owner_state,
+                persist_watcher_state=persist_watcher_state,
                 skip_peer_on_patch_version_diff=skip_peer_on_patch_version_diff,
                 force_ignore_peer_version=force_ignore_peer_version,
             )

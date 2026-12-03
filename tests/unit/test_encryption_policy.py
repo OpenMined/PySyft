@@ -92,9 +92,14 @@ def _accepted_contents(do_manager) -> list[str]:
     ]
 
 
-def _ds_cached_contents(ds_manager) -> list[str]:
+def _ds_received_contents(ds_manager) -> list[str]:
+    """The content of each change the DS keeps in its rolling states."""
     cache = ds_manager.datasite_watcher_syncer.datasite_watcher_cache
-    return [str(e.content) for e in cache.get_cached_events()]
+    return [
+        str(event.content)
+        for rolling_state in cache.rolling_state_per_peer.values()
+        for event in rolling_state.events
+    ]
 
 
 def _pair_with_stale_sender_view():
@@ -447,7 +452,7 @@ def test_negotiated_encryption_flow(ds_policy, do_policy):
     assert any("negotiated content" in c for c in _accepted_contents(do_manager))
 
     ds_manager.sync()
-    assert len(_ds_cached_contents(ds_manager)) > 0
+    assert len(_ds_received_contents(ds_manager)) > 0
 
 
 def test_owner_send_to_non_peer_warns():
@@ -621,6 +626,6 @@ def test_plaintext_outbox_message_skipped_and_later_ones_read(monkeypatch):
     do_manager.datasite_owner_syncer.sync([ds_manager.email])
     with pytest.warns(UserWarning, match="not encrypted"):
         ds_manager.sync()
-    contents = _ds_cached_contents(ds_manager)
+    contents = _ds_received_contents(ds_manager)
     assert not any("plain content" in c for c in contents)
     assert any("encrypted content" in c for c in contents)

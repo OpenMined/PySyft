@@ -12,11 +12,13 @@ from syft.sync.connections.drive.gdrive_retry import (
     raise_unavailable,
 )
 from syft.sync.connections.protocols import WatcherStoreConnection
+from syft.sync.sync.constants import (
+    WATCHER_CHECKPOINT_FILE_NAME,
+    WATCHER_ROLLING_STATE_FILE_NAME,
+)
 from syft.version import SYFT_VERSION
 
 WATCHER_STATE_FOLDER_SUFFIX = "-watcher-state"
-CHECKPOINT_FILE_NAME = "checkpoint.tar.gz"
-ROLLING_STATE_FILE_NAME = "rolling_state.tar.gz"
 
 
 class DriveWatcherStoreConnection(WatcherStoreConnection):
@@ -49,19 +51,19 @@ class DriveWatcherStoreConnection(WatcherStoreConnection):
 
     @raise_unavailable("Could not save the checkpoint to Drive.")
     def put_checkpoint(self, peer: str, data: bytes) -> None:
-        self._save_file(peer, CHECKPOINT_FILE_NAME, data)
+        self._save_file(peer, WATCHER_CHECKPOINT_FILE_NAME, data)
 
     @raise_unavailable("Could not read the checkpoint from Drive.")
     def get_checkpoint(self, peer: str) -> bytes | None:
-        return self._read_file(peer, CHECKPOINT_FILE_NAME)
+        return self._read_file(peer, WATCHER_CHECKPOINT_FILE_NAME)
 
     @raise_unavailable("Could not save the rolling state to Drive.")
     def put_rolling_state(self, peer: str, data: bytes) -> None:
-        self._save_file(peer, ROLLING_STATE_FILE_NAME, data)
+        self._save_file(peer, WATCHER_ROLLING_STATE_FILE_NAME, data)
 
     @raise_unavailable("Could not read the rolling state from Drive.")
     def get_rolling_state(self, peer: str) -> bytes | None:
-        return self._read_file(peer, ROLLING_STATE_FILE_NAME)
+        return self._read_file(peer, WATCHER_ROLLING_STATE_FILE_NAME)
 
     @raise_unavailable("Could not remove the watcher state from Drive.")
     def reset(self, peer: str) -> None:
@@ -69,7 +71,7 @@ class DriveWatcherStoreConnection(WatcherStoreConnection):
         if peer_folder_id is not None:
             self._cached_client.client.delete_file_by_id(peer_folder_id)
         self._peer_folder_ids.pop(peer, None)
-        for name in (CHECKPOINT_FILE_NAME, ROLLING_STATE_FILE_NAME):
+        for name in (WATCHER_CHECKPOINT_FILE_NAME, WATCHER_ROLLING_STATE_FILE_NAME):
             self._file_ids.pop((peer, name), None)
 
     @raise_unavailable("Could not list the watcher state on Drive.")

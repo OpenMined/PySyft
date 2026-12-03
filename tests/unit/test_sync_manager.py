@@ -135,12 +135,8 @@ def test_sync_back_to_ds_cache():
 
     do_manager.sync()  # DO processes inbox and pushes to outbox
     ds_manager.sync()  # DS pulls from DO's outbox
-    assert (
-        len(
-            ds_manager.datasite_watcher_syncer.datasite_watcher_cache.get_cached_events()
-        )
-        == 1
-    )
+    watcher_cache = ds_manager.datasite_watcher_syncer.datasite_watcher_cache
+    assert len(watcher_cache.rolling_state_per_peer[do_manager.email].events) == 1
 
 
 def test_sync_existing_datasite_state_do():
@@ -230,10 +226,8 @@ def test_sync_existing_datasite_state_ds():
     ds_manager.sync()
 
     # Verify DS received events (files may be batched into fewer messages)
-    ds_events_in_cache = len(
-        ds_manager.datasite_watcher_syncer.datasite_watcher_cache.get_cached_events()
-    )
-    assert ds_events_in_cache == 2
+    watcher_cache = ds_manager.datasite_watcher_syncer.datasite_watcher_cache
+    assert len(watcher_cache.rolling_state_per_peer[do_manager.email].events) == 2
 
 
 def test_load_peers():
@@ -667,10 +661,8 @@ def test_in_memory_connection_syncing():
     # DS syncs to get any outbox updates from DO
     ds_manager.sync()
 
-    events = (
-        ds_manager.datasite_watcher_syncer.datasite_watcher_cache.get_cached_events()
-    )
-    assert len(events) > 0
+    watcher_cache = ds_manager.datasite_watcher_syncer.datasite_watcher_cache
+    assert watcher_cache.rolling_state_per_peer[do_manager.email].events
 
 
 def test_incoming_syft_pub_yaml_write_requires_admin():

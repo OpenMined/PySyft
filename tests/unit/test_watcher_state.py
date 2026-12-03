@@ -1,16 +1,24 @@
 import json
+import shutil
 import time
 import uuid
+from pathlib import Path
 
 import pytest
 
+from syft.sync.connections.exceptions import ConnectionUnavailableError
 from syft.sync.connections.types import MessageKind
 from syft.sync.encryption_policy import EncryptionPolicy
 from syft.sync.events.file_change_event import FileChangeEvent, FileChangeEventsMessage
 from syft.sync.syftbox_manager import SyftboxManager, SyftboxManagerConfig
 from syft.sync.sync.caches import datasite_watcher_cache
 from syft.sync.sync.caches.datasite_watcher_cache import DataSiteWatcherCache
-from syft.sync.utils.syftbox_utils import compress_data
+from syft.sync.sync.constants import (
+    CACHE_DIR,
+    WATCHER_ROLLING_STATE_FILE_NAME,
+    WATCHER_STATE_DIR,
+)
+from syft.sync.utils.syftbox_utils import compress_data, get_event_hash_from_content
 from tests.unit.utils import get_mock_event
 
 
@@ -48,12 +56,12 @@ def _watcher_cache(manager: SyftboxManager) -> DataSiteWatcherCache:
     return syncer.datasite_watcher_cache
 
 
-def _restart_on_empty_folder(ds_manager: SyftboxManager, tmp_path) -> SyftboxManager:
-    """A new DS manager on the Drive of ``ds_manager`` and an empty folder, as
-    after a Colab runtime reset. It loads its peers, as a login does."""
+def _restart_in_folder(ds_manager: SyftboxManager, syftbox_folder) -> SyftboxManager:
+    """A new DS manager on the Drive of ``ds_manager`` and ``syftbox_folder``.
+    It loads its peers, as a login does."""
     config = SyftboxManagerConfig._base_config_for_testing(
         email=ds_manager.email,
-        syftbox_folder=tmp_path / "SyftBox",
+        syftbox_folder=syftbox_folder,
         has_ds_role=True,
         use_in_memory_cache=False,
     )
@@ -62,6 +70,34 @@ def _restart_on_empty_folder(ds_manager: SyftboxManager, tmp_path) -> SyftboxMan
     )
     restarted.load_peers()
     return restarted
+
+
+def _restart_on_empty_folder(ds_manager: SyftboxManager, tmp_path) -> SyftboxManager:
+    """A new DS manager on the Drive of ``ds_manager`` and an empty folder, as
+    after a Colab runtime reset."""
+    return _restart_in_folder(ds_manager, tmp_path / "SyftBox")
+
+
+def _local_copy_folder(manager: SyftboxManager, do_email: str) -> Path:
+    """The folder of the local copy of the state ``manager`` saved for ``do_email``."""
+    return manager.syftbox_folder / CACHE_DIR / WATCHER_STATE_DIR / do_email
+
+
+def _drive_unreachable(*args, **kwargs):
+    raise ConnectionUnavailableError("Drive cannot be reached")
+
+
+def _changed(event: FileChangeEvent, content: str) -> FileChangeEvent:
+    """A later change of the file of ``event``, to ``content``."""
+    return event.model_copy(
+        update={
+            "id": uuid.uuid4(),
+            "content": content,
+            "old_hash": event.new_hash,
+            "new_hash": get_event_hash_from_content(content),
+            "timestamp": time.time(),
+        }
+    )
 
 
 def test_restart_on_empty_folder_restores_files_and_cursor(tmp_path):
@@ -76,6 +112,115 @@ def test_restart_on_empty_folder_restores_files_and_cursor(tmp_path):
     assert restored.read_text() == event.content
     cache = _watcher_cache(restarted)
     assert cache.sync_down(do_manager.email) == 0
+    # The restore from Drive also wrote the local copy.
+    assert (
+        _local_copy_folder(restarted, do_manager.email)
+        / WATCHER_ROLLING_STATE_FILE_NAME
+    ).exists()
+
+
+def test_restore_prefers_drive_over_local_copy():
+    ds_manager, do_manager = _pair_on_disk()
+    first = get_mock_event(f"{do_manager.email}/result.txt")
+    _send_to_ds(do_manager, ds_manager, [first])
+    ds_manager.sync()
+    local_rolling_state = (
+        _local_copy_folder(ds_manager, do_manager.email)
+        / WATCHER_ROLLING_STATE_FILE_NAME
+    )
+    older_local_copy = local_rolling_state.read_bytes()
+    _send_to_ds(do_manager, ds_manager, [_changed(first, "second version")])
+    ds_manager.sync()
+    local_rolling_state.write_bytes(older_local_copy)
+
+    restarted = _restart_in_folder(ds_manager, ds_manager.syftbox_folder)
+
+    restored = restarted.syftbox_folder / first.path_in_syftbox
+    assert restored.read_text() == "second version"
+    assert local_rolling_state.read_bytes() != older_local_copy
+
+
+def test_restore_uses_local_copy_when_drive_unreachable(monkeypatch):
+    ds_manager, do_manager = _pair_on_disk()
+    event = get_mock_event(f"{do_manager.email}/result.txt")
+    _send_to_ds(do_manager, ds_manager, [event])
+    ds_manager.sync()
+    (ds_manager.syftbox_folder / event.path_in_syftbox).unlink()
+    watcher_store = ds_manager._connection_router.connections.watcher_store_con
+    monkeypatch.setattr(watcher_store, "peers_with_saved_state", _drive_unreachable)
+
+    restarted = _restart_in_folder(ds_manager, ds_manager.syftbox_folder)
+
+    restored = restarted.syftbox_folder / event.path_in_syftbox
+    assert restored.read_text() == event.content
+    received_msg_ids = (
+        _watcher_cache(ds_manager)
+        .rolling_state_per_peer[do_manager.email]
+        .received_msg_ids
+    )
+    restored_state = _watcher_cache(restarted).rolling_state_per_peer[do_manager.email]
+    assert restored_state.received_msg_ids == received_msg_ids
+
+
+def test_restore_uses_local_copy_when_drive_has_none():
+    ds_manager, do_manager = _pair_on_disk()
+    event = get_mock_event(f"{do_manager.email}/result.txt")
+    _send_to_ds(do_manager, ds_manager, [event])
+    ds_manager.sync()
+    (ds_manager.syftbox_folder / event.path_in_syftbox).unlink()
+    ds_manager._connection_router.connections.watcher_store_con.reset(do_manager.email)
+
+    restarted = _restart_in_folder(ds_manager, ds_manager.syftbox_folder)
+
+    restored = restarted.syftbox_folder / event.path_in_syftbox
+    assert restored.read_text() == event.content
+
+
+def test_damaged_local_copy_starts_empty_when_drive_has_none(caplog):
+    ds_manager, do_manager = _pair_on_disk()
+    _send_to_ds(do_manager, ds_manager, [get_mock_event(f"{do_manager.email}/a.txt")])
+    ds_manager.sync()
+    ds_manager._connection_router.connections.watcher_store_con.reset(do_manager.email)
+    local_copy = _local_copy_folder(ds_manager, do_manager.email)
+    (local_copy / WATCHER_ROLLING_STATE_FILE_NAME).write_bytes(b"damaged")
+
+    restarted = _restart_in_folder(ds_manager, ds_manager.syftbox_folder)
+
+    restored_state = _watcher_cache(restarted).rolling_state_per_peer[do_manager.email]
+    assert restored_state.received_msg_ids == []
+    assert "starts with no state" in caplog.text
+
+
+def test_drive_unreachable_without_local_copy_raises(monkeypatch):
+    """What Drive holds is unknown, and a DO started with no state would
+    overwrite it at the next save."""
+    ds_manager, do_manager = _pair_on_disk()
+    _send_to_ds(do_manager, ds_manager, [get_mock_event(f"{do_manager.email}/a.txt")])
+    ds_manager.sync()
+    shutil.rmtree(_local_copy_folder(ds_manager, do_manager.email))
+    watcher_store = ds_manager._connection_router.connections.watcher_store_con
+    monkeypatch.setattr(watcher_store, "peers_with_saved_state", _drive_unreachable)
+
+    with pytest.raises(ConnectionUnavailableError):
+        _restart_in_folder(ds_manager, ds_manager.syftbox_folder)
+
+
+def test_fold_reads_checkpoint_from_local_copy(monkeypatch):
+    monkeypatch.setattr(datasite_watcher_cache, "DEFAULT_CHECKPOINT_EVENT_THRESHOLD", 1)
+    ds_manager, do_manager = _pair_on_disk()
+    router = ds_manager._connection_router
+
+    with monkeypatch.context() as m:
+        m.setattr(
+            router.connections.watcher_store_con, "get_checkpoint", _drive_unreachable
+        )
+        for name in ("first.txt", "second.txt"):
+            event = get_mock_event(f"{do_manager.email}/{name}")
+            _send_to_ds(do_manager, ds_manager, [event])
+            ds_manager.sync()
+
+    checkpoint = router.watcher_load_checkpoint(do_manager.email)
+    assert {file.path for file in checkpoint.files} == {"first.txt", "second.txt"}
 
 
 def test_restart_after_checkpoint_keeps_deleted_file_deleted(tmp_path, monkeypatch):
@@ -147,10 +292,11 @@ def test_watcher_state_off_neither_saved_nor_restored(tmp_path):
     ds_manager.sync()
     assert router.watcher_load_rolling_state(do_manager.email.casefold()) == saved
 
-    SyftboxManager.from_config(
+    rebooted = SyftboxManager.from_config(
         _rebooted_config(ds_manager, tmp_path, persist_watcher_state=False),
         router.connections,
     )
+    assert not (rebooted.syftbox_folder / CACHE_DIR / WATCHER_STATE_DIR).exists()
 
 
 def test_in_memory_cache_restores_watcher_state():

@@ -163,10 +163,12 @@ def test_ds_cache_aware_sync_gdrive():
 
     # Verify initial cache state
     ds_cache1 = ds_manager1.datasite_watcher_syncer.datasite_watcher_cache
-    initial_cache_count = len(ds_cache1.events_connection)
+    initial_event_count = len(
+        ds_cache1.rolling_state_per_peer[do_manager1.email].events
+    )
     initial_hash_count = len(ds_cache1.file_hashes)
-    assert initial_cache_count >= 1, (
-        f"Should have at least 1 event message cached, got {initial_cache_count}"
+    assert initial_event_count >= 1, (
+        f"Should have at least 1 event saved, got {initial_event_count}"
     )
     assert initial_hash_count >= 3, (
         f"Should have at least 3 file hashes cached, got {initial_hash_count}"
@@ -202,6 +204,9 @@ def test_ds_cache_aware_sync_gdrive():
     new_cache = new_ds_manager.datasite_watcher_syncer.datasite_watcher_cache
     assert new_cache.rolling_state_per_peer[do_manager1.email].received_msg_ids, (
         "the received message ids should be restored from the saved state"
+    )
+    assert new_cache._has_local_state(do_manager1.email), (
+        "the restore from Drive should write the local copy"
     )
     assert len(new_cache.file_hashes) >= 3, (
         f"New manager should have at least 3 file hashes restored, got {len(new_cache.file_hashes)}"

@@ -48,8 +48,15 @@ checkpoint once 50 or more events have built up.
 received, plus any message that landed late. It applies only events under that DO's own folder,
 `<syftbox>/<do_email>/`, and drops the rest. After it applies the messages, and saves its state
 when it saves one, it archives them, as the DO does with its inbox. The DS keeps its own state,
-locally or on its Drive, so the outbox holds only the messages it has not read yet. Then it
-downloads the shared collections, such as datasets, in parallel.
+so the outbox holds only the messages it has not read yet. Then it downloads the shared
+collections, such as datasets, in parallel.
+
+The state of each DO is a checkpoint and a rolling state. The DS saves both on its Drive and in a
+local copy, `<syftbox>/.cache/watcher_state/<do_email>/`, unless `persist_watcher_state` is off.
+When it starts, it restores them from Drive, which keeps them through a Colab runtime reset, and
+makes the local copy match. It uses the local copy when Drive has no state for that DO, or cannot
+be reached. When Drive cannot be reached and a DO has no local copy that can be read, the start
+raises: a DO started with no state would overwrite its state on Drive at the next save.
 
 ## Events and messages
 
