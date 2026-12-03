@@ -5,6 +5,7 @@ this account's search index. On a Workspace account that took 1-2 minutes after
 the file was shared. The changes feed showed the same share within seconds.
 """
 
+import warnings
 from dataclasses import dataclass
 
 from syft.sync.connections.drive.gdrive_client import (
@@ -17,6 +18,10 @@ CHANGES_PAGE_SIZE = 1000
 CHANGE_FIELDS = (
     "nextPageToken, newStartPageToken, changes(fileId, removed, "
     "file(name, mimeType, trashed, owners(emailAddress)))"
+)
+LATE_BOOKMARK_WARNING = (
+    "The Drive changes feed took its bookmark only now, so files that peers "
+    "shared before now are found only by search, which can take minutes."
 )
 
 
@@ -31,27 +36,33 @@ class DriveFileChangeAPIResult:
     is_folder: bool = False
 
 
-class DriveChangesFeed:
+class DriveChangesFeedAPI:
     """A bookmark in the changes feed of one account.
 
     Each read returns the changes since the bookmark and moves it on. A file that
     changed before the bookmark was taken is not in the feed.
     """
 
-    def __init__(self, client: GDriveClient, bookmark: str):
+    def __init__(self, client: GDriveClient):
         self._client = client
-        self._bookmark = bookmark
+        self._bookmark: str | None = None
 
-    @classmethod
-    def start(cls, client: GDriveClient) -> "DriveChangesFeed":
-        """A feed with its bookmark at the latest change of the account."""
-        changes = client.drive_service.changes()
-        bookmark = execute_with_retries(changes.getStartPageToken())["startPageToken"]
-        return cls(client, bookmark)
+    def take_bookmark(self) -> None:
+        """Put the bookmark at the latest change of the account (1 API call)."""
+        changes = self._client.drive_service.changes()
+        start_page = execute_with_retries(changes.getStartPageToken())
+        self._bookmark = start_page["startPageToken"]
 
     def read_new_changes(self) -> list[DriveFileChangeAPIResult]:
         """The changes since the bookmark, from every page. Then the bookmark
-        moves to the end, so the next read returns only newer changes."""
+        moves to the end, so the next read returns only newer changes.
+
+        Without a bookmark, takes one, warns and returns no changes.
+        """
+        if self._bookmark is None:
+            self.take_bookmark()
+            warnings.warn(LATE_BOOKMARK_WARNING)
+            return []
         file_changes: list[DriveFileChangeAPIResult] = []
         page_token = self._bookmark
         while True:

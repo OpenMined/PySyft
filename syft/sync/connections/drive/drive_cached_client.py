@@ -20,7 +20,7 @@ from syft.sync.connections.drive.gdrive_client import (
     GDriveClient,
     build_drive_service,
 )
-from syft.sync.connections.drive.drive_changes_feed import DriveChangesFeed
+from syft.sync.connections.drive.drive_changes_feed import DriveChangesFeedAPI
 from syft.sync.connections.drive.gdrive_retry import execute_with_retries
 from syft.sync.events.file_change_event import FileChangeEventsMessageFileName
 from syft.sync.connections.naming import timestamp_from_message_name
@@ -210,13 +210,16 @@ class DriveCachedClient:
     own_datasite_outbox_cache: dict[str, str] = field(default_factory=dict, init=False)
     # sender email -> id of my archive folder for that sender.
     archive_folder_id_cache: dict[str, str] = field(default_factory=dict, init=False)
-    # Started when the client is built, so it shows what peers share after that.
-    # None in a copy for another thread.
-    changes_feed: DriveChangesFeed | None = field(default=None, init=False)
+    # Shows what peers shared after its bookmark. None in a copy for another thread.
+    changes_feed: DriveChangesFeedAPI | None = field(default=None, init=False)
 
     @classmethod
     def from_config(cls, config: "GdriveConnectionConfig") -> "DriveCachedClient":
-        return cls.from_token_path(config.email, config.token_path)
+        return cls.from_token_path(
+            config.email,
+            config.token_path,
+            bookmark_at_build=config.bookmark_at_build,
+        )
 
     @classmethod
     def from_token_path(
@@ -224,6 +227,7 @@ class DriveCachedClient:
         email: str,
         token_path: Path | None,
         warm_syftbox_folder_id_cache: bool = True,
+        bookmark_at_build: bool = True,
     ) -> "DriveCachedClient":
         """Log in with the OAuth token at ``token_path``, or with Colab's own
         login when ``token_path`` is None."""
@@ -233,7 +237,9 @@ class DriveCachedClient:
             else None
         )
         new_service = partial(build_drive_service, credentials, environment=check_env())
-        return cls._build(email, new_service, warm_syftbox_folder_id_cache)
+        return cls._build(
+            email, new_service, warm_syftbox_folder_id_cache, bookmark_at_build
+        )
 
     @classmethod
     def from_service(
@@ -241,6 +247,7 @@ class DriveCachedClient:
         email: str,
         mock_service: "MockDriveService",
         warm_syftbox_folder_id_cache: bool = True,
+        bookmark_at_build: bool = True,
     ) -> "DriveCachedClient":
         """A client for ``email`` over the backing store of ``mock_service``,
         for tests."""
@@ -249,7 +256,9 @@ class DriveCachedClient:
         )
 
         new_service = partial(MockDriveService, mock_service._backing_store, email)
-        return cls._build(email, new_service, warm_syftbox_folder_id_cache)
+        return cls._build(
+            email, new_service, warm_syftbox_folder_id_cache, bookmark_at_build
+        )
 
     @classmethod
     def _build(
@@ -257,18 +266,23 @@ class DriveCachedClient:
         email: str,
         new_service: Callable[[], Any],
         warm_syftbox_folder_id_cache: bool,
+        bookmark_at_build: bool,
     ) -> "DriveCachedClient":
         """A client over a Drive service from ``new_service``, which also builds
-        the service of each copy for another thread. Starts its changes feed
-        (1 API call).
+        the service of each copy for another thread.
 
         Args:
             warm_syftbox_folder_id_cache: If True, eagerly resolve the personal
                 SyftBox folder id (2-3 API calls). Pass False when the caller
                 seeds the caches.
+            bookmark_at_build: If True, take the changes feed's bookmark now (1
+                API call). Pass False for a client that never loads peers; the
+                feed then takes it at its first read.
         """
         cached_client = cls(GDriveClient(new_service(), new_service), email)
-        cached_client.changes_feed = DriveChangesFeed.start(cached_client.client)
+        cached_client.changes_feed = DriveChangesFeedAPI(cached_client.client)
+        if bookmark_at_build:
+            cached_client.changes_feed.take_bookmark()
         if warm_syftbox_folder_id_cache:
             cached_client.get_personal_syftbox_folder_id()
         return cached_client

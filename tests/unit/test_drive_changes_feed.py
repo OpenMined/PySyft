@@ -1,13 +1,16 @@
 """Peering through Drive's changes feed, while Drive's search does not show the
 files another account shared yet, as on a Workspace account."""
 
+import pytest
+
 from syft.sync.connections.drive import drive_changes_feed
+from syft.sync.connections.drive.drive_changes_feed import DriveChangesFeedAPI
 from syft.sync.connections.drive.drive_connections import drive_cached_client_of
 from syft.sync.connections.drive.drive_peering import SYFT_VERSION_FILE
 from syft.sync.connections.drive.mock_drive_service import MockDriveFile
 from syft.sync.syftbox_manager import SyftboxManager
 from tests.unit.test_sync_manager import path_for_job
-from tests.unit.test_validate_peer import _start_both_then_request
+from tests.unit.test_validate_peer_ready import _start_both_then_request
 from tests.unit.utils import grant_job_inbox_access
 
 DO = "do@test.com"
@@ -35,7 +38,7 @@ def test_peering_and_sync_work_while_search_hides_shared_files():
     ds_manager, do_manager = _peered_while_search_hides_shared_files()
 
     assert ds_manager.wait_until_peered(DO, timeout=1).is_approved
-    assert do_manager.validate_peer(DS).is_approved
+    assert do_manager.validate_peer_ready(DS).is_approved
     grant_job_inbox_access(do_manager, DS)
     ds_manager._send_file_change(path_for_job(DO, DS), "Hello, world!")
     do_manager.sync()
@@ -43,6 +46,20 @@ def test_peering_and_sync_work_while_search_hides_shared_files():
 
     ds_cache = ds_manager.datasite_watcher_syncer.datasite_watcher_cache
     assert len(ds_cache.get_cached_events()) == 1
+
+
+def test_feed_without_bookmark_warns_then_reads_changes():
+    ds_manager, _ = SyftboxManager.pair_with_mock_drive_service_connection(
+        email1=DO, email2=DS, add_peers=False
+    )
+    cached_client = _cached_client(ds_manager)
+    late_feed = DriveChangesFeedAPI(cached_client.client)
+    with pytest.warns(UserWarning, match="bookmark only now"):
+        assert late_feed.read_new_changes() == []
+    store = cached_client.client.drive_service._backing_store
+    store.add_file(MockDriveFile(name="new_file", owners=[{"emailAddress": DS}]))
+
+    assert [c.name for c in late_feed.read_new_changes()] == ["new_file"]
 
 
 def test_removed_peer_info_file_is_not_read_again():

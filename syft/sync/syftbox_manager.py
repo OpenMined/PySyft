@@ -53,7 +53,6 @@ from syft.sync.utils.path_filters import is_normal_syncable_path
 from syft.sync.utils.waiting import (
     DEFAULT_POLL_INTERVAL,
     DEFAULT_WAIT_TIMEOUT,
-    poll_until,
 )
 from syft.sync.utils.syftbox_utils import (
     random_email,
@@ -493,7 +492,7 @@ class SyftboxManager(BaseModelCallbackMixin):
         "load_peers",
         "approve_peer_request",
         "reject_peer_request",
-        "validate_peer",
+        "validate_peer_ready",
         "wait_until_peered",
         "sync",
         "create_checkpoint",
@@ -1184,17 +1183,17 @@ class SyftboxManager(BaseModelCallbackMixin):
             )
             self.datasite_owner_syncer.event_cache.delivery_tracker.reset(peer_email)
 
-    def validate_peer(self, peer_email: str) -> Peer:
+    def validate_peer_ready(self, peer_email: str) -> Peer:
         """Load the peers, then return ``peer_email`` if it is approved.
 
         Use it after peering, before the rest of a notebook runs. The rules are
-        in ``PeerManager.validate_peer``.
+        in ``PeerManager.validate_peer_ready``.
 
         Raises:
             PeerSetupError: ``peer_email`` is not approved.
         """
         self.load_peers()
-        return self.peer_manager.validate_peer(peer_email)
+        return self.peer_manager.validate_peer_ready(peer_email)
 
     def wait_until_peered(
         self,
@@ -1202,34 +1201,31 @@ class SyftboxManager(BaseModelCallbackMixin):
         timeout: float = DEFAULT_WAIT_TIMEOUT,
         poll_interval: float = DEFAULT_POLL_INTERVAL,
     ) -> Peer:
-        """Wait until ``validate_peer`` passes for ``peer_email``, and return the peer.
+        """Wait until ``validate_peer_ready`` passes for ``peer_email``, and return the peer.
 
-        Each poll, every ``poll_interval`` seconds, is one Drive request; the
-        peers load again only when that request shows a change.
+        Every ``poll_interval`` seconds it loads the peers and checks again. It
+        prints why it waits, each time that reason changes.
 
         Raises:
-            TimeoutError: the peer did not approve within ``timeout`` seconds.
+            TimeoutError: the peer is not ready within ``timeout`` seconds.
             PeerSetupError: waiting cannot help, e.g. the email is not a peer.
         """
         deadline = time.monotonic() + timeout
+        printed_reason = None
         while True:
             try:
-                return self.validate_peer(peer_email)
-            except PeerNotReadyError as e:
-                error = e
-            if deadline - time.monotonic() <= 0:
-                break
-            print(f"Waiting for {peer_email}: {error}")
-            approved = poll_until(
-                lambda: self.peer_manager.peer_may_be_valid(peer_email) or None,
-                deadline,
-                poll_interval,
-            )
-            if approved is None:
-                break
-        raise TimeoutError(
-            f"Timed out after {timeout:g}s waiting for peer {peer_email}: {error}"
-        ) from error
+                return self.validate_peer_ready(peer_email)
+            except PeerNotReadyError as error:
+                remaining_seconds = deadline - time.monotonic()
+                if remaining_seconds <= 0:
+                    raise TimeoutError(
+                        f"Timed out after {timeout:g}s waiting for peer "
+                        f"{peer_email}: {error}"
+                    ) from error
+                if str(error) != printed_reason:
+                    printed_reason = str(error)
+                    print(f"Waiting for {peer_email}: {printed_reason}")
+                time.sleep(min(poll_interval, remaining_seconds))
 
     def _send_file_change(self, path: str | Path, content: str):
         self.file_writer.write_file(path, content)

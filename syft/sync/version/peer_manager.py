@@ -735,7 +735,7 @@ class PeerManager(BaseModel):
             self.peer_store.encryption_policy,
         )
 
-    def validate_peer(self, peer_email: str) -> Peer:
+    def validate_peer_ready(self, peer_email: str) -> Peer:
         """Return the peer ``peer_email`` if it is approved, else raise.
 
         If the peer was already approved, or already waiting for our approval,
@@ -812,30 +812,11 @@ class PeerManager(BaseModel):
         """Count no peer as there at start, for the rest of this session.
 
         Call it after this client deletes its state. Its peers then connect
-        again from nothing, so ``validate_peer`` does not warn about them.
+        again from nothing, so ``validate_peer_ready`` does not warn about them.
         """
         self._first_load_done = True
         for peer in self.peer_store.peers:
             peer.state_at_start = None
-
-    def peer_may_be_valid(self, peer_email: str) -> bool:
-        """Tell if ``validate_peer`` can pass after the next ``load_peers()``.
-
-        Use it between polls, after ``validate_peer`` raised
-        ``PeerNotReadyError``. It reads the changes feed and makes one more
-        Drive request, and does not load the peers. Until the peer approved, it
-        is True when the peer created its folders for this datasite, which it
-        does when it approves our request. After that, it is True when the peer
-        info file of the peer can be read.
-        """
-        self.connection_router.warm_cache_new_peer_file_ids()
-        peer = self.get_cached_peer(peer_email)
-        if peer is not None and peer.is_approved:
-            peer_info = self.load_peer_info(peer_email)
-            return peer_info is not None or peer_email in self._unreadable_peer_info
-        return any(
-            p.email == peer_email for p in self.connection_router.get_peer_requests()
-        )
 
     def check_peer_request_exists(self, email: str) -> bool:
         """Check if a peer request exists for the given email."""

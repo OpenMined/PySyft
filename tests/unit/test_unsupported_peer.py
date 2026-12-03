@@ -96,4 +96,4 @@ def test_approved_peer_with_unreadable_file_is_invalid(monkeypatch):
         ds_manager.peer_manager.load_peer_infos_parallel([do_manager.email])
 
     with pytest.raises(PeerSetupError, match="does not support"):
-        ds_manager.peer_manager.validate_peer(do_manager.email)
+        ds_manager.peer_manager.validate_peer_ready(do_manager.email)
