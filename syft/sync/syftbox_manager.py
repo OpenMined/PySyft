@@ -80,6 +80,8 @@ logger = logging.getLogger(__name__)
 
 COLAB_DEFAULT_SYFTBOX_FOLDER = Path("/")
 JUPYTER_DEFAULT_SYFTBOX_FOLDER = Path.home() / "SyftBox"
+# Seconds between polls while a Drive test pair waits for the peering.
+TEST_PAIR_POLL_INTERVAL = 1
 
 # ANSI codes for highlighting important warnings in terminals / notebooks.
 _ANSI_RED = "\033[1;91m"
@@ -755,14 +757,22 @@ class SyftboxManager(BaseModelCallbackMixin):
             sender_manager._clear_caches()
 
         if add_peers:
+            # The pair starts from empty syftboxes, so neither side counts the
+            # other as connected at start.
+            for manager in (sender_manager, receiver_manager):
+                manager.peer_manager.forget_states_at_start()
             # DS creates peer request
             sender_manager.add_peer(receiver_manager.email, sync=False)
-            # unfortunately, we need this because of delays in gdrive
-            # DO approves the peer request automatically (for backward compatibility)
-            receiver_manager.load_peers()
-            # we are not checking if the peer exists because of delays in gdrive
+            # The changes feed of the DO may not show the request yet.
             receiver_manager.approve_peer_request(
                 sender_manager.email, peer_must_exist=False
+            )
+            # Each side needs the other's folders and policy before it sends.
+            sender_manager.wait_until_peered(
+                receiver_manager.email, poll_interval=TEST_PAIR_POLL_INTERVAL
+            )
+            receiver_manager.wait_until_peered(
+                sender_manager.email, poll_interval=TEST_PAIR_POLL_INTERVAL
             )
         if load_peers:
             receiver_manager.load_peers()

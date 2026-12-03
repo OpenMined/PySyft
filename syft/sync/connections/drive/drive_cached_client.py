@@ -20,6 +20,7 @@ from syft.sync.connections.drive.gdrive_client import (
     GDriveClient,
     build_drive_service,
 )
+from syft.sync.connections.drive.drive_changes_feed import DriveChangesFeed
 from syft.sync.connections.drive.gdrive_retry import execute_with_retries
 from syft.sync.events.file_change_event import FileChangeEventsMessageFileName
 from syft.sync.connections.naming import timestamp_from_message_name
@@ -209,6 +210,9 @@ class DriveCachedClient:
     own_datasite_outbox_cache: dict[str, str] = field(default_factory=dict, init=False)
     # sender email -> id of my archive folder for that sender.
     archive_folder_id_cache: dict[str, str] = field(default_factory=dict, init=False)
+    # Started when the client is built, so it shows what peers share after that.
+    # None in a copy for another thread.
+    changes_feed: DriveChangesFeed | None = field(default=None, init=False)
 
     @classmethod
     def from_config(cls, config: "GdriveConnectionConfig") -> "DriveCachedClient":
@@ -255,7 +259,8 @@ class DriveCachedClient:
         warm_syftbox_folder_id_cache: bool,
     ) -> "DriveCachedClient":
         """A client over a Drive service from ``new_service``, which also builds
-        the service of each copy for another thread.
+        the service of each copy for another thread. Starts its changes feed
+        (1 API call).
 
         Args:
             warm_syftbox_folder_id_cache: If True, eagerly resolve the personal
@@ -263,6 +268,7 @@ class DriveCachedClient:
                 seeds the caches.
         """
         cached_client = cls(GDriveClient(new_service(), new_service), email)
+        cached_client.changes_feed = DriveChangesFeed.start(cached_client.client)
         if warm_syftbox_folder_id_cache:
             cached_client.get_personal_syftbox_folder_id()
         return cached_client
@@ -502,6 +508,36 @@ class DriveCachedClient:
         if folder_id is not None:
             self.peer_datasite_outbox_cache[peer_email] = folder_id
         return folder_id
+
+    def cache_own_inbox_folder_id(self, peer_email: str, folder_id: str) -> None:
+        """Keep the id of the inbox folder that ``peer_email`` made for my
+        datasite, unless one is cached already."""
+        self.own_datasite_inbox_cache.setdefault(peer_email, folder_id)
+
+    def cache_own_outbox_folder_id(self, peer_email: str, folder_id: str) -> None:
+        """Keep the id of the outbox folder that ``peer_email`` made for my
+        datasite, unless one is cached already."""
+        self.own_datasite_outbox_cache.setdefault(peer_email, folder_id)
+
+    def peers_with_cached_own_datasite_folder(self) -> set[str]:
+        """The peers whose folder for my datasite is cached."""
+        return (
+            self.own_datasite_inbox_cache.keys() | self.own_datasite_outbox_cache.keys()
+        )
+
+    def forget_own_inbox_folder_id(self, folder_id: str) -> None:
+        """Drop ``folder_id`` from the inbox folders that peers made for my
+        datasite."""
+        cache = self.own_datasite_inbox_cache
+        for peer_email in [p for p, cached in cache.items() if cached == folder_id]:
+            del cache[peer_email]
+
+    def forget_own_outbox_folder_id(self, folder_id: str) -> None:
+        """Drop ``folder_id`` from the outbox folders that peers made for my
+        datasite."""
+        cache = self.own_datasite_outbox_cache
+        for peer_email in [p for p, cached in cache.items() if cached == folder_id]:
+            del cache[peer_email]
 
     def get_own_datasite_inbox_id(self, peer_email: str) -> str | None:
         """Get folder: syft_datasite_{self}_inbox_{peer}, owned by peer."""

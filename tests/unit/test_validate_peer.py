@@ -80,3 +80,14 @@ def test_reset_then_re_peer_in_the_same_session_is_valid(recwarn):
     assert ds_manager.validate_peer(do_manager.email).is_approved
     assert do_manager.validate_peer(ds_manager.email).is_approved
     assert not [w for w in recwarn if "before this client started" in str(w.message)]
+
+
+def test_approved_peer_invalid_until_its_policy_is_known():
+    ds_manager, do_manager = _pair(add_peers=False)
+    _start_both_then_request(ds_manager, do_manager)
+    do_manager.approve_peer_request(ds_manager.email)
+    ds_manager.load_peers()
+    ds_manager.peer_manager.clear_peer_info(do_manager.email)
+
+    with pytest.raises(PeerNotReadyError, match="cannot read its peer info"):
+        ds_manager.peer_manager.validate_peer(do_manager.email)

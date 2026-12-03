@@ -606,7 +606,7 @@ def test_peering_finds_the_peer_that_opened_channels(pair):
     do_cached_client, _ = pair
     peering = DrivePeeringConnection(do_cached_client)
     assert peering.whoami() == DO
-    assert DS in peering.incoming_requests()
+    assert DS in peering.incoming_peer_requests()
 
 
 def test_peering_keeps_the_peer_registry(pair):

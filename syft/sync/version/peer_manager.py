@@ -8,7 +8,7 @@ import warnings
 from concurrent.futures import ThreadPoolExecutor
 from enum import Enum
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, NoReturn, Optional
 
 from pydantic import BaseModel, ConfigDict, PrivateAttr, model_validator
 from syft.sync.connections.connection_router import ConnectionRouter
@@ -617,6 +617,8 @@ class PeerManager(BaseModel):
     def load_peers(self, force_download: bool = False):
         """Load peers: from JSON (accepted + requested_by_me) + new requests from folder scan.
 
+        It first reads the changes feed, so it sees what peers shared just now.
+
         Args:
             force_download: If True, re-fetch SYFT_peers.json from Drive instead
                 of using the cached copy. Use when an external writer (e.g. another
@@ -625,6 +627,7 @@ class PeerManager(BaseModel):
         if not self.has_do_role and not self.has_ds_role:
             raise ValueError("Client has no role. Set has_do_role or has_ds_role.")
 
+        self.connection_router.warm_cache_new_peer_file_ids()
         json_peers = self.connection_router.get_all_peers_from_json(
             force_download=force_download
         )
@@ -741,9 +744,10 @@ class PeerManager(BaseModel):
         now. This is a setup check for demos, not authentication.
 
         Raises:
-            PeerNotReadyError: the peer did not approve the request yet.
-            PeerSetupError: the peer is unknown or rejected, or waits for
-                this client to approve its request.
+            PeerNotReadyError: the peer did not approve the request yet, or
+                this client cannot read its peer info yet.
+            PeerSetupError: the peer is unknown or rejected, waits for this
+                client to approve its request, or runs an unsupported release.
         """
         peer = self.get_cached_peer(peer_email)
         if peer is None:
@@ -765,8 +769,28 @@ class PeerManager(BaseModel):
             raise PeerSetupError(
                 f"{peer_email} is not approved (state: {peer.state.value})."
             )
+        if not self.peer_store.knows_whether_pair_encrypts(peer):
+            self._raise_peer_info_unknown(peer_email)
         self._warn_if_known_at_start(peer_email)
         return peer
+
+    def _raise_peer_info_unknown(self, peer_email: str) -> NoReturn:
+        """Raise for an approved peer whose peer info this client does not know.
+
+        Raises:
+            PeerSetupError: the peer info file is from an unsupported release.
+            PeerNotReadyError: the peer info file cannot be read yet.
+        """
+        if peer_email in self._unreadable_peer_info:
+            raise PeerSetupError(
+                unsupported_peer_reason(
+                    peer_email, self._unreadable_peer_info[peer_email]
+                )
+            )
+        raise PeerNotReadyError(
+            f"{peer_email} approved the request, but this client cannot read "
+            "its peer info file yet."
+        )
 
     def _warn_if_known_at_start(self, peer_email: str) -> None:
         """Warn if ``peer_email`` was connected, or waiting, at the first load."""
@@ -798,10 +822,17 @@ class PeerManager(BaseModel):
         """Tell if ``validate_peer`` can pass after the next ``load_peers()``.
 
         Use it between polls, after ``validate_peer`` raised
-        ``PeerNotReadyError``. It makes one Drive request and does not load
-        the peers. It is True when the peer created its folders for this
-        datasite, which it does when it approves our request.
+        ``PeerNotReadyError``. It reads the changes feed and makes one more
+        Drive request, and does not load the peers. Until the peer approved, it
+        is True when the peer created its folders for this datasite, which it
+        does when it approves our request. After that, it is True when the peer
+        info file of the peer can be read.
         """
+        self.connection_router.warm_cache_new_peer_file_ids()
+        peer = self.get_cached_peer(peer_email)
+        if peer is not None and peer.is_approved:
+            peer_info = self.load_peer_info(peer_email)
+            return peer_info is not None or peer_email in self._unreadable_peer_info
         return any(
             p.email == peer_email for p in self.connection_router.get_peer_requests()
         )
