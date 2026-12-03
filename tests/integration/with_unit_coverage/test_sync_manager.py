@@ -473,11 +473,12 @@ def test_google_drive_connection_load_state():
         load_peers=False,
     )
 
+    # A real account can also hold requests from other accounts.
     manager_do2.load_peers()
-    assert len(manager_do2.peers) == 1
+    assert EMAIL_DS in [p.email for p in manager_do2.peers]
 
     manager_ds2.load_peers()
-    assert len(manager_ds2.peers) == 1
+    assert EMAIL_DO in [p.email for p in manager_ds2.peers]
 
     # sync so we have something in the syftbox and do outbox
     manager_do2.sync()
