@@ -300,6 +300,19 @@ def _applied_msg_ids(ds_manager) -> set[str]:
     return {_msg_id(m) for m in cache.events_connection.get_all()}
 
 
+def test_ds_sync_archives_outbox_messages():
+    ds_manager, do_manager = _pair()
+    messages = get_mock_events_messages(2, datasite_email=do_manager.email)
+    router = do_manager._connection_router
+    for message in messages:
+        router.owner_write_event_messages_to_outbox(ds_manager.email, message)
+
+    ds_manager.sync()
+
+    assert _applied_msg_ids(ds_manager) == {_msg_id(m) for m in messages}
+    assert router.owner_get_outbox_file_metadatas(ds_manager.email) == []
+
+
 def test_ds_receives_message_landing_after_newer_one():
     ds_manager, do_manager = _pair()
     late, newer = get_mock_events_messages(2, datasite_email=do_manager.email)

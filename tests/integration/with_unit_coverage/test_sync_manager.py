@@ -87,6 +87,9 @@ def test_google_drive_connection_syncing():
         manager_ds.datasite_watcher_syncer.datasite_watcher_cache.get_cached_events()
     )
     assert len(events) > 0
+    # The DS archived what it read, which Drive allows for files the DO owns.
+    router_do = manager_do._connection_router
+    assert router_do.owner_get_outbox_file_metadatas(EMAIL_DS) == []
 
 
 @pytest.mark.flaky(reruns=3, reruns_delay=2)
