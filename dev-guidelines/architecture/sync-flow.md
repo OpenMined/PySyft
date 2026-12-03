@@ -46,8 +46,10 @@ checkpoint once 50 or more events have built up.
 
 `DatasiteWatcherSyncer.sync_down()` reads each DO's outbox, starting after the last message it
 received, plus any message that landed late. It applies only events under that DO's own folder,
-`<syftbox>/<do_email>/`, and drops the rest. Then it downloads the shared collections, such as
-datasets, in parallel.
+`<syftbox>/<do_email>/`, and drops the rest. After it applies the messages, and saves its state
+when it saves one, it archives them, as the DO does with its inbox. The DS keeps its own state,
+locally or on its Drive, so the outbox holds only the messages it has not read yet. Then it
+downloads the shared collections, such as datasets, in parallel.
 
 ## Events and messages
 

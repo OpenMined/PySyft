@@ -4,16 +4,16 @@ Holds peers, encryption keys, and the encryption policy of this client.
 Shared between PeerManager and all ConnectionRouter instances.
 """
 
-import json
 import os
 import tempfile
 from pathlib import Path
 from typing import Any, List, Optional
 
 import syft_crypto_python as syc
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
 from syft_migration import ProtocolSchema
 
+from syft.sync.utils.syftbox_utils import lowercase_email
 from syft.sync.encryption_policy import (
     EncryptionPolicy,
     EncryptionPolicyMismatchError,
@@ -21,6 +21,7 @@ from syft.sync.encryption_policy import (
 )
 from syft.sync.peers.exceptions import SyftPeerNotReadyError
 from syft.sync.peers.peer import Peer, PeerState
+from syft.sync.utils.versioned_file import read_versioned_json
 
 # Encryption key bundles persist inside the participant's own SyftBox datasite
 # folder, under private/ (which is never synced to Drive). This scopes keys per
@@ -47,6 +48,11 @@ class _KeyFile(BaseModel):
     version: int
     email: str
     keys_jwk: dict[str, Any]
+
+    @field_validator("email")
+    @classmethod
+    def _lowercase_email(cls, email: str) -> str:
+        return lowercase_email(email)
 
     @classmethod
     def read(cls, path: Path, email: str) -> "_KeyFile":
@@ -96,14 +102,9 @@ class _DatasiteSettings(BaseModel):
             ValueError: if a later client wrote the file, or it has another
                 shape.
         """
-        data = json.loads(path.read_text())
-        # Checked before the fields, so a later layout is refused by its version.
-        if data["version"] > DATASITE_SETTINGS_VERSION:
-            raise ValueError(
-                f"The settings file at {path} has version {data['version']}, and "
-                f"this client reads up to version {DATASITE_SETTINGS_VERSION}."
-            )
-        return cls.model_validate(data)
+        return read_versioned_json(
+            path, cls, DATASITE_SETTINGS_VERSION, "settings file"
+        )
 
 
 def resolve_encryption_policy(
@@ -180,6 +181,7 @@ class PeerStore(BaseModel):
         return [p for p in self._peers if p.is_requested_by_me or p.is_approved]
 
     def get_cached_peer(self, email: str) -> Optional[Peer]:
+        email = lowercase_email(email)
         for p in self._peers:
             if p.email == email:
                 return p
@@ -267,8 +269,7 @@ class PeerStore(BaseModel):
                 email,
                 cause=f"The encryption policy of {email} is not known yet.",
                 remedy=(
-                    "Peer with them and wait until they accept. Then run "
-                    "client.sync() and send again."
+                    "Peer with them and wait until they accept. Then run client.sync()."
                 ),
             )
         return peer

@@ -23,6 +23,7 @@ from syft.sync.connections.drive.gdrive_retry import (
     next_chunk_with_retries,
 )
 from syft.sync.environments.environment import Environment
+from syft.sync.utils.syftbox_utils import lowercase_email
 
 GOOGLE_FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
 # Every file and folder that syft creates carries this property.
@@ -188,7 +189,7 @@ class GDriveClient:
             )
         )
         for p in perms.get("permissions", []):
-            if p.get("emailAddress", "").lower() == email.lower():
+            if lowercase_email(p.get("emailAddress", "")) == email:
                 return True
         return False
 

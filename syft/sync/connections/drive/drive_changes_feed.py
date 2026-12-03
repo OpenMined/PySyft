@@ -13,6 +13,7 @@ from syft.sync.connections.drive.gdrive_client import (
     GDriveClient,
 )
 from syft.sync.connections.drive.gdrive_retry import execute_with_retries
+from syft.sync.utils.syftbox_utils import lowercase_email
 
 CHANGES_PAGE_SIZE = 1000
 CHANGE_FIELDS = (
@@ -97,6 +98,9 @@ def _drive_file_change_api_result(entry: dict) -> DriveFileChangeAPIResult:
 
 
 def single_owner_email(file_metadata: dict) -> str | None:
-    """The email of the one owner of a file, or None when it has none or several."""
+    """The email of the one owner of a file, in lowercase, or None when it has
+    none or several."""
     owners = file_metadata.get("owners", [])
-    return owners[0].get("emailAddress") if len(owners) == 1 else None
+    if len(owners) != 1 or "emailAddress" not in owners[0]:
+        return None
+    return lowercase_email(owners[0]["emailAddress"])

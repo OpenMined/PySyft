@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Callable
 from google.oauth2.credentials import Credentials as GoogleCredentials
 from pydantic import BaseModel, field_validator
 
+from syft.sync.utils.syftbox_utils import lowercase_email
 from syft.sync.connections.drive.gdrive_client import (
     GOOGLE_FOLDER_MIME_TYPE,
     SCOPES,
@@ -40,6 +41,11 @@ class GdriveArchiveFolder(BaseModel):
     sender_email: str
     recipient_email: str
 
+    @field_validator("sender_email", "recipient_email")
+    @classmethod
+    def _lowercase_emails(cls, email: str) -> str:
+        return lowercase_email(email)
+
     def as_string(self) -> str:
         return f"syft_{self.sender_email}_to_{self.recipient_email}_archive"
 
@@ -48,6 +54,11 @@ class GdrivePersonalSyftboxFolder(BaseModel):
     """Folder for personal SyftBox: {version}#{email} under /SyftBox/"""
 
     email: str
+
+    @field_validator("email")
+    @classmethod
+    def _lowercase_email(cls, email: str) -> str:
+        return lowercase_email(email)
 
     def as_string(self) -> str:
         return f"{SYFT_VERSION}#{self.email}"
@@ -66,6 +77,11 @@ class GdriveP2PFolder(BaseModel):
     datasite_email: str
     folder_type: str  # "inbox" or "outbox"
     peer_email: str
+
+    @field_validator("datasite_email", "peer_email")
+    @classmethod
+    def _lowercase_emails(cls, email: str) -> str:
+        return lowercase_email(email)
 
     @field_validator("datasite_email", "peer_email")
     @classmethod
@@ -217,6 +233,9 @@ class DriveCachedClient:
     peer_bundle_file_id_cache: dict[str, str] = field(default_factory=dict, init=False)
     # Shows what peers shared after its bookmark. None in a copy for another thread.
     changes_feed: DriveChangesFeedAPI | None = field(default=None, init=False)
+
+    def __post_init__(self) -> None:
+        self.email = lowercase_email(self.email)
 
     @classmethod
     def from_config(cls, config: "GdriveConnectionConfig") -> "DriveCachedClient":
