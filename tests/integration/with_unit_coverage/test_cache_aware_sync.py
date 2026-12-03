@@ -12,6 +12,7 @@ import pytest
 
 from syft.sync.syftbox_manager import SyftboxManager, SyftboxManagerConfig
 from tests.integration.with_unit_coverage.utils import is_mock_mode
+from tests.unit.utils import grant_job_inbox_access
 
 
 SYFT_DIR = Path(__file__).parent.parent.parent.parent
@@ -47,6 +48,7 @@ def test_do_cache_aware_sync_gdrive():
             use_in_memory_cache=False,
         )
     )
+    grant_job_inbox_access(do_manager1, EMAIL_DS)
 
     # DS sends 3 files to DO
     sleep(1)

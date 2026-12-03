@@ -306,6 +306,7 @@ path.write_text(json.dumps(state))
 
 
 @pytest.mark.flaky(reruns=3, reruns_delay=2)
+@pytest.mark.usefixtures("setup_delete_syftboxes")
 def test_api_policies(tmp_path, monkeypatch):
     """Create an api with an input policy, call it, and hit the rate limit."""
     monkeypatch.setattr("syft_bg.approve.api_store.get_syftbg_dir", lambda: tmp_path)
@@ -434,7 +435,7 @@ def test_google_drive_connection_load_state():
         load_peers=False,
     )
 
-    grant_job_inbox_access(manager_do1, EMAIL_DS)
+    grant_job_inbox_access(manager_do1.sync_engine, EMAIL_DS)
 
     # make some changes
     manager_ds1.sync_engine._send_file_change(
