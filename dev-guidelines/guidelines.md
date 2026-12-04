@@ -7,11 +7,16 @@ high-level, mid-level and low-level sections below, and so does the `syft-pr-rev
 ## High level
 
 - **The right classes and functions.** Use the existing classes when you can. When you add a new
-  one, explain why the existing ones do not fit.
+  one, explain why the existing ones do not fit. Keep a model about one thing, and remove a layer
+  that adds nothing, such as a base class with one subclass.
+- **The right place.** Put code where its concern lives: per-peer setup where peers load, a step
+  for one role in that role's code, and permission edits in `syft-perms`. Do one-time work once,
+  at the step it belongs to, such as at peering or sign-in, not as a check at every load.
 - **PR size.** A PR can be described in one sentence. A big PR is not always a problem, but its
   changes must belong together.
 - **Justified complexity.** When a feature adds a lot of complexity, such as extra logic in many
-  code paths, the need for the feature must justify that complexity.
+  code paths, the need for the feature must justify that complexity. Do not build for cases that
+  do not happen, such as a transport that does not exist yet.
 
 ## Mid level
 
@@ -20,10 +25,17 @@ high-level, mid-level and low-level sections below, and so does the `syft-pr-rev
 - Make what users often do easy, and keep what they sometimes do possible. For the common case, a
   user should not need the docs: autocomplete and the docstring should be enough. For example,
   `share_outputs_with_submitter` is a simple boolean for the common case, and a dict can share the
-  outputs with any party.
+  outputs with any party. When the user gives both, raise.
 - Files and folders are a primitive here. They are storage, but also UX, because users sometimes
   work with them directly. So keep the storage format simple in the parts of the syftbox that users
-  see.
+  see. Express shares in files and emails, not in internal item classes.
+- Give parallel things parallel methods, such as `share_logs()` and `share_outputs()`. Let users
+  address an object in a fixed way, such as by email and then by name, not by position.
+- Default to what each role usually wants. A setting that is stored once defaults to `None`, which
+  reads the stored value.
+- A warning or an error names the action, the object and the reason. When the system repairs state
+  on its own, it says so.
+- Document a new user-facing argument in `docs/`, not only in its docstring.
 
 ### Function and method structure
 
@@ -67,7 +79,8 @@ high-level, mid-level and low-level sections below, and so does the `syft-pr-rev
 
   A low-level function does the work itself, such as writing a set of files and their permissions
   to a folder. When a high-level function needs a low-level result, keep that logic minimal or move
-  it into a helper. For example, `ab = Y.Z()` followed by logic on `ab` belongs in a helper.
+  it into a helper. For example, `ab = Y.Z()` followed by logic on `ab` belongs in a helper. Let
+  helpers prepare the work, and let the top-level method decide when to save and when to send.
 
 - Give a function or method one responsibility. When it clearly does two things, split it.
 
@@ -76,8 +89,12 @@ high-level, mid-level and low-level sections below, and so does the `syft-pr-rev
 - Do not write the same code twice. When two functions do substantially the same work, keep one and
   call it from both places. A repeated line or two is fine: the copy has to be big enough that a
   helper is worth it.
-- Keep one source of truth for each piece of state. A cache is the exception.
-- Do not use old names, the names of things that are no longer used.
+- Keep one source of truth for each piece of state. A cache is the exception. Keep the state on the
+  object it describes, not in a side dict keyed by its id.
+- Handle similar cases through one code path. Make an argument required, not optional with a
+  fallback.
+- Do not use old names, the names of things that are no longer used. When you rename a concept,
+  rename it everywhere, with no alias.
 - Do not give a new name to something that already has one.
 - A field, name or label means one thing, in data structures and in what users see:
   - Not something else in another case. The "Approval" row of a job says how it was approved:
@@ -100,17 +117,28 @@ lose data. Take these three into account whenever you add an API call. In practi
   file.
 - Reuse ids you already have, such as cached folder ids or a file's known parent, instead of
   fetching them again.
+- Batch small files into one message, up to a size limit.
+- Share a file with a read grant, not with a copy, and do not write the same data twice.
 - When you change a code path that calls Drive, count its calls before and after the change.
 
 ### Error handling
 
-When something goes wrong, be defensive and raise by default. Sometimes there is a reason not to,
-for example in a loop that should finish before it raises.
+When something goes wrong, be defensive and raise by default. Do not return a bool or None to say
+that something failed. A function that answers a yes/no question, such as `log_is_truncated()`,
+returns a bool, but it does not turn an error into False.
+
+- In a loop over peers, messages or files, log and skip a bad item, so that it does not stop the
+  others. Retry a failed send a few times, then drop it.
+- Raise on bad input from the caller. From a peer's data, keep the valid part.
 
 ### State
 
 When you add new state, check whether it needs a version, so that the state of a syftbox can be
-restored correctly. A cache does not need one: it is fine when a cache starts empty.
+restored correctly. A cache does not need one: it is fine when a cache starts empty. When you
+change a stored format, increase its version and read the old version.
+
+- Keep stored formats plain: bytes, not a union of types, and a path, not a copy of the file.
+- Normalize input, such as emails, once where it enters the system.
 
 ### Tests
 
@@ -118,6 +146,10 @@ restored correctly. A cache does not need one: it is fine when a cache starts em
   things that never happen. Security-related code needs good coverage.
 - Write both a unit test and an integration test for a change when you can. Unit tests run in
   memory and are fast. Integration tests run against Google Drive and are slow.
+- The in-memory client runs the same code as the real client. Build a test client from its config,
+  and do not patch it after construction.
+- Test a check in the class that holds it. Cover each mode that changes the code path, such as
+  encryption on and off.
 - A test name says what the test does, so you know it without reading the test. A name of 5 or 6
   words is fine. Drop articles and padding words: `test_no_hint_when_do_owns_no_jobs`, not
   `test_no_hint_when_the_do_owns_none_of_the_jobs`.
@@ -155,7 +187,8 @@ Integration tests need OAuth tokens in the `credentials/` folder, and the env va
 ### Naming
 
 - Use established terms, and the terms the code already uses. When the code says
-  `read_permissions` everywhere, do not call it `disclosures` now.
+  `read_permissions` everywhere, do not call it `disclosures` now. Prefer a plain word to jargon,
+  and use the same term in the API, the helpers, the file names and the docs.
 - A function or method name says precisely what it does, so you know what it does without reading
   it. `grant_review_folder_read()` that grants specific files in a folder, not the folder, breaks
   this rule. A name that mentions only one of two things a function does is usually wrong too,
@@ -170,6 +203,8 @@ Integration tests need OAuth tokens in the `credentials/` folder, and the env va
   `review_folder`, not `folder`.
 - A name says what the thing is. Do not name a variable after a state alone, such as
   `missing`, `pending` or `new`: name it `missing_files`, `pending_paths` or `new_hash`.
+- A mapping has its outer key in its name, such as `files_by_peer`. A method that returns a local
+  copy of stored data says so, such as `_rolling_state_local()`.
 - Drop articles and padding words from every name. Length is fine when every word earns it.
 - Functions and variables use `snake_case`, classes use `PascalCase`, and constants use
   `UPPER_SNAKE_CASE`. Private methods start with an underscore: `_helper()`.
@@ -187,12 +222,17 @@ Integration tests need OAuth tokens in the `credentials/` folder, and the env va
   denied = self.freeze_private_datasets and has_file and in_immutable_collection
   ```
 
+- Give an inline comprehension or expression a variable before you pass it to a call.
 - Put a repeated or magic value in a module-level constant.
 - Build strings with f-strings.
 - Keep imports at the top of the file where possible, in this order: standard library,
   third-party, local. An import inside a function is fine only to break a circular import.
 - Give every public function type hints.
-- Write docstrings in Google style. When you change a function, update its docstring.
+- Configure a class through its config, not through a callback set after construction.
+- Remove code that adds nothing: a method with no caller, a repeated check, or a one-line helper
+  with one caller.
+- Write docstrings in Google style. When you change a function, update its docstring and the docs.
+  For a nested dict type, say what maps to what: `# peer email -> {path: hash}`.
 - When you debug, add a print or a comment only where it is needed.
 
 `ruff format` in pre-commit handles formatting, including the 88-character line length.
