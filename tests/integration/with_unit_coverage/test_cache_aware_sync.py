@@ -10,7 +10,11 @@ from time import sleep
 
 import pytest
 
-from syft.sync.syftbox_manager import SyftboxManager, SyftboxManagerConfig
+from syft.sync.syftbox_manager import (
+    TEST_PAIR_POLL_INTERVAL,
+    SyftboxManager,
+    SyftboxManagerConfig,
+)
 from tests.integration.with_unit_coverage.utils import is_mock_mode
 from tests.unit.utils import grant_job_inbox_access
 
@@ -200,7 +204,9 @@ def test_ds_cache_aware_sync_gdrive():
         check_versions=False,
     )
     new_ds_manager = SyftboxManager.from_config(new_ds_config)
-    new_ds_manager.load_peers()
+    # A new login finds the DO's peer info with Drive's search, which can take
+    # 1-2 minutes to show a file that another account shared.
+    new_ds_manager.wait_until_peered(EMAIL_DO, poll_interval=TEST_PAIR_POLL_INTERVAL)
 
     # Verify the new manager restored its state from the DS's storage
     new_cache = new_ds_manager.datasite_watcher_syncer.datasite_watcher_cache

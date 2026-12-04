@@ -24,6 +24,7 @@ from time import sleep
 import pytest
 from syft_bg.api import create_api_from_job
 from syft_bg.approve.handlers.job import ApprovedJobHandler
+from syft.sync.syftbox_manager import TEST_PAIR_POLL_INTERVAL
 from tests.unit.utils import create_tmp_dataset_files, grant_job_inbox_access
 from tests.integration.with_unit_coverage.utils import (
     create_rds_test_pair,
@@ -503,6 +504,9 @@ def test_google_drive_connection_load_state():
         add_peers=False,
         load_peers=True,
     )
+    # A new login finds the DO's peer info with Drive's search, which can take
+    # 1-2 minutes to show a file that another account shared.
+    manager_ds3.wait_until_peered(EMAIL_DO, poll_interval=TEST_PAIR_POLL_INTERVAL)
 
     manager_do3.sync()
     manager_ds3.sync()
@@ -527,7 +531,7 @@ def test_google_drive_connection_load_state():
         len(manager_do3.sync_engine.datasite_owner_syncer.any_shared_collections) == 1
     )
     assert (
-        manager_do3.sync_engine.datasite_owner_syncer.any_shared_collections[0][0]
+        manager_do3.sync_engine.datasite_owner_syncer.any_shared_collections[0][1]
         == "load_state_dataset"
     )
 
