@@ -6,6 +6,7 @@ events they don't already have locally, avoiding redundant re-downloads on resta
 
 import warnings
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 
@@ -113,8 +114,7 @@ def test_ds_incremental_sync_downloads_only_new_events(monkeypatch):
 
     # Verify initial sync
     ds_cache = ds_manager.datasite_watcher_syncer.datasite_watcher_cache
-    initial_cache_count = len(ds_cache.events_connection)
-    assert initial_cache_count == 3
+    assert len(ds_cache.rolling_state_per_peer[do_manager.email].events) == 3
 
     received_msg_ids = ds_cache.rolling_state_per_peer[
         do_manager.email
@@ -295,9 +295,16 @@ def _sent_at(message: FileChangeEventsMessage, timestamp: float):
     return message.model_copy(update={"message_filepath": name})
 
 
-def _applied_msg_ids(ds_manager) -> set[str]:
+def _event_ids(*messages: FileChangeEventsMessage) -> set[UUID]:
+    return {event.id for message in messages for event in message.events}
+
+
+def _received_event_ids(ds_manager, do_email: str) -> set[UUID]:
+    """The ids of the events the DS keeps in its rolling state for ``do_email``.
+    Each mock message holds one event on a path of its own, so this holds the
+    event of every message the DS applied."""
     cache = ds_manager.datasite_watcher_syncer.datasite_watcher_cache
-    return {_msg_id(m) for m in cache.events_connection.get_all()}
+    return {event.id for event in cache.rolling_state_per_peer[do_email].events}
 
 
 def test_ds_sync_archives_outbox_messages():
@@ -309,7 +316,7 @@ def test_ds_sync_archives_outbox_messages():
 
     ds_manager.sync()
 
-    assert _applied_msg_ids(ds_manager) == {_msg_id(m) for m in messages}
+    assert _received_event_ids(ds_manager, do_manager.email) == _event_ids(*messages)
     assert router.owner_get_outbox_file_metadatas(ds_manager.email) == []
 
 
@@ -325,7 +332,7 @@ def test_ds_receives_message_landing_after_newer_one():
     ds_manager.sync()
 
     cache = ds_manager.datasite_watcher_syncer.datasite_watcher_cache
-    assert _applied_msg_ids(ds_manager) == {_msg_id(late), _msg_id(newer)}
+    assert _received_event_ids(ds_manager, do_manager.email) == _event_ids(late, newer)
     assert cache.rolling_state_per_peer[do_manager.email].received_msg_ids == [
         _msg_id(late),
         _msg_id(newer),
@@ -346,7 +353,9 @@ def test_received_ids_older_than_lookback_dropped():
     ds_manager.sync()
 
     cache = ds_manager.datasite_watcher_syncer.datasite_watcher_cache
-    assert _applied_msg_ids(ds_manager) == {_msg_id(m) for m in (old, recent, newest)}
+    assert _received_event_ids(ds_manager, do_manager.email) == _event_ids(
+        old, recent, newest
+    )
     assert cache.rolling_state_per_peer[do_manager.email].received_msg_ids == [
         _msg_id(recent),
         _msg_id(newest),
@@ -376,10 +385,12 @@ def test_ds_sync_waits_for_message_that_failed_to_download(monkeypatch):
         m.setattr(GDriveClient, "download_file", fail_first)
         with pytest.warns(UserWarning, match="download failed"):
             ds_manager.sync()
-    assert _applied_msg_ids(ds_manager) == set()
+    assert _received_event_ids(ds_manager, do_manager.email) == set()
 
     ds_manager.sync()
-    assert _applied_msg_ids(ds_manager) == {_msg_id(first), _msg_id(second)}
+    assert _received_event_ids(ds_manager, do_manager.email) == _event_ids(
+        first, second
+    )
 
 
 def test_ds_sync_passes_over_unreadable_message():
@@ -394,7 +405,7 @@ def test_ds_sync_passes_over_unreadable_message():
 
     with pytest.warns(UserWarning, match="Skipped unreadable outbox message"):
         ds_manager.sync()
-    assert _applied_msg_ids(ds_manager) == {_msg_id(readable)}
+    assert _received_event_ids(ds_manager, do_manager.email) == _event_ids(readable)
 
     # Received once: the next sync does not download it again.
     with warnings.catch_warnings(record=True) as caught:

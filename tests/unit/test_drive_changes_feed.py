@@ -45,7 +45,7 @@ def test_peering_and_sync_work_while_search_hides_shared_files():
     ds_manager.sync()
 
     ds_cache = ds_manager.datasite_watcher_syncer.datasite_watcher_cache
-    assert len(ds_cache.get_cached_events()) == 1
+    assert len(ds_cache.rolling_state_per_peer[DO].events) == 1
 
 
 def test_feed_without_bookmark_warns_then_reads_changes():
