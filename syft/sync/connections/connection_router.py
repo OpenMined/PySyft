@@ -284,6 +284,11 @@ class ConnectionRouter(BaseModel):
             print_peer_added_to_platform(peer_email, platform.module_path)
         return Peer(email=peer_email, platforms=[platform])
 
+    def remove_peer(self, peer_email: str) -> None:
+        """Delete my channels with ``peer_email`` and my record of it."""
+        self.connections.peering_con.close_channels(peer_email)
+        self.connections.peering_con.remove_from_peer_registry(peer_email)
+
     def get_all_peers_from_json(self, force_download: bool = False) -> List[Peer]:
         """Get all peers from SYFT_peers.json with their stored state."""
         peers_data = self.connections.peering_con.read_peer_registry(
@@ -310,31 +315,30 @@ class ConnectionRouter(BaseModel):
                 platforms=[self.connections.platform],
                 state=state,
                 public_encryption_bundle=data.get("public_encryption_bundle"),
+                recorded_syftbox_id=data.get("syftbox_id"),
             )
             peers.append(peer)
         return peers
 
-    def get_peer_requests(self) -> List[Peer]:
-        """Get pending peer requests"""
-        peer_emails = self.connections.peering_con.incoming_requests()
-        return [
-            Peer(
-                email=peer_email,
-                platforms=[self.connections.platform],
-                state=PeerState.REQUESTED_BY_PEER,
-            )
-            for peer_email in peer_emails
-        ]
+    def get_peers_with_channels_to_me(self) -> set[str]:
+        """The emails of the peers who opened channels towards me."""
+        return self.connections.peering_con.peers_with_channels_to_me()
 
     def update_peer_state(
         self,
         peer_email: str,
         state: str,
         public_encryption_bundle: dict | None = None,
+        syftbox_id: str | None = None,
+        force_download: bool = False,
     ):
-        """Update peer state in storage"""
+        """Update peer state in storage.
+
+        The key bundle and the SyftBox id are written when given.
+        ``force_download`` reads the stored peer list again before the write.
+        """
         self.connections.peering_con.update_peer_registry(
-            peer_email, state, public_encryption_bundle
+            peer_email, state, public_encryption_bundle, syftbox_id, force_download
         )
 
     # =========================================================================

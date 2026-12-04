@@ -15,7 +15,8 @@ PROPOSALS_MESSAGE_PREFIX = "msgv2_"
 PEERS_META_KEY = "_meta"
 # Shape of one entry in SYFT_peers.json. Raise this when an entry changes. A file
 # with no reserved entry was written before the version, and is version 0.
-SYFT_PEERS_VERSION = 1
+# Version 2 adds the peer's syftbox_id to an entry.
+SYFT_PEERS_VERSION = 2
 
 
 def timestamp_from_message_name(name: str) -> float | None:

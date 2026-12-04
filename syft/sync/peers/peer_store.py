@@ -291,6 +291,9 @@ class PeerStore(BaseModel):
     def add_peer(self, peer: Peer) -> None:
         self._peers.append(peer)
 
+    def remove_peer(self, email: str) -> None:
+        self._peers = [p for p in self._peers if p.email != email]
+
     def set_peers(self, peers: List[Peer]) -> None:
         """Replace the peers, keeping what this process learned of each."""
         previous = {p.email: p for p in self._peers}

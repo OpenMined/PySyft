@@ -12,6 +12,8 @@ Unit test equivalents:
 - test_jobs -> test_jobs
 - test_file_deletion_do_to_ds -> test_file_deletion_do_to_ds
 - test_api_policies -> test_api_policies_allow_block_and_show (syft-rds)
+- test_ds_removes_do_that_deleted_syftbox -> same name in
+  tests/unit/test_peer_reset.py
 """
 
 from syft_datasets import Dataset
@@ -22,6 +24,7 @@ import time
 import json
 from time import sleep
 import pytest
+from syft.sync.utils.waiting import poll_until
 from syft_bg.api import create_api_from_job
 from syft_bg.approve.handlers.job import ApprovedJobHandler
 from tests.unit.utils import create_tmp_dataset_files, grant_job_inbox_access
@@ -48,6 +51,17 @@ EMAIL_DS = os.environ.get("AI_AUDIT_EMAIL_DS", "ds@test.com")
 
 token_path_do = CREDENTIALS_DIR / FILE_DO
 token_path_ds = CREDENTIALS_DIR / FILE_DS
+
+# Drive lists a change some time after the write.
+POLL_TIMEOUT = 60
+POLL_INTERVAL = 1
+
+
+def _poll(check, what: str):
+    """Call ``check`` until it returns a value that is not None."""
+    result = poll_until(check, time.monotonic() + POLL_TIMEOUT, POLL_INTERVAL)
+    assert result is not None, f"Timed out after {POLL_TIMEOUT}s waiting for {what}"
+    return result
 
 
 @pytest.mark.flaky(reruns=3, reruns_delay=2)
@@ -594,3 +608,65 @@ def test_version_upgrade_breaks_communication():
 
     # Cleanup: Restore DS's version file to the original version
     ds_peering.publish_peer_info(own_info)
+
+
+@pytest.mark.skipif(is_mock_mode(), reason="A second login needs the same Drive")
+@pytest.mark.flaky(reruns=3, reruns_delay=2)
+@pytest.mark.usefixtures("setup_delete_syftboxes")
+def test_ds_removes_do_that_deleted_syftbox():
+    ds_manager, do_manager = create_test_pair(
+        do_email=EMAIL_DO,
+        ds_email=EMAIL_DS,
+        do_token_path=token_path_do,
+        ds_token_path=token_path_ds,
+        add_peers=True,
+        load_peers=True,
+    )
+    grant_job_inbox_access(do_manager, EMAIL_DS)
+    job_path = path_for_job(EMAIL_DO, EMAIL_DS)
+    ds_manager._send_file_change(job_path, "print('hi')")
+    ds_files = ds_manager.datasite_watcher_syncer.datasite_watcher_cache.file_connection
+
+    def job_received():
+        do_manager.sync()
+        ds_manager.sync()
+        return True if job_path in ds_files.get_keys() else None
+
+    _poll(job_received, "the DS to receive the job file")
+
+    # The DO deletes its SyftBox: the DS removes it, with the job file.
+    do_manager.delete_syftbox(verbose=False, broadcast_delete_events=False)
+
+    def do_removed():
+        ds_manager.load_peers()
+        return (
+            True if ds_manager.peer_manager.get_cached_peer(EMAIL_DO) is None else None
+        )
+
+    _poll(do_removed, "the DS to remove the DO whose SyftBox is gone")
+    assert job_path not in ds_files.get_keys()
+
+    # The DO logs in with a new SyftBox, the DS adds it again, and it approves.
+    _, new_do_manager = create_test_pair(
+        do_email=EMAIL_DO,
+        ds_email=EMAIL_DS,
+        do_token_path=token_path_do,
+        ds_token_path=token_path_ds,
+        add_peers=False,
+    )
+    ds_manager.add_peer(EMAIL_DO, sync=False)
+
+    def new_do_approves():
+        new_do_manager.load_peers()
+        if not new_do_manager.peer_manager.requested_by_peer_peers:
+            return None
+        new_do_manager.approve_peer_request(EMAIL_DS, verbose=False)
+        return True
+
+    _poll(new_do_approves, "the new DO to see the request of the DS")
+
+    def ds_connected_again():
+        ds_manager.load_peers()
+        return True if ds_manager.peer_manager.approved_peers else None
+
+    _poll(ds_connected_again, "the DS to see the approval of the new DO")

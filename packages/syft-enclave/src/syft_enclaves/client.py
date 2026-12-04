@@ -843,6 +843,9 @@ class SyftEnclaveClient:
             sync_engine.datasite_watcher_syncer.datasite_watcher_cache.pre_write_filter = make_private_dataset_immutability_filter(
                 sync_engine.syftbox_folder
             )
+        # An enclave starts a new SyftBox at each boot and attestation trusts its
+        # key, so the clients skip the handling of deleted SyftBoxes.
+        sync_engine.peer_manager.handles_syftbox_resets = False
 
         return cls(rds, data_owners=data_owners)
 

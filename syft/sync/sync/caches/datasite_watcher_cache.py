@@ -38,6 +38,23 @@ def _peer_key(email: str) -> str:
     return email.casefold()
 
 
+def _is_in_datasite(path_in_syftbox: Path, peer_email: str) -> bool:
+    """Whether ``path_in_syftbox`` is under the mirror of ``peer_email``'s datasite."""
+    parts = path_in_syftbox.parts
+    return bool(parts) and _peer_key(parts[0]) == _peer_key(peer_email)
+
+
+def _is_from_peer(message: FileChangeEventsMessage, peer_email: str) -> bool:
+    """Whether a saved events message came from ``peer_email``.
+
+    A saved message does not store its sender, but it holds only events for
+    the sender's datasite.
+    """
+    if not message.events:
+        return False
+    return _peer_key(message.events[0].datasite_email) == _peer_key(peer_email)
+
+
 def _sent_at(msg_id: str) -> float:
     """The send time in the name of an events message."""
     return FileChangeEventsMessageFileName.from_string(msg_id).timestamp
@@ -90,9 +107,9 @@ class DataSiteWatcherCache(BaseModel):
     # The msg_id of the newest events message received from each peer, keyed
     # by ``_peer_key``.
     last_msg_id_per_peer: Dict[str, str] = {}
-    # The msg_id of each events message received. The connection lists back a
-    # bit before the last one for late messages, and skips these.
-    received_msg_ids: Set[str] = set()
+    # The msg_ids received from each peer, keyed by ``_peer_key``. A late
+    # message listed again is skipped.
+    received_msg_ids_per_peer: Dict[str, Set[str]] = {}
     # Base syftbox folder
     syftbox_folder: Path | None = None
     # Collections to sync down (prefix + local subpath per collection type)
@@ -158,9 +175,9 @@ class DataSiteWatcherCache(BaseModel):
 
     def _restore_received(self, events_message: FileChangeEventsMessage) -> None:
         """Record a saved message as received. It does not store its sender, but
-        its events name it: only events for the sender's datasite are saved."""
+        its events name it: only events for the sender's datasite are saved. A
+        message without events names no sender, and is not restored."""
         msg_id = events_message.message_filepath.as_string()
-        self.received_msg_ids.add(msg_id)
         if events_message.events:
             self._record_received(events_message.events[0].datasite_email, msg_id)
 
@@ -226,8 +243,51 @@ class DataSiteWatcherCache(BaseModel):
         self.peers = []
         self.current_check_point = None
         self.last_msg_id_per_peer = {}
-        self.received_msg_ids = set()
+        self.received_msg_ids_per_peer = {}
         self.collection_hashes = {}
+
+    def delete_peer_data(self, peer_email: str) -> None:
+        """Delete everything received from ``peer_email``: its files, its saved
+        events messages, and what the cache knows of them. A file that
+        ``pre_write_filter`` keeps from deletion stays. The next ``sync_down``
+        lists the whole outbox of the peer again.
+        """
+        self._delete_datasite_files(peer_email)
+        self._delete_saved_messages(peer_email)
+        self.received_msg_ids_per_peer.pop(_peer_key(peer_email), None)
+        self.last_msg_id_per_peer.pop(_peer_key(peer_email), None)
+        self.file_hashes = {
+            path: file_hash
+            for path, file_hash in self.file_hashes.items()
+            if not _is_in_datasite(Path(path), peer_email)
+        }
+        self.collection_hashes = {
+            path: content_hash
+            for path, content_hash in self.collection_hashes.items()
+            if _peer_key(self.get_collection_owner_email(path)) != _peer_key(peer_email)
+        }
+
+    def _delete_datasite_files(self, peer_email: str) -> None:
+        """Delete the mirrored files of ``peer_email``, except those that
+        ``pre_write_filter`` keeps from deletion."""
+        for path in self.file_connection.get_keys():
+            if not _is_in_datasite(Path(path), peer_email):
+                continue
+            if self.pre_write_filter and not self.pre_write_filter(path, True):
+                continue
+            self.file_connection.delete_file(path)
+
+    def _delete_saved_messages(self, peer_email: str) -> None:
+        """Delete the saved events messages of ``peer_email``, so a restart
+        restores nothing of the peer. A message that cannot be read is skipped."""
+        for msg_key in self.events_connection.get_keys():
+            try:
+                message = self.events_connection.read_file(msg_key)
+            except (OSError, ValueError) as e:
+                logger.warning(f"Skipped the saved events message {msg_key}: {e}")
+                continue
+            if _is_from_peer(message, peer_email):
+                self.events_connection.delete_file(msg_key)
 
     @property
     def last_event_timestamp(self) -> float | None:
@@ -243,7 +303,9 @@ class DataSiteWatcherCache(BaseModel):
         received = self.connection_router.watcher_receive_events_messages(
             peer_email,
             after=self.last_msg_id_per_peer.get(_peer_key(peer_email)),
-            already_received=self.received_msg_ids,
+            already_received=self.received_msg_ids_per_peer.get(
+                _peer_key(peer_email), set()
+            ),
         )
         event_count = 0
         for raw, event_message in received:
@@ -259,8 +321,8 @@ class DataSiteWatcherCache(BaseModel):
     def _record_received(self, peer_email: str, msg_id: str) -> None:
         """Remember ``msg_id``, and make it ``peer_email``'s last message when
         it is newer. A message that landed late is older than the last one."""
-        self.received_msg_ids.add(msg_id)
         key = _peer_key(peer_email)
+        self.received_msg_ids_per_peer.setdefault(key, set()).add(msg_id)
         last = self.last_msg_id_per_peer.get(key)
         if last is None or _sent_at(msg_id) > _sent_at(last):
             self.last_msg_id_per_peer[key] = msg_id

@@ -28,6 +28,9 @@ class Peer(BaseModel):
     state: PeerState = PeerState.ACCEPTED  # Default for backward compatibility
     info: Optional[PeerInfo] = None
     public_encryption_bundle: Optional[dict] = None
+    # The peer's SyftBox id in my peer list, recorded at peering. Another id
+    # means the peer reset its SyftBox.
+    recorded_syftbox_id: Optional[str] = None
     # The state at the first load_peers() of this process, for a peer that was
     # connected or waiting then. Known in this process only, so not saved.
     state_at_start: Optional[PeerState] = Field(default=None, exclude=True)
@@ -44,6 +47,20 @@ class Peer(BaseModel):
     def encryption_policy(self) -> Optional[EncryptionPolicy]:
         """The policy the peer advertises, or None before its version file is read."""
         return self.info.encryption_policy if self.info else None
+
+    @property
+    def syftbox_id(self) -> Optional[str]:
+        """The id of the peer's SyftBox, or None before its version file is read."""
+        return self.info.syftbox_id if self.info else None
+
+    @property
+    def has_new_syftbox(self) -> bool:
+        """Whether the peer publishes another SyftBox id than the recorded one:
+        it deleted that SyftBox and started a new one."""
+        new_id_known = self.syftbox_id is not None
+        recorded_id_known = self.recorded_syftbox_id is not None
+        ids_differ = self.syftbox_id != self.recorded_syftbox_id
+        return new_id_known and recorded_id_known and ids_differ
 
     @property
     def is_approved(self) -> bool:

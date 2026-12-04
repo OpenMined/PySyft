@@ -1,5 +1,6 @@
 import pytest
 
+from syft.sync import syftbox_manager
 from syft.sync.peers.peer import PeerNotReadyError, PeerSetupError
 from syft.sync.syftbox_manager import SyftboxManager
 
@@ -80,3 +81,21 @@ def test_reset_then_re_peer_in_the_same_session_is_valid(recwarn):
     assert ds_manager.validate_peer(do_manager.email).is_approved
     assert do_manager.validate_peer(ds_manager.email).is_approved
     assert not [w for w in recwarn if "before this client started" in str(w.message)]
+
+
+def test_wait_for_peer_request_returns_once_listed():
+    ds_manager, do_manager = _pair(add_peers=False)
+    ds_manager.add_peer(do_manager.email)
+
+    do_manager._wait_for_peer_request(ds_manager.email)
+
+    assert do_manager.peer_manager.check_peer_request_exists(ds_manager.email)
+
+
+def test_wait_for_peer_request_times_out_without_request(monkeypatch):
+    monkeypatch.setattr(syftbox_manager, "PEER_REQUEST_WAIT_TIMEOUT", 0.05)
+    monkeypatch.setattr(syftbox_manager, "PEER_REQUEST_POLL_INTERVAL", 0.01)
+    ds_manager, do_manager = _pair(add_peers=False)
+
+    with pytest.raises(TimeoutError, match="peer request of ds@test.com"):
+        do_manager._wait_for_peer_request(ds_manager.email)

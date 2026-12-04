@@ -430,6 +430,25 @@ class DriveCachedClient:
             self.peer_datasite_outbox_cache[peer_email] = folder_id
         return folder_id
 
+    def delete_peer_datasite_folders(self, peer_email: str) -> None:
+        """Delete my inbox and outbox folders for peer's datasite, with my files
+        in them. Drive moves the files of the peer there to the root of its My
+        Drive."""
+        folder_ids = [
+            self.get_peer_datasite_inbox_id(peer_email),
+            self.get_peer_datasite_outbox_id(peer_email),
+        ]
+        existing_folder_ids = [fid for fid in folder_ids if fid is not None]
+        self.client.delete_multiple_files_by_ids(existing_folder_ids)
+        self.peer_datasite_inbox_cache.pop(peer_email, None)
+        self.peer_datasite_outbox_cache.pop(peer_email, None)
+
+    def forget_own_datasite_folder_ids(self, peer_email: str) -> None:
+        """Forget the cached ids of the folders peer made for my datasite, so
+        the next lookup finds the folders peer makes next."""
+        self.own_datasite_inbox_cache.pop(peer_email, None)
+        self.own_datasite_outbox_cache.pop(peer_email, None)
+
     def find_p2p_folder_id(
         self,
         datasite_email: str,

@@ -34,6 +34,9 @@ SYFT_PEERS_FILE = "SYFT_peers.json"
 
 SYFT_VERSION_FILE = "SYFT_version.json"
 
+# Lists the oldest file first.
+OLDEST_FIRST = "createdTime"
+
 
 class GdriveEncryptionBundlesFolder(BaseModel):
     """Folder for encryption bundles: syft_encryption_bundles#email"""
@@ -98,6 +101,12 @@ class DrivePeeringConnection(PeeringConnection):
         if outbox_id is None:
             outbox_id = self._cached_client.create_peer_datasite_folder(peer, "outbox")
         self._cached_client.client.add_permission(outbox_id, peer, write=True)
+
+    def close_channels(self, peer: str) -> None:
+        """Delete my inbox and outbox folders for peer's datasite, and forget
+        the ids of peer's folders for mine, which peer may have deleted."""
+        self._cached_client.delete_peer_datasite_folders(peer)
+        self._cached_client.forget_own_datasite_folder_ids(peer)
 
     def _get_peers_file_id(self) -> str | None:
         """Find SYFT_peers.json file in /SyftBox folder"""
@@ -179,25 +188,36 @@ class DrivePeeringConnection(PeeringConnection):
         peer: str,
         state: str,
         public_encryption_bundle: dict | None = None,
+        syftbox_id: str | None = None,
+        force_download: bool = False,
     ):
         """Update a single peer's state in the JSON file.
 
-        Preserves existing fields when updating state.
+        Preserves existing fields when updating state. ``force_download`` reads
+        the file again first, so the write keeps what another process wrote.
         """
-        peers_data = self.read_peer_registry()
+        peers_data = self.read_peer_registry(force_download=force_download)
         existing = peers_data.get(peer, {})
         existing["state"] = state
         if public_encryption_bundle is not None:
             existing["public_encryption_bundle"] = public_encryption_bundle
+        if syftbox_id is not None:
+            existing["syftbox_id"] = syftbox_id
         peers_data[peer] = existing
         self._write_peers_json(peers_data)
 
-    def incoming_requests(self) -> list[str]:
-        """Get list of pending peer requests.
+    def remove_from_peer_registry(self, peer: str) -> None:
+        """Delete the entry of ``peer`` from the JSON file. The file is read
+        again first, so the write keeps what another process wrote."""
+        peers_data = self.read_peer_registry(force_download=True)
+        peers_data.pop(peer, None)
+        self._write_peers_json(peers_data)
 
-        Scans for syft_datasite_#version#{self}_*  folders NOT owned by self — those are
-        peers who created folders for our datasite. Filters out already-accepted
-        or rejected peers from SYFT_peers.json.
+    def peers_with_channels_to_me(self) -> set[str]:
+        """Get the peers who created folders for our datasite.
+
+        Scans for syft_datasite_#version#{self}_*  folders NOT owned by self. A
+        peer's folders count only when the peer owns them.
         """
         folders = self._cached_client.client.list_all_files(
             f"name contains '{GDRIVE_P2P_FOLDER_DATASITE_PREFIX}#' "
@@ -227,26 +247,18 @@ class DrivePeeringConnection(PeeringConnection):
                 continue
             if folder.datasite_email == self._cached_client.email:
                 all_folder_peers.add(folder.peer_email)
-
-        peers_data = self.read_peer_registry()
-        pending_peers = []
-        for peer_email in all_folder_peers:
-            undecided = peers_data.get(peer_email, {}).get("state") not in [
-                "accepted",
-                "rejected",
-            ]
-            if undecided:
-                pending_peers.append(peer_email)
-
-        return pending_peers
+        return all_folder_peers
 
     def _get_own_peer_info_file_id(self) -> Optional[str]:
-        """Find the own peer info file, SYFT_version.json, in /SyftBox."""
+        """Find the own peer info file, SYFT_version.json, in /SyftBox.
+
+        When two processes both created one, this is the oldest, as for peers.
+        """
         syftbox_folder_id = self._cached_client.get_syftbox_folder_id()
         query = f"name='{SYFT_VERSION_FILE}' and '{syftbox_folder_id}' in parents and trashed=false"
         results = execute_with_retries(
             self._cached_client.client.drive_service.files().list(
-                q=query, fields="files(id)"
+                q=query, fields="files(id)", orderBy=OLDEST_FIRST
             )
         )
         items = results.get("files", [])
@@ -278,13 +290,16 @@ class DrivePeeringConnection(PeeringConnection):
             )
 
     def _get_peer_info_file_id_of(self, peer_email: str) -> Optional[str]:
-        """Find the peer info file, SYFT_version.json, of ``peer_email``."""
+        """Find the peer info file, SYFT_version.json, of ``peer_email``.
+
+        When the peer has two, this is the oldest, the one the peer updates.
+        """
         query = (
             f"name='{SYFT_VERSION_FILE}' and trashed=false and '{peer_email}' in owners"
         )
         results = execute_with_retries(
             self._cached_client.client.drive_service.files().list(
-                q=query, fields="files(id)"
+                q=query, fields="files(id)", orderBy=OLDEST_FIRST
             )
         )
         items = results.get("files", [])
