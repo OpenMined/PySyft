@@ -132,6 +132,22 @@ def _extract_version_from_name(name: str) -> str | None:
     return None
 
 
+def _is_any_version_of(name: str, current_name: str) -> bool:
+    """Whether ``name`` is ``current_name`` with any version in it.
+
+    The version is a whole '#'- or '-'-separated field, so an email that holds
+    the same digits stays as it is.
+    """
+    version = _extract_version_from_name(name)
+    if version is None:
+        return False
+    version_field = re.compile(rf"(^|[#-]){re.escape(version)}($|[#-])")
+    name_for_this_version = version_field.sub(
+        rf"\g<1>{SYFT_VERSION}\g<2>", name, count=1
+    )
+    return name_for_this_version == current_name
+
+
 # A folder id and name, with the version from the name. The version fields come
 # first, so the default sort puts these in version order.
 _VersionedFolder = tuple[int, int, int, str, str]
@@ -427,13 +443,9 @@ class DriveCachedClient:
         )
 
     def find_personal_syftbox_folder_id(self) -> str | None:
-        # The substring '#{email}' also matches p2p folder names that end in
-        # '#{peer}#{type}#{email}'. Personal folder shape is exactly
-        # '{version}#{email}', so require a single '#'.
         return self.find_versioned_folder_id(
             name_contains=(f"#{self.email}",),
             current_name=GdrivePersonalSyftboxFolder(email=self.email).as_string(),
-            name_matches=lambda name: name.count("#") == 1,
         )
 
     def create_personal_syftbox_folder(self) -> str:
@@ -445,20 +457,19 @@ class DriveCachedClient:
         self,
         name_contains: tuple[str, ...],
         current_name: str,
-        name_matches: Callable[[str], bool] = lambda name: True,
     ) -> str | None:
         """The id of my folder in /SyftBox for this client version, or None.
 
         A folder for this version in the cache is trusted. Else Drive is
         searched for the folder of every version, and
         ``find_or_adopt_versioned_folder`` picks one, or renames the one of an
-        earlier version.
+        earlier version. Only a name that is ``current_name`` with any version
+        in it counts, because ``name_contains`` can match other folders too:
+        '#{email}' also matches the P2P folders.
 
         Args:
             name_contains: Parts of the name of the folder, in every version.
             current_name: The name of the folder for this client version.
-            name_matches: Keeps the names of this folder, when
-                ``name_contains`` also matches other folders.
         """
         folder_filter = DriveFileFilter(
             name_contains=name_contains,
@@ -468,7 +479,7 @@ class DriveCachedClient:
         cached_folders = [
             (f.file_id, cast(str, f.name))
             for f in self.cache.find(folder_filter)
-            if name_matches(cast(str, f.name))
+            if _is_any_version_of(cast(str, f.name), current_name)
         ]
         compatible, _, _ = _partition_by_version(cached_folders)
         if compatible:
@@ -476,7 +487,7 @@ class DriveCachedClient:
         found_folders = [
             (f.file_id, cast(str, f.name))
             for f in self.search_files(folder_filter.as_drive_query())
-            if name_matches(cast(str, f.name))
+            if _is_any_version_of(cast(str, f.name), current_name)
         ]
         return self.find_or_adopt_versioned_folder(
             found_folders, current_name=current_name
