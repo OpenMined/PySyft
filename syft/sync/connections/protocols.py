@@ -319,8 +319,9 @@ class PeeringConnection(RouterConnection, ABC):
 
     @abstractmethod
     def warm_cache_new_peer_file_ids(self) -> None:
-        """Cache the ids of the channels, version documents and key bundles that
-        peers shared since the last call, so the lookups find them at once."""
+        """Cache the folders and files that peers shared since the last call,
+        such as channels, version documents, key bundles and datasets, so the
+        lookups find them at once."""
 
     # -- peer list (SYFT_peers.json) -------------------------------------------
     @abstractmethod

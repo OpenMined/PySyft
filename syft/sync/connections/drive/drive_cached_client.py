@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, cast
 
 from google.oauth2.credentials import Credentials as GoogleCredentials
 from pydantic import BaseModel, field_validator
@@ -21,10 +21,16 @@ from syft.sync.connections.drive.gdrive_client import (
     GDriveClient,
     build_drive_service,
 )
-from syft.sync.connections.drive.drive_changes_feed import DriveChangesFeedAPI
+from syft.sync.connections.drive.drive_changes_feed import (
+    DriveChangesFeedAPI,
+    DriveFileMetadata,
+)
 from syft.sync.connections.drive.gdrive_retry import execute_with_retries
 from syft.sync.events.file_change_event import FileChangeEventsMessageFileName
-from syft.sync.connections.naming import timestamp_from_message_name
+from syft.sync.connections.naming import (
+    is_message_file_name,
+    timestamp_from_message_name,
+)
 from syft.sync.utils.syftbox_utils import check_env
 from syft.sync.version.version_info import _parse_semver
 from syft.version import SYFT_VERSION
@@ -227,10 +233,11 @@ class DriveCachedClient:
     own_datasite_outbox_cache: dict[str, str] = field(default_factory=dict, init=False)
     # sender email -> id of my archive folder for that sender.
     archive_folder_id_cache: dict[str, str] = field(default_factory=dict, init=False)
-    # peer email -> id of its SYFT_version.json, from the changes feed.
-    peer_info_file_id_cache: dict[str, str] = field(default_factory=dict, init=False)
-    # peer email -> id of the key bundle it published for me, from the changes feed.
-    peer_bundle_file_id_cache: dict[str, str] = field(default_factory=dict, init=False)
+    # (peer email, name) -> a folder or file that peer owns and shared with me, as
+    # the changes feed showed it. Message files are left out.
+    peer_file_cache: dict[tuple[str, str], DriveFileMetadata] = field(
+        default_factory=dict, init=False
+    )
     # Shows what peers shared after its bookmark. None in a copy for another thread.
     changes_feed: DriveChangesFeedAPI | None = field(default=None, init=False)
 
@@ -327,8 +334,7 @@ class DriveCachedClient:
         other.own_datasite_inbox_cache = dict(self.own_datasite_inbox_cache)
         other.own_datasite_outbox_cache = dict(self.own_datasite_outbox_cache)
         other.archive_folder_id_cache = dict(self.archive_folder_id_cache)
-        other.peer_info_file_id_cache = dict(self.peer_info_file_id_cache)
-        other.peer_bundle_file_id_cache = dict(self.peer_bundle_file_id_cache)
+        other.peer_file_cache = dict(self.peer_file_cache)
 
     def reset_caches(self) -> None:
         self._syftbox_folder_id = None
@@ -338,8 +344,7 @@ class DriveCachedClient:
         self.own_datasite_inbox_cache.clear()
         self.own_datasite_outbox_cache.clear()
         self.archive_folder_id_cache.clear()
-        self.peer_info_file_id_cache.clear()
-        self.peer_bundle_file_id_cache.clear()
+        self.peer_file_cache.clear()
 
     def get_syftbox_folder_id(self) -> str:
         """/SyftBox"""
@@ -485,13 +490,9 @@ class DriveCachedClient:
         peer_email: str,
         owner_email: str,
     ) -> str | None:
-        folders = self.client.find_folders(
-            name_contains=[
-                f"{GDRIVE_P2P_FOLDER_DATASITE_PREFIX}#",
-                f"#{datasite_email}#{folder_type}#{peer_email}",
-            ],
-            owner_email=owner_email,
-        )
+        """The id of the p2p folder with these emails and type, in any version:
+        from the changes feed, else with a Drive search. With several versions,
+        the highest."""
 
         # Drive's `name contains` is a fuzzy token/prefix match, not a substring
         # match, so it can return folders for other peers when email tokens
@@ -507,6 +508,19 @@ class DriveCachedClient:
                 and folder.peer_email == peer_email
             )
 
+        folders = [
+            (f.file_id, f.name)
+            for f in self.peer_folders_from_feed()
+            if f.owner_email == owner_email
+        ]
+        if not any(_is_exact_match(name) for _, name in folders):
+            folders = self.client.find_folders(
+                name_contains=[
+                    f"{GDRIVE_P2P_FOLDER_DATASITE_PREFIX}#",
+                    f"#{datasite_email}#{folder_type}#{peer_email}",
+                ],
+                owner_email=owner_email,
+            )
         # Ignore the version in the name. Each peer builds this name from its own
         # client version, so a filter here hides the folder that the peer uses.
         # After an upgrade the client therefore finds the old folder and writes to
@@ -551,33 +565,65 @@ class DriveCachedClient:
             self.peer_datasite_outbox_cache[peer_email] = folder_id
         return folder_id
 
-    def cache_own_inbox_folder_id(self, peer_email: str, folder_id: str) -> None:
-        """Keep the id of the inbox folder that ``peer_email`` made for my
-        datasite, unless one is cached already."""
-        self.own_datasite_inbox_cache.setdefault(peer_email, folder_id)
+    def warm_cache_new_peer_file_ids(self) -> None:
+        """Read the changes feed, and cache the folders and files that peers
+        shared with me since the last read.
 
-    def cache_own_outbox_folder_id(self, peer_email: str, folder_id: str) -> None:
-        """Keep the id of the outbox folder that ``peer_email`` made for my
-        datasite, unless one is cached already."""
-        self.own_datasite_outbox_cache.setdefault(peer_email, folder_id)
+        Drive's search can take minutes to find a file that another account
+        shares, so the lookups use this cache first. Message files are left out,
+        because they are found by listing their folder.
 
-    def peers_with_cached_own_datasite_folder(self) -> set[str]:
-        """The peers whose folder for my datasite is cached."""
-        return (
-            self.own_datasite_inbox_cache.keys() | self.own_datasite_outbox_cache.keys()
-        )
+        Raises:
+            RuntimeError: when the client has no changes feed, as in a copy for
+                another thread.
+        """
+        if self.changes_feed is None:
+            raise RuntimeError(
+                "This Drive client has no changes feed. Only the client that the "
+                "connections were built with has one."
+            )
+        for change in self.changes_feed.read_new_changes():
+            if change.removed:
+                # A removed file has no name, so it is found by its id.
+                self._forget_peer_file_id(change.file_id)
+                continue
+            owned_by_peer = change.owner_email not in (None, self.email)
+            if owned_by_peer and not is_message_file_name(cast(str, change.name)):
+                key = (cast(str, change.owner_email), cast(str, change.name))
+                self.peer_file_cache[key] = change
 
-    def forget_peer_file_id(self, file_id: str) -> None:
-        """Drop ``file_id`` from every cache the changes feed fills: the folders
-        peers made for my datasite, and their version files and key bundles."""
-        for cache in (
+    def _forget_peer_file_id(self, file_id: str) -> None:
+        """Drop ``file_id``, a removed folder or file, from every cache that can
+        hold a file a peer owns."""
+        for folder_ids in (
             self.own_datasite_inbox_cache,
             self.own_datasite_outbox_cache,
-            self.peer_info_file_id_cache,
-            self.peer_bundle_file_id_cache,
         ):
-            for peer_email in [p for p, cached in cache.items() if cached == file_id]:
-                del cache[peer_email]
+            for peer_email in [
+                p for p, cached in folder_ids.items() if cached == file_id
+            ]:
+                del folder_ids[peer_email]
+        for key in [k for k, f in self.peer_file_cache.items() if f.file_id == file_id]:
+            del self.peer_file_cache[key]
+
+    def peer_file_id_from_feed(self, peer_email: str, name: str) -> str | None:
+        """The id of the file (not folder) ``name`` that ``peer_email`` shared
+        with me, or None when the changes feed did not show it."""
+        peer_file = self.peer_file_cache.get((peer_email, name))
+        is_file = peer_file is not None and not peer_file.is_folder
+        return peer_file.file_id if is_file else None
+
+    def peer_folders_from_feed(self) -> list[DriveFileMetadata]:
+        """The folders that peers shared with me, as the changes feed showed them."""
+        return [f for f in self.peer_file_cache.values() if f.is_folder]
+
+    def find_peer_folder_id(self, peer_email: str, name: str) -> str | None:
+        """The id of the folder ``name`` that ``peer_email`` owns: from the
+        changes feed, else with a Drive search. None when there is none."""
+        peer_file = self.peer_file_cache.get((peer_email, name))
+        if peer_file is not None and peer_file.is_folder:
+            return peer_file.file_id
+        return self.client.find_folder_by_name(name, owner_email=peer_email)
 
     def get_own_datasite_inbox_id(self, peer_email: str) -> str | None:
         """Get folder: syft_datasite_{self}_inbox_{peer}, owned by peer."""

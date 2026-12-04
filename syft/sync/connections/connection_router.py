@@ -315,8 +315,8 @@ class ConnectionRouter(BaseModel):
         return peers
 
     def warm_cache_new_peer_file_ids(self) -> None:
-        """Cache the ids of the files that peers shared since the last call, so
-        the peer lookups find them at once."""
+        """Cache the folders and files that peers shared since the last call, so
+        the lookups of peer files and datasets find them at once."""
         self.connections.peering_con.warm_cache_new_peer_file_ids()
 
     def get_peer_requests(self) -> List[Peer]:

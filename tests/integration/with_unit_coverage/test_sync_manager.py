@@ -45,6 +45,9 @@ EMAIL_DO = os.environ.get("AI_AUDIT_EMAIL_DO", "do@test.com")
 
 FILE_DS = os.environ.get("ai_audit_credentials_fname_ds", "token_ds.json")
 EMAIL_DS = os.environ.get("AI_AUDIT_EMAIL_DS", "ds@test.com")
+# The changes feed shows a dataset a peer shared within seconds.
+DATASET_WAIT_TIMEOUT = 30
+DATASET_POLL_INTERVAL = 1
 
 token_path_do = CREDENTIALS_DIR / FILE_DO
 token_path_ds = CREDENTIALS_DIR / FILE_DS
@@ -172,11 +175,13 @@ def test_datasets():
     assert len(dataset_do.private_files) > 0
     assert len(dataset_do.mock_files) > 0
 
-    ds_manager.sync()
-
+    dataset_ds = ds_manager.wait_until_has_dataset(
+        "my dataset",
+        datasite=do_manager.email,
+        timeout=DATASET_WAIT_TIMEOUT,
+        poll_interval=DATASET_POLL_INTERVAL,
+    )
     assert len(ds_manager.datasets.get_all()) == 1
-
-    dataset_ds = ds_manager.datasets.get("my dataset", datasite=do_manager.email)
     assert dataset_ds.mock_files[0].exists()
 
     mock_content_ds = (dataset_ds.mock_dir / "mock.txt").read_text()
@@ -227,13 +232,13 @@ def test_datasets_shared_with_any():
     do_manager.load_peers()
     do_manager.approve_peer_request(ds_manager.email, peer_must_exist=False)
 
-    # DS should now see the dataset
-    # Google Drive search index takes time to propagate permission changes
-    time.sleep(5)
-    ds_collections = ds_manager.sync_engine._connection_router.watcher_list_collections(
-        DATASET_COLLECTION_PREFIX
+    # DS should now get the dataset
+    ds_manager.wait_until_has_dataset(
+        "any dataset",
+        datasite=do_manager.email,
+        timeout=DATASET_WAIT_TIMEOUT,
+        poll_interval=DATASET_POLL_INTERVAL,
     )
-    assert any(c["tag"] == "any dataset" for c in ds_collections)
 
 
 @pytest.mark.flaky(reruns=3, reruns_delay=2)
