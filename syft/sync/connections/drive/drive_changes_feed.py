@@ -27,8 +27,9 @@ LATE_BOOKMARK_WARNING = (
 
 
 @dataclass(frozen=True)
-class DriveFileChangeAPIResult:
-    """A file in the changes feed. A removed or trashed file has no name or owner."""
+class DriveFileMetadata:
+    """A folder or file as Drive's changes feed shows it. A removed one (deleted,
+    trashed or no longer shared with me) has only its id."""
 
     file_id: str
     removed: bool
@@ -54,7 +55,7 @@ class DriveChangesFeedAPI:
         start_page = execute_with_retries(changes.getStartPageToken())
         self._bookmark = start_page["startPageToken"]
 
-    def read_new_changes(self) -> list[DriveFileChangeAPIResult]:
+    def read_new_changes(self) -> list[DriveFileMetadata]:
         """The changes since the bookmark, from every page. Then the bookmark
         moves to the end, so the next read returns only newer changes.
 
@@ -64,7 +65,7 @@ class DriveChangesFeedAPI:
             self.take_bookmark()
             warnings.warn(LATE_BOOKMARK_WARNING)
             return []
-        file_changes: list[DriveFileChangeAPIResult] = []
+        file_changes: list[DriveFileMetadata] = []
         page_token = self._bookmark
         while True:
             page = execute_with_retries(
@@ -75,7 +76,7 @@ class DriveChangesFeedAPI:
                 )
             )
             file_changes.extend(
-                _drive_file_change_api_result(entry) for entry in page["changes"]
+                _drive_file_metadata(entry) for entry in page["changes"]
             )
             if "nextPageToken" not in page:
                 self._bookmark = page["newStartPageToken"]
@@ -83,12 +84,12 @@ class DriveChangesFeedAPI:
             page_token = page["nextPageToken"]
 
 
-def _drive_file_change_api_result(entry: dict) -> DriveFileChangeAPIResult:
-    """The ``DriveFileChangeAPIResult`` of one entry of a ``changes().list`` page."""
+def _drive_file_metadata(entry: dict) -> DriveFileMetadata:
+    """The ``DriveFileMetadata`` of one entry of a ``changes().list`` page."""
     file = entry.get("file")
     if entry.get("removed") or file is None or file.get("trashed"):
-        return DriveFileChangeAPIResult(file_id=entry["fileId"], removed=True)
-    return DriveFileChangeAPIResult(
+        return DriveFileMetadata(file_id=entry["fileId"], removed=True)
+    return DriveFileMetadata(
         file_id=entry["fileId"],
         removed=False,
         name=file["name"],

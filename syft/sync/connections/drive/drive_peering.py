@@ -8,7 +8,7 @@ A peer's files are looked up in the changes feed first, and else with a search.
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any, Callable, Optional, cast
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from pydantic import BaseModel, field_validator
 from syft_migration import MigrationError
@@ -21,7 +21,6 @@ from syft.sync.connections.drive.drive_cached_client import (
     GdriveP2PFolder,
 )
 from syft.sync.connections.drive.drive_changes_feed import (
-    DriveFileChangeAPIResult,
     single_owner_email,
 )
 from syft.sync.connections.drive.gdrive_retry import (
@@ -224,9 +223,13 @@ class DrivePeeringConnection(PeeringConnection):
             for f in listed_folders
             if self._is_own_inbox_outbox_folder(f["name"], single_owner_email(f))
         }
-        # The changes feed caches a new folder before the search finds it.
-        cached_peers = self._cached_client.peers_with_cached_own_datasite_folder()
-        all_peers = peers_from_search | cached_peers
+        # The changes feed shows a new folder before the search finds it.
+        peers_from_feed = {
+            GdriveP2PFolder.from_name(f.name).peer_email
+            for f in self._cached_client.peer_folders_from_feed()
+            if self._is_own_inbox_outbox_folder(f.name, f.owner_email)
+        }
+        all_peers = peers_from_search | peers_from_feed
 
         peers_data = self.read_peer_registry()
         pending_peers = []
@@ -257,52 +260,9 @@ class DrivePeeringConnection(PeeringConnection):
         return named_by_owner and folder.datasite_email == self._cached_client.email
 
     def warm_cache_new_peer_file_ids(self) -> None:
-        """Read the changes feed, and cache the ids of the channels, version
-        documents and key bundles that peers shared since the last read.
-
-        Drive's search can take minutes to find a file that another account
-        shares, so the lookups use these ids first.
-
-        Raises:
-            RuntimeError: when the client has no changes feed, as in a copy for
-                another thread.
-        """
-        changes_feed = self._cached_client.changes_feed
-        if changes_feed is None:
-            raise RuntimeError(
-                "This Drive client has no changes feed. Only the client that the "
-                "connections were built with has one."
-            )
-        for change in changes_feed.read_new_changes():
-            if change.removed:
-                # A removed file has no name, so it may be in any of the caches.
-                self._cached_client.forget_peer_file_id(change.file_id)
-            elif change.owner_email not in (None, self._cached_client.email):
-                self._cache_file_id_from_change(change)
-
-    def _cache_file_id_from_change(self, change: DriveFileChangeAPIResult) -> None:
-        """Cache the id of ``change`` if it is a channel, version document or key
-        bundle that its owner shared with me."""
-        name = cast(str, change.name)
-        owner_email = cast(str, change.owner_email)
-        bundle_name = self._encryption_bundle_filename(
-            owner_email, self._cached_client.email
-        )
-        is_file = not change.is_folder
-        if change.is_folder and self._is_own_inbox_outbox_folder(name, owner_email):
-            folder = GdriveP2PFolder.from_name(name)
-            if folder.folder_type == "inbox":
-                self._cached_client.cache_own_inbox_folder_id(
-                    folder.peer_email, change.file_id
-                )
-            elif folder.folder_type == "outbox":
-                self._cached_client.cache_own_outbox_folder_id(
-                    folder.peer_email, change.file_id
-                )
-        elif is_file and name == SYFT_VERSION_FILE:
-            self._cached_client.peer_info_file_id_cache[owner_email] = change.file_id
-        elif is_file and name == bundle_name:
-            self._cached_client.peer_bundle_file_id_cache[owner_email] = change.file_id
+        """Cache the folders and files that peers shared since the last call, so
+        the lookups find them at once."""
+        self._cached_client.warm_cache_new_peer_file_ids()
 
     def _get_own_peer_info_file_id(self) -> Optional[str]:
         """Find the own peer info file, SYFT_version.json, in /SyftBox."""
@@ -344,9 +304,11 @@ class DrivePeeringConnection(PeeringConnection):
     def _get_peer_info_file_id_of(self, peer_email: str) -> Optional[str]:
         """Find the peer info file, SYFT_version.json, of ``peer_email``: in the
         changes feed, else with a Drive search."""
-        peer_info_file_ids = self._cached_client.peer_info_file_id_cache
-        if peer_email in peer_info_file_ids:
-            return peer_info_file_ids[peer_email]
+        feed_file_id = self._cached_client.peer_file_id_from_feed(
+            peer_email, SYFT_VERSION_FILE
+        )
+        if feed_file_id is not None:
+            return feed_file_id
         query = (
             f"name='{SYFT_VERSION_FILE}' and trashed=false and '{peer_email}' in owners"
         )
@@ -503,10 +465,10 @@ class DrivePeeringConnection(PeeringConnection):
     def _find_peer_bundle_file_id(self, peer: str) -> str | None:
         """The id of the bundle ``peer`` wrote for me: from the changes feed,
         else with a Drive search. None when there is none."""
-        peer_bundle_file_ids = self._cached_client.peer_bundle_file_id_cache
-        if peer in peer_bundle_file_ids:
-            return peer_bundle_file_ids[peer]
         filename = self._encryption_bundle_filename(peer, self._cached_client.email)
+        feed_file_id = self._cached_client.peer_file_id_from_feed(peer, filename)
+        if feed_file_id is not None:
+            return feed_file_id
         query = f"name='{filename}' and trashed=false and '{peer}' in owners"
         results = execute_with_retries(
             self._cached_client.client.drive_service.files().list(
