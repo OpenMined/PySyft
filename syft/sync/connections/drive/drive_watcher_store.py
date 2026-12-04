@@ -132,7 +132,7 @@ class DriveWatcherStoreConnection(WatcherStoreConnection):
                 f"{self._cached_client.email}-",
                 WATCHER_STATE_FOLDER_SUFFIX,
             ),
-            current_name=self._watcher_folder_name(),
+            current_version_folder_name=self._watcher_folder_name(),
         )
 
     def _create_watcher_folder(self) -> str:

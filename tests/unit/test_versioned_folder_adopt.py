@@ -85,12 +85,13 @@ def test_partition_returns_empty_for_a_bad_current_version():
 
 
 def test_any_version_of_needs_same_name_around_version():
-    current_name = f"{SYFT_VERSION}#{EMAIL}"
-    assert _is_any_version_of(f"0.1.9#{EMAIL}", current_name)
+    current_version_folder_name = f"{SYFT_VERSION}#{EMAIL}"
+    assert _is_any_version_of(f"0.1.9#{EMAIL}", current_version_folder_name)
     assert not _is_any_version_of(
-        f"syft_datasite#0.1.9#bob@example.com#inbox#{EMAIL}", current_name
+        f"syft_datasite#0.1.9#bob@example.com#inbox#{EMAIL}",
+        current_version_folder_name,
     )
-    assert not _is_any_version_of(EMAIL, current_name)
+    assert not _is_any_version_of(EMAIL, current_version_folder_name)
 
 
 def test_personal_folder_lookup_skips_old_p2p_folder():
@@ -114,7 +115,7 @@ def test_a_compatible_folder_wins_and_nothing_is_renamed():
     cached_client = _cached_client()
     folders = [("same", f"0.2.5#{EMAIL}"), ("old", f"0.1.9#{EMAIL}")]
     got = cached_client.find_or_adopt_versioned_folder(
-        folders, current_name=f"0.2.7#{EMAIL}", current_version="0.2.7"
+        folders, current_version_folder_name=f"0.2.7#{EMAIL}", current_version="0.2.7"
     )
     assert got == "same"
     assert _renames(cached_client) == []
@@ -124,7 +125,7 @@ def test_an_older_folder_is_adopted_by_rename():
     cached_client = _cached_client()
     folders = [("old", f"0.1.9#{EMAIL}")]
     got = cached_client.find_or_adopt_versioned_folder(
-        folders, current_name=f"0.2.7#{EMAIL}", current_version="0.2.7"
+        folders, current_version_folder_name=f"0.2.7#{EMAIL}", current_version="0.2.7"
     )
     assert got == "old", "the client must keep the folder that holds the data"
     assert _renames(cached_client) == [("old", f"0.2.7#{EMAIL}")]
@@ -138,7 +139,7 @@ def test_the_highest_older_folder_is_adopted():
         ("v0", f"0.0.4#{EMAIL}"),
     ]
     got = cached_client.find_or_adopt_versioned_folder(
-        folders, current_name=f"0.2.7#{EMAIL}", current_version="0.2.7"
+        folders, current_version_folder_name=f"0.2.7#{EMAIL}", current_version="0.2.7"
     )
     assert got == "v2"
     assert _renames(cached_client) == [("v2", f"0.2.7#{EMAIL}")]
@@ -151,7 +152,9 @@ def test_a_newer_folder_stops_the_client():
     folders = [("new", f"0.3.0#{EMAIL}")]
     with pytest.raises(RuntimeError, match="0.3.0"):
         cached_client.find_or_adopt_versioned_folder(
-            folders, current_name=f"0.2.7#{EMAIL}", current_version="0.2.7"
+            folders,
+            current_version_folder_name=f"0.2.7#{EMAIL}",
+            current_version="0.2.7",
         )
     assert _renames(cached_client) == []
 
@@ -159,7 +162,7 @@ def test_a_newer_folder_stops_the_client():
 def test_no_folder_returns_none_so_the_caller_creates_one():
     cached_client = _cached_client()
     got = cached_client.find_or_adopt_versioned_folder(
-        [], current_name=f"0.2.7#{EMAIL}", current_version="0.2.7"
+        [], current_version_folder_name=f"0.2.7#{EMAIL}", current_version="0.2.7"
     )
     assert got is None
     assert _renames(cached_client) == []
@@ -170,7 +173,9 @@ def test_two_compatible_folders_still_raise():
     folders = [("a", f"0.2.1#{EMAIL}"), ("b", f"0.2.2#{EMAIL}")]
     with pytest.raises(RuntimeError):
         cached_client.find_or_adopt_versioned_folder(
-            folders, current_name=f"0.2.7#{EMAIL}", current_version="0.2.7"
+            folders,
+            current_version_folder_name=f"0.2.7#{EMAIL}",
+            current_version="0.2.7",
         )
 
 

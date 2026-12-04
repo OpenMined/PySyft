@@ -132,8 +132,8 @@ def _extract_version_from_name(name: str) -> str | None:
     return None
 
 
-def _is_any_version_of(name: str, current_name: str) -> bool:
-    """Whether ``name`` is ``current_name`` with any version in it.
+def _is_any_version_of(name: str, current_version_folder_name: str) -> bool:
+    """Whether ``name`` is ``current_version_folder_name`` with any version in it.
 
     The version is a whole '#'- or '-'-separated field, so an email that holds
     the same digits stays as it is.
@@ -145,7 +145,7 @@ def _is_any_version_of(name: str, current_name: str) -> bool:
     name_for_this_version = version_field.sub(
         rf"\g<1>{SYFT_VERSION}\g<2>", name, count=1
     )
-    return name_for_this_version == current_name
+    return name_for_this_version == current_version_folder_name
 
 
 # A folder id and name, with the version from the name. The version fields come
@@ -445,7 +445,9 @@ class DriveCachedClient:
     def find_personal_syftbox_folder_id(self) -> str | None:
         return self.find_versioned_folder_id(
             name_contains=(f"#{self.email}",),
-            current_name=GdrivePersonalSyftboxFolder(email=self.email).as_string(),
+            current_version_folder_name=GdrivePersonalSyftboxFolder(
+                email=self.email
+            ).as_string(),
         )
 
     def create_personal_syftbox_folder(self) -> str:
@@ -456,20 +458,20 @@ class DriveCachedClient:
     def find_versioned_folder_id(
         self,
         name_contains: tuple[str, ...],
-        current_name: str,
+        current_version_folder_name: str,
     ) -> str | None:
         """The id of my folder in /SyftBox for this client version, or None.
 
         A folder for this version in the cache is trusted. Else Drive is
         searched for the folder of every version, and
         ``find_or_adopt_versioned_folder`` picks one, or renames the one of an
-        earlier version. Only a name that is ``current_name`` with any version
-        in it counts, because ``name_contains`` can match other folders too:
-        '#{email}' also matches the P2P folders.
+        earlier version. Only a name that is ``current_version_folder_name``
+        with any version in it counts, because ``name_contains`` can match other
+        folders too: '#{email}' also matches the P2P folders.
 
         Args:
             name_contains: Parts of the name of the folder, in every version.
-            current_name: The name of the folder for this client version.
+            current_version_folder_name: The name of the folder for this client version.
         """
         folder_filter = DriveFileFilter(
             name_contains=name_contains,
@@ -479,7 +481,7 @@ class DriveCachedClient:
         cached_folders = [
             (f.file_id, cast(str, f.name))
             for f in self.cache.find(folder_filter)
-            if _is_any_version_of(cast(str, f.name), current_name)
+            if _is_any_version_of(cast(str, f.name), current_version_folder_name)
         ]
         compatible, _, _ = _partition_by_version(cached_folders)
         if compatible:
@@ -487,24 +489,25 @@ class DriveCachedClient:
         found_folders = [
             (f.file_id, cast(str, f.name))
             for f in self.search_files(folder_filter.as_drive_query())
-            if _is_any_version_of(cast(str, f.name), current_name)
+            if _is_any_version_of(cast(str, f.name), current_version_folder_name)
         ]
         return self.find_or_adopt_versioned_folder(
-            found_folders, current_name=current_name
+            found_folders, current_version_folder_name=current_version_folder_name
         )
 
     def find_or_adopt_versioned_folder(
         self,
         folders: list[tuple[str, str]],
-        current_name: str,
+        current_version_folder_name: str,
         current_version: str | None = None,
     ) -> str | None:
         """Return the id of a PRIVATE folder for this client version, or None.
 
         A private folder name holds the client version, so a minor upgrade looks
         for a name that does not exist yet. This method renames the folder of the
-        highest earlier version to `current_name` and keeps the data. A new folder
-        would leave the data of the user on Drive and out of reach.
+        highest earlier version to `current_version_folder_name` and keeps the
+        data. A new folder would leave the data of the user on Drive and out of
+        reach.
 
         Renames the folder, so the caller must own it and no peer may look it up by
         name. A P2P folder fails both conditions: use `expect_one` for those.
@@ -527,8 +530,11 @@ class DriveCachedClient:
             return None
 
         folder_id, name = older[-1]
-        self.rename_folder(folder_id, current_name)
-        print(f"Adopted the folder of an earlier version: {name} -> {current_name}")
+        self.rename_folder(folder_id, current_version_folder_name)
+        print(
+            "Adopted the folder of an earlier version: "
+            f"{name} -> {current_version_folder_name}"
+        )
         if len(older) > 1:
             stale = [n for _, n in older[:-1]]
             print(

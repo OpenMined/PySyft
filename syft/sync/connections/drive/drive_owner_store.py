@@ -182,7 +182,7 @@ class DriveOwnerStoreConnection(OwnerStoreConnection):
         """The id of the checkpoints folder, or None if there is none yet."""
         return self._cached_client.find_versioned_folder_id(
             name_contains=(f"{self._cached_client.email}-", CHECKPOINTS_FOLDER_SUFFIX),
-            current_name=self._get_checkpoints_folder_name(),
+            current_version_folder_name=self._get_checkpoints_folder_name(),
         )
 
     def _get_or_create_checkpoints_folder_id(self) -> str:
@@ -411,7 +411,7 @@ class DriveOwnerStoreConnection(OwnerStoreConnection):
                 f"{self._cached_client.email}-",
                 ROLLING_STATE_FOLDER_SUFFIX,
             ),
-            current_name=self._get_rolling_state_folder_name(),
+            current_version_folder_name=self._get_rolling_state_folder_name(),
         )
 
     def _get_or_create_rolling_state_folder_id(self) -> str:
