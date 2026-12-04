@@ -69,3 +69,12 @@ An events message is compressed as a `.tar.gz` file named
 `syfteventsmessagev3_{timestamp}_{uuid}.tar.gz`. A proposal file name starts with `msgv2`. Before
 a message is sent to a peer, it is converted to the protocol version the peer speaks, and encrypted
 when the pair uses encryption.
+
+## Finding folders and files on Drive
+
+Every Drive connection looks a folder or file up through `DriveCachedClient`, which keeps the
+metadata of what it found, created or saw in Drive's changes feed in one `DriveCache`. A lookup by
+name asks the cache first and searches Drive only when the cache has no match. A listing, such as
+the datasets peers shared, always asks Drive. Each `sync()` reads the changes feed into the cache,
+so a file a peer just shared is found within seconds, and a deleted one is dropped. Message files
+stay out of the cache: they are found by listing their folder.

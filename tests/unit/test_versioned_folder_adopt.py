@@ -171,6 +171,8 @@ def _checkpoints_owner_with_version(checkpoint_version: int):
             fileId=folder_id, body={"name": older_name}
         )
     )
+    # The upgraded client starts without the cache of the earlier one.
+    cached_client.reset_caches()
     return router, cached_client, older_name
 
 

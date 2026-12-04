@@ -23,8 +23,10 @@ def _name(version: str, datasite: str, folder_type: str, peer: str) -> str:
 
 
 def _cached_client(found):
+    """A client whose Drive search finds the (id, name) folders ``found``."""
     cached_client = DriveCachedClient(GDriveClient(Mock(), Mock), ME)
-    cached_client.client.find_folders = Mock(return_value=found)
+    drive_files = [{"id": folder_id, "name": name} for folder_id, name in found]
+    cached_client.client.list_all_files = Mock(return_value=drive_files)
     return cached_client
 
 

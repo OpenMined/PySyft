@@ -627,7 +627,7 @@ class PeerManager(BaseModel):
         if not self.has_do_role and not self.has_ds_role:
             raise ValueError("Client has no role. Set has_do_role or has_ds_role.")
 
-        self.connection_router.warm_cache_new_peer_file_ids()
+        self.connection_router.update_cache_from_changes_feed()
         json_peers = self.connection_router.get_all_peers_from_json(
             force_download=force_download
         )
