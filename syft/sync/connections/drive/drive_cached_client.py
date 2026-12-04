@@ -707,11 +707,13 @@ class DriveCachedClient:
         The changes feed puts a shared folder in the cache within seconds. The
         search also finds the folders shared before this client started.
         """
-        self.search_files(search_query)
+        searched_folders = self.search_files(search_query)
+        cached_folders = self.cache.find(DriveFileFilter(is_folder=True))
+        unique_folders = {f.file_id: f for f in searched_folders + cached_folders}
         return [
             f
-            for f in self.cache.find(DriveFileFilter(is_folder=True))
-            if f.owner_email not in (None, self.email)
+            for f in unique_folders.values()
+            if f.is_folder and f.owner_email not in (None, self.email)
         ]
 
     def get_file_metadatas_from_folder(
