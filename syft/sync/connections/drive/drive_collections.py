@@ -230,11 +230,9 @@ class DriveCollectionsConnection(CollectionsConnection):
     def _shared_collection_folders(self, prefix: str) -> list[tuple[str, str]]:
         """(owner email, name) of each folder that peers shared with me and whose
         name starts with ``prefix``, once each."""
-        query = (
-            f"{collection_name_query(prefix)} and not 'me' in owners "
-            f"and trashed=false and mimeType='{GOOGLE_FOLDER_MIME_TYPE}'"
-        )
-        peer_folders = self._cached_client.list_peer_folders(query)
+        # Drive matches only "name contains", so keep the names that start
+        # with the prefix.
+        peer_folders = self._cached_client.list_peer_folders((prefix,))
         return list(
             dict.fromkeys(
                 (cast(str, f.owner_email), cast(str, f.name))

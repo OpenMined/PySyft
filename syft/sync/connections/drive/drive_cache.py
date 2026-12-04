@@ -61,6 +61,8 @@ class DriveFileFilter:
     name_contains: tuple[str, ...] = ()
     parent_id: str | None = None
     owner_email: str | None = None
+    # Owned by a known account other than this one.
+    excluded_owner_email: str | None = None
     is_folder: bool | None = None
 
     def matches(self, file: DriveFileMetadata) -> bool:
@@ -70,6 +72,8 @@ class DriveFileFilter:
             all(part in name for part in self.name_contains),
             self.parent_id is None or file.parent_id == self.parent_id,
             self.owner_email is None or file.owner_email == self.owner_email,
+            self.excluded_owner_email is None
+            or file.owner_email not in (None, self.excluded_owner_email),
             self.is_folder is None or file.is_folder == self.is_folder,
         )
         return all(checks)
@@ -88,6 +92,8 @@ class DriveFileFilter:
             clauses.append(f"'{self.parent_id}' in parents")
         if self.owner_email is not None:
             clauses.append(f"'{self.owner_email}' in owners")
+        if self.excluded_owner_email is not None:
+            clauses.append(f"not '{self.excluded_owner_email}' in owners")
         if self.is_folder:
             clauses.append(f"mimeType='{GOOGLE_FOLDER_MIME_TYPE}'")
         return " and ".join(clauses)

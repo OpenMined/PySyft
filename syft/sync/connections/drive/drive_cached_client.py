@@ -700,21 +700,29 @@ class DriveCachedClient:
         # A removed file has no name, so it is found by its id.
         self.cache.remove([change.file_id for change in changes if change.removed])
 
-    def list_peer_folders(self, search_query: str) -> list[DriveFileMetadata]:
-        """The folders that peers own and I can see: the ones Drive's search
-        finds for ``search_query``, and the ones in the cache, once each.
+    def list_peer_folders(
+        self, name_contains: tuple[str, ...]
+    ) -> list[DriveFileMetadata]:
+        """The folders that peers own and shared with me, whose name holds every
+        part of ``name_contains``: from a Drive search and from the cache, with
+        the same filter, once each.
 
         The changes feed puts a shared folder in the cache within seconds. The
         search also finds the folders shared before this client started.
         """
-        searched_folders = self.search_files(search_query)
-        cached_folders = self.cache.find(DriveFileFilter(is_folder=True))
-        unique_folders = {f.file_id: f for f in searched_folders + cached_folders}
-        return [
+        folder_filter = DriveFileFilter(
+            name_contains=name_contains,
+            excluded_owner_email=self.email,
+            is_folder=True,
+        )
+        searched_folders = [
             f
-            for f in unique_folders.values()
-            if f.is_folder and f.owner_email not in (None, self.email)
+            for f in self.search_files(folder_filter.as_drive_query())
+            if folder_filter.matches(f)
         ]
+        cached_folders = self.cache.find(folder_filter)
+        unique_folders = {f.file_id: f for f in searched_folders + cached_folders}
+        return list(unique_folders.values())
 
     def get_file_metadatas_from_folder(
         self,

@@ -15,7 +15,6 @@ from pydantic import BaseModel, field_validator
 from syft_migration import MigrationError
 
 from syft.sync.utils.syftbox_utils import lowercase_email
-from syft.sync.connections.drive.gdrive_client import GOOGLE_FOLDER_MIME_TYPE
 from syft.sync.connections.drive.drive_cached_client import (
     GDRIVE_P2P_FOLDER_DATASITE_PREFIX,
     DriveCachedClient,
@@ -190,17 +189,12 @@ class DrivePeeringConnection(PeeringConnection):
     def incoming_peer_requests(self) -> list[str]:
         """Get list of pending peer requests.
 
-        Scans for syft_datasite_#version#{self}_*  folders NOT owned by self — those are
-        peers who created folders for our datasite — and adds the peers whose
-        folder for our datasite is cached. Filters out already-accepted or
-        rejected peers from SYFT_peers.json.
+        Lists the syft_datasite#version#{self}#... folders that peers own: the
+        peers who made folders for our datasite. Filters out already-accepted
+        or rejected peers from SYFT_peers.json.
         """
         peer_folders = self._cached_client.list_peer_folders(
-            f"name contains '{GDRIVE_P2P_FOLDER_DATASITE_PREFIX}#' "
-            f"and name contains '#{self._cached_client.email}#' "
-            f"and trashed=false "
-            f"and mimeType = '{GOOGLE_FOLDER_MIME_TYPE}' "
-            f"and not 'me' in owners"
+            (f"{GDRIVE_P2P_FOLDER_DATASITE_PREFIX}#", f"#{self._cached_client.email}#")
         )
         all_peers = {
             GdriveP2PFolder.from_name(cast(str, f.name)).peer_email

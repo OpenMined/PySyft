@@ -1,5 +1,7 @@
 """DriveCache: the Drive folders and files that a Drive client knows, by id."""
 
+from dataclasses import replace
+
 from syft.sync.connections.drive.drive_cache import (
     DriveCache,
     DriveFileFilter,
@@ -63,3 +65,14 @@ def test_thread_copy_shares_found_ids(monkeypatch):
 
     assert do_cached_client.get_archive_folder_id(DS) == archive_folder_id
     assert calls["list"] == 0
+
+
+def test_excluded_owner_keeps_only_other_known_owners():
+    cache = DriveCache()
+    cache.add(_folder("mine", "a"))
+    cache.add(replace(_folder("peer", "b"), owner_email=DS))
+    cache.add(replace(_folder("unknown", "c"), owner_email=None))
+
+    found = cache.find(DriveFileFilter(excluded_owner_email=DO))
+
+    assert [f.file_id for f in found] == ["peer"]
