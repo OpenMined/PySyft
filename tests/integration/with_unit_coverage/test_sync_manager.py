@@ -311,6 +311,7 @@ path.write_text(json.dumps(state))
 
 
 @pytest.mark.flaky(reruns=3, reruns_delay=2)
+@pytest.mark.usefixtures("setup_delete_syftboxes")
 def test_api_policies(tmp_path, monkeypatch):
     """Create an api with an input policy, call it, and hit the rate limit."""
     monkeypatch.setattr("syft_bg.approve.api_store.get_syftbg_dir", lambda: tmp_path)
@@ -439,7 +440,7 @@ def test_google_drive_connection_load_state():
         load_peers=False,
     )
 
-    grant_job_inbox_access(manager_do1, EMAIL_DS)
+    grant_job_inbox_access(manager_do1.sync_engine, EMAIL_DS)
 
     # make some changes
     manager_ds1.sync_engine._send_file_change(
@@ -477,11 +478,12 @@ def test_google_drive_connection_load_state():
         load_peers=False,
     )
 
+    # A real account can also hold requests from other accounts.
     manager_do2.load_peers()
-    assert len(manager_do2.peers) == 1
+    assert EMAIL_DS in [p.email for p in manager_do2.peers]
 
     manager_ds2.load_peers()
-    assert len(manager_ds2.peers) == 1
+    assert EMAIL_DO in [p.email for p in manager_ds2.peers]
 
     # sync so we have something in the syftbox and do outbox
     manager_do2.sync()
