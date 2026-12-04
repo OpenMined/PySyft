@@ -72,6 +72,13 @@ writes the analysis that brings their data together. The enclave runs the job, n
 once every DO has approved it, so no party sees another party's data. The code is in
 `packages/syft-enclave`; start with its `docs/flow.md`.
 
+### State on disk
+
+Unless `persist_watcher_state` is off, a DS saves the state it needs after a restart, such as its
+checkpoints and rolling states, to its Drive and to local disk, and restores it from Drive, or from
+local disk when Drive has none or cannot be reached. Keep state that can grow large on disk, not in
+memory: the goal is that every message sent and received is stored only on disk.
+
 ### Workspace packages
 
 The packages in `packages/` are uv workspace members:

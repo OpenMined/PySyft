@@ -679,7 +679,8 @@ def test_no_owner_state_written_when_disabled():
 
     ds_manager.sync()
     ds_cache = ds_manager.datasite_watcher_syncer.datasite_watcher_cache
-    ds_paths = {str(event.path_in_datasite) for event in ds_cache.get_cached_events()}
+    rolling_state = ds_cache.rolling_state_per_peer[do_manager.email]
+    ds_paths = {str(event.path_in_datasite) for event in rolling_state.events}
     for i in range(6):
         assert f"test{i}.txt" in ds_paths
 
