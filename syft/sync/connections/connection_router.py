@@ -314,9 +314,14 @@ class ConnectionRouter(BaseModel):
             peers.append(peer)
         return peers
 
+    def warm_cache_new_peer_file_ids(self) -> None:
+        """Cache the folders and files that peers shared since the last call, so
+        the lookups of peer files and datasets find them at once."""
+        self.connections.peering_con.warm_cache_new_peer_file_ids()
+
     def get_peer_requests(self) -> List[Peer]:
         """Get pending peer requests"""
-        peer_emails = self.connections.peering_con.incoming_requests()
+        peer_emails = self.connections.peering_con.incoming_peer_requests()
         return [
             Peer(
                 email=peer_email,

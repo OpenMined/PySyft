@@ -2,6 +2,7 @@
 
 The peer list is /SyftBox/SYFT_peers.json, the version document is
 /SyftBox/SYFT_version.json, and the key bundles sit in a folder of their own.
+A peer's files are looked up in the changes feed first, and else with a search.
 """
 
 from __future__ import annotations
@@ -18,6 +19,9 @@ from syft.sync.connections.drive.drive_cached_client import (
     GDRIVE_P2P_FOLDER_DATASITE_PREFIX,
     DriveCachedClient,
     GdriveP2PFolder,
+)
+from syft.sync.connections.drive.drive_changes_feed import (
+    single_owner_email,
 )
 from syft.sync.connections.drive.gdrive_retry import (
     execute_with_retries,
@@ -198,14 +202,15 @@ class DrivePeeringConnection(PeeringConnection):
         peers_data[peer] = existing
         self._write_peers_json(peers_data)
 
-    def incoming_requests(self) -> list[str]:
+    def incoming_peer_requests(self) -> list[str]:
         """Get list of pending peer requests.
 
         Scans for syft_datasite_#version#{self}_*  folders NOT owned by self — those are
-        peers who created folders for our datasite. Filters out already-accepted
-        or rejected peers from SYFT_peers.json.
+        peers who created folders for our datasite — and adds the peers whose
+        folder for our datasite is cached. Filters out already-accepted or
+        rejected peers from SYFT_peers.json.
         """
-        folders = self._cached_client.client.list_all_files(
+        listed_folders = self._cached_client.client.list_all_files(
             f"name contains '{GDRIVE_P2P_FOLDER_DATASITE_PREFIX}#' "
             f"and name contains '#{self._cached_client.email}#' "
             f"and trashed=false "
@@ -213,30 +218,22 @@ class DrivePeeringConnection(PeeringConnection):
             f"and not 'me' in owners",
             fields="id,name,owners",
         )
-
-        all_folder_peers = set()
-        for f in folders:
-            try:
-                folder = GdriveP2PFolder.from_name(f["name"])
-            except ValueError:
-                # The query matches a name prefix, so a folder with another shape
-                # can appear here.
-                continue
-            # Any account can make a folder with this name. The request is from
-            # the owner, so the name must name the owner.
-            owners = f.get("owners", [])
-            if (
-                len(owners) != 1
-                or lowercase_email(owners[0].get("emailAddress", ""))
-                != folder.peer_email
-            ):
-                continue
-            if folder.datasite_email == self._cached_client.email:
-                all_folder_peers.add(folder.peer_email)
+        peers_from_search = {
+            GdriveP2PFolder.from_name(f["name"]).peer_email
+            for f in listed_folders
+            if self._is_own_inbox_outbox_folder(f["name"], single_owner_email(f))
+        }
+        # The changes feed shows a new folder before the search finds it.
+        peers_from_feed = {
+            GdriveP2PFolder.from_name(f.name).peer_email
+            for f in self._cached_client.peer_folders_from_feed()
+            if self._is_own_inbox_outbox_folder(f.name, f.owner_email)
+        }
+        all_peers = peers_from_search | peers_from_feed
 
         peers_data = self.read_peer_registry()
         pending_peers = []
-        for peer_email in all_folder_peers:
+        for peer_email in all_peers:
             undecided = peers_data.get(peer_email, {}).get("state") not in [
                 "accepted",
                 "rejected",
@@ -245,6 +242,27 @@ class DrivePeeringConnection(PeeringConnection):
                 pending_peers.append(peer_email)
 
         return pending_peers
+
+    def _is_own_inbox_outbox_folder(self, name: str, owner_email: str | None) -> bool:
+        """Whether the folder ``name``, owned by ``owner_email``, is an inbox or
+        outbox folder that a peer made for my datasite.
+
+        Any account can make a folder with such a name. A request is from the
+        owner, so the name must name the owner.
+        """
+        try:
+            folder = GdriveP2PFolder.from_name(name)
+        except ValueError:
+            # The query matches a name prefix, so a folder with another shape
+            # can appear here.
+            return False
+        named_by_owner = owner_email == folder.peer_email
+        return named_by_owner and folder.datasite_email == self._cached_client.email
+
+    def warm_cache_new_peer_file_ids(self) -> None:
+        """Cache the folders and files that peers shared since the last call, so
+        the lookups find them at once."""
+        self._cached_client.warm_cache_new_peer_file_ids()
 
     def _get_own_peer_info_file_id(self) -> Optional[str]:
         """Find the own peer info file, SYFT_version.json, in /SyftBox."""
@@ -284,7 +302,13 @@ class DrivePeeringConnection(PeeringConnection):
             )
 
     def _get_peer_info_file_id_of(self, peer_email: str) -> Optional[str]:
-        """Find the peer info file, SYFT_version.json, of ``peer_email``."""
+        """Find the peer info file, SYFT_version.json, of ``peer_email``: in the
+        changes feed, else with a Drive search."""
+        feed_file_id = self._cached_client.peer_file_id_from_feed(
+            peer_email, SYFT_VERSION_FILE
+        )
+        if feed_file_id is not None:
+            return feed_file_id
         query = (
             f"name='{SYFT_VERSION_FILE}' and trashed=false and '{peer_email}' in owners"
         )
@@ -438,13 +462,13 @@ class DrivePeeringConnection(PeeringConnection):
             return None
         return self._cached_client.client.download_file(items[0]["id"]).decode("utf-8")
 
-    def read_peer_key_bundle(self, peer: str) -> str | None:
-        """Read encryption bundle that peer wrote for us.
-
-        Searches for: encryption_bundle_{peer}_for_{self._cached_client.email}.json
-        in peer's bundles folder.
-        """
+    def _find_peer_bundle_file_id(self, peer: str) -> str | None:
+        """The id of the bundle ``peer`` wrote for me: from the changes feed,
+        else with a Drive search. None when there is none."""
         filename = self._encryption_bundle_filename(peer, self._cached_client.email)
+        feed_file_id = self._cached_client.peer_file_id_from_feed(peer, filename)
+        if feed_file_id is not None:
+            return feed_file_id
         query = f"name='{filename}' and trashed=false and '{peer}' in owners"
         results = execute_with_retries(
             self._cached_client.client.drive_service.files().list(
@@ -452,10 +476,18 @@ class DrivePeeringConnection(PeeringConnection):
             )
         )
         items = results.get("files", [])
-        if not items:
+        return items[0]["id"] if items else None
+
+    def read_peer_key_bundle(self, peer: str) -> str | None:
+        """Read encryption bundle that peer wrote for us:
+        encryption_bundle_{peer}_for_{self._cached_client.email}.json in peer's
+        bundles folder.
+        """
+        bundle_file_id = self._find_peer_bundle_file_id(peer)
+        if bundle_file_id is None:
             return None
         try:
-            data = self._cached_client.client.download_file(items[0]["id"])
+            data = self._cached_client.client.download_file(bundle_file_id)
         except Exception as e:
             print(f"Warning: could not download the bundle of {peer}: {e}")
             return None

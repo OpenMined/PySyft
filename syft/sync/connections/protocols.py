@@ -314,8 +314,14 @@ class PeeringConnection(RouterConnection, ABC):
         """Create the message channels with ``peer`` and let it write to them."""
 
     @abstractmethod
-    def incoming_requests(self) -> list[str]:
+    def incoming_peer_requests(self) -> list[str]:
         """Emails of peers who opened channels towards me."""
+
+    @abstractmethod
+    def warm_cache_new_peer_file_ids(self) -> None:
+        """Cache the folders and files that peers shared since the last call,
+        such as channels, version documents, key bundles and datasets, so the
+        lookups find them at once."""
 
     # -- peer list (SYFT_peers.json) -------------------------------------------
     @abstractmethod

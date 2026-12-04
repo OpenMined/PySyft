@@ -45,6 +45,9 @@ EMAIL_DO = os.environ.get("AI_AUDIT_EMAIL_DO", "do@test.com")
 
 FILE_DS = os.environ.get("ai_audit_credentials_fname_ds", "token_ds.json")
 EMAIL_DS = os.environ.get("AI_AUDIT_EMAIL_DS", "ds@test.com")
+# The changes feed shows a dataset a peer shared within seconds.
+DATASET_WAIT_TIMEOUT = 30
+DATASET_POLL_INTERVAL = 1
 
 token_path_do = CREDENTIALS_DIR / FILE_DO
 token_path_ds = CREDENTIALS_DIR / FILE_DS
@@ -170,11 +173,13 @@ def test_datasets():
     assert len(dataset_do.private_files) > 0
     assert len(dataset_do.mock_files) > 0
 
-    ds_manager.sync()
-
+    dataset_ds = ds_manager.wait_until_has_dataset(
+        "my dataset",
+        datasite=do_manager.email,
+        timeout=DATASET_WAIT_TIMEOUT,
+        poll_interval=DATASET_POLL_INTERVAL,
+    )
     assert len(ds_manager.datasets.get_all()) == 1
-
-    dataset_ds = ds_manager.datasets.get("my dataset", datasite=do_manager.email)
     assert dataset_ds.mock_files[0].exists()
 
     mock_content_ds = (dataset_ds.mock_dir / "mock.txt").read_text()
@@ -225,13 +230,13 @@ def test_datasets_shared_with_any():
     do_manager.load_peers()
     do_manager.approve_peer_request(ds_manager.email, peer_must_exist=False)
 
-    # DS should now see the dataset
-    # Google Drive search index takes time to propagate permission changes
-    time.sleep(5)
-    ds_collections = ds_manager.sync_engine._connection_router.watcher_list_collections(
-        DATASET_COLLECTION_PREFIX
+    # DS should now get the dataset
+    ds_manager.wait_until_has_dataset(
+        "any dataset",
+        datasite=do_manager.email,
+        timeout=DATASET_WAIT_TIMEOUT,
+        poll_interval=DATASET_POLL_INTERVAL,
     )
-    assert any(c["tag"] == "any dataset" for c in ds_collections)
 
 
 @pytest.mark.flaky(reruns=3, reruns_delay=2)
@@ -304,6 +309,7 @@ path.write_text(json.dumps(state))
 
 
 @pytest.mark.flaky(reruns=3, reruns_delay=2)
+@pytest.mark.usefixtures("setup_delete_syftboxes")
 def test_api_policies(tmp_path, monkeypatch):
     """Create an api with an input policy, call it, and hit the rate limit."""
     monkeypatch.setattr("syft_bg.approve.api_store.get_syftbg_dir", lambda: tmp_path)
@@ -432,7 +438,7 @@ def test_google_drive_connection_load_state():
         load_peers=False,
     )
 
-    grant_job_inbox_access(manager_do1, EMAIL_DS)
+    grant_job_inbox_access(manager_do1.sync_engine, EMAIL_DS)
 
     # make some changes
     manager_ds1.sync_engine._send_file_change(
@@ -470,11 +476,12 @@ def test_google_drive_connection_load_state():
         load_peers=False,
     )
 
+    # A real account can also hold requests from other accounts.
     manager_do2.load_peers()
-    assert len(manager_do2.peers) == 1
+    assert EMAIL_DS in [p.email for p in manager_do2.peers]
 
     manager_ds2.load_peers()
-    assert len(manager_ds2.peers) == 1
+    assert EMAIL_DO in [p.email for p in manager_ds2.peers]
 
     # sync so we have something in the syftbox and do outbox
     manager_do2.sync()

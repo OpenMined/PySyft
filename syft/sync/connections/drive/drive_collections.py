@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from syft.sync.connections.base_connection import FileCollection
 from syft.sync.connections.drive.gdrive_client import GOOGLE_FOLDER_MIME_TYPE
 from syft.sync.connections.drive.drive_cached_client import DriveCachedClient
+from syft.sync.connections.drive.drive_changes_feed import single_owner_email
 from syft.sync.connections.drive.gdrive_retry import execute_with_retries
 from syft.sync.connections.protocols import CollectionsConnection
 
@@ -243,20 +244,13 @@ class DriveCollectionsConnection(CollectionsConnection):
 
         Returns list of dicts with keys: owner_email, tag, content_hash, variant
         """
-        query = (
-            f"{collection_name_query(prefix)} and not 'me' in owners "
-            f"and trashed=false and mimeType='{GOOGLE_FOLDER_MIME_TYPE}'"
-        )
         result = []
-        for folder in self._cached_client.client.list_all_files(
-            query, fields="name, owners"
-        ):
+        for owner_email, name in self._shared_collection_folders(prefix):
             try:
-                cf = CollectionFolder.from_name(prefix, folder["name"])
+                cf = CollectionFolder.from_name(prefix, name)
             except ValueError:
                 # Skip folders that don't match the expected format
                 continue
-            owner_email = folder.get("owners", [{}])[0].get("emailAddress", "unknown")
             result.append(
                 {
                     "owner_email": owner_email,
@@ -267,6 +261,31 @@ class DriveCollectionsConnection(CollectionsConnection):
             )
         return result
 
+    def _shared_collection_folders(self, prefix: str) -> list[tuple[str, str]]:
+        """(owner email, name) of each folder that peers shared with me and whose
+        name starts with ``prefix``, once each.
+
+        The changes feed shows a folder within seconds of the share. The Drive
+        search also finds the folders shared before this client started.
+        """
+        feed_folders = [
+            (folder.owner_email, folder.name)
+            for folder in self._cached_client.peer_folders_from_feed()
+            if folder.name.startswith(prefix)
+        ]
+        query = (
+            f"{collection_name_query(prefix)} and not 'me' in owners "
+            f"and trashed=false and mimeType='{GOOGLE_FOLDER_MIME_TYPE}'"
+        )
+        searched_folders = []
+        for folder in self._cached_client.client.list_all_files(
+            query, fields="name, owners"
+        ):
+            owner_email = single_owner_email(folder)
+            if owner_email is not None:
+                searched_folders.append((owner_email, folder["name"]))
+        return list(dict.fromkeys(feed_folders + searched_folders))
+
     def download(
         self, prefix: str, tag: str, content_hash: str, owner_email: str
     ) -> dict[str, bytes]:
@@ -274,10 +293,7 @@ class DriveCollectionsConnection(CollectionsConnection):
         folder_name = CollectionFolder(
             prefix=prefix, tag=tag, content_hash=content_hash
         ).folder_name
-        # Try to find folder by name (could be owned by someone else)
-        folder_id = self._cached_client.client.find_folder_by_name(
-            folder_name, owner_email=owner_email
-        )
+        folder_id = self._cached_client.find_peer_folder_id(owner_email, folder_name)
 
         if not folder_id:
             raise ValueError(f"Collection {tag} with hash {content_hash} not found")
@@ -298,9 +314,7 @@ class DriveCollectionsConnection(CollectionsConnection):
         folder_name = CollectionFolder(
             prefix=prefix, tag=tag, content_hash=content_hash
         ).folder_name
-        folder_id = self._cached_client.client.find_folder_by_name(
-            folder_name, owner_email=owner_email
-        )
+        folder_id = self._cached_client.find_peer_folder_id(owner_email, folder_name)
 
         if not folder_id:
             raise ValueError(f"Collection {tag} with hash {content_hash} not found")
