@@ -207,7 +207,7 @@ def test_ds_cache_aware_sync_gdrive():
     assert new_cache.rolling_state_per_peer[do_manager1.email].received_msg_ids, (
         "the received message ids should be restored from the saved state"
     )
-    assert new_cache._has_local_state(do_manager1.email), (
+    assert new_cache._has_local_checkpoint_state(do_manager1.email), (
         "the restore from Drive should write the local copy"
     )
     assert len(new_cache.file_hashes) >= 3, (

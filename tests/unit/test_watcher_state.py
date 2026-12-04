@@ -16,7 +16,7 @@ from syft.sync.sync.caches.datasite_watcher_cache import DataSiteWatcherCache
 from syft.sync.sync.constants import (
     CACHE_DIR,
     WATCHER_ROLLING_STATE_FILE_NAME,
-    WATCHER_STATE_DIR,
+    WATCHER_CHECKPOINT_STATE_DIR,
 )
 from syft.sync.utils.syftbox_utils import compress_data, get_event_hash_from_content
 from tests.unit.utils import get_mock_event
@@ -80,7 +80,7 @@ def _restart_on_empty_folder(ds_manager: SyftboxManager, tmp_path) -> SyftboxMan
 
 def _local_copy_folder(manager: SyftboxManager, do_email: str) -> Path:
     """The folder of the local copy of the state ``manager`` saved for ``do_email``."""
-    return manager.syftbox_folder / CACHE_DIR / WATCHER_STATE_DIR / do_email
+    return manager.syftbox_folder / CACHE_DIR / WATCHER_CHECKPOINT_STATE_DIR / do_email
 
 
 def _drive_unreachable(*args, **kwargs):
@@ -296,7 +296,9 @@ def test_watcher_state_off_neither_saved_nor_restored(tmp_path):
         _rebooted_config(ds_manager, tmp_path, persist_watcher_state=False),
         router.connections,
     )
-    assert not (rebooted.syftbox_folder / CACHE_DIR / WATCHER_STATE_DIR).exists()
+    assert not (
+        rebooted.syftbox_folder / CACHE_DIR / WATCHER_CHECKPOINT_STATE_DIR
+    ).exists()
 
 
 def test_in_memory_cache_restores_watcher_state():

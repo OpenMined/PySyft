@@ -31,26 +31,21 @@ from syft.sync.sync.constants import (
     CACHE_DIR,
     WATCHER_CHECKPOINT_FILE_NAME,
     WATCHER_ROLLING_STATE_FILE_NAME,
-    WATCHER_STATE_DIR,
+    WATCHER_CHECKPOINT_STATE_DIR,
 )
 from syft.sync.utils.file_content import content_bytes
 
 logger = logging.getLogger(__name__)
 
-# What reading a damaged local copy of the watcher state raises: a broken
+# What reading a damaged local copy of the checkpoint state raises: a broken
 # archive, broken JSON, or a version from a later client.
-UNREADABLE_LOCAL_STATE_ERRORS = (
+UNREADABLE_LOCAL_CHECKPOINT_STATE_ERRORS = (
     ValueError,
     OSError,
     EOFError,
     KeyError,
     tarfile.TarError,
 )
-
-
-def _local_state_path(peer_email: str, file_name: str) -> str:
-    """The path of ``file_name`` of ``peer_email`` in the local copy."""
-    return f"{peer_email}/{file_name}"
 
 
 def _is_within_peer_datasite(event: FileChangeEvent, peer_email: str) -> bool:
@@ -113,10 +108,11 @@ class DataSiteWatcherCache(BaseModel):
     file_connection: CacheFileConnection = Field(
         default_factory=InMemoryCacheFileConnection
     )
-    # The local copy of the state saved for each peer, next to the copy on the
-    # DS's Drive: ``<peer email>/checkpoint.tar.gz`` and
+    # Writes the local copy of the checkpoint state of each peer, next to the
+    # copy on the DS's Drive. The checkpoint state is the checkpoint and the
+    # rolling state: ``<peer email>/checkpoint.tar.gz`` and
     # ``<peer email>/rolling_state.tar.gz``, compressed and not encrypted.
-    local_watcher_state: CacheFileConnection = Field(
+    local_checkpoint_state_writer: CacheFileConnection = Field(
         default_factory=InMemoryCacheFileConnection
     )
 
@@ -151,7 +147,7 @@ class DataSiteWatcherCache(BaseModel):
         if config.use_in_memory_cache:
             cache = cls(
                 file_connection=InMemoryCacheFileConnection[str](),
-                local_watcher_state=InMemoryCacheFileConnection[bytes](),
+                local_checkpoint_state_writer=InMemoryCacheFileConnection[bytes](),
                 connection_router=connection_router,
                 syftbox_folder=config.syftbox_folder,
                 collection_specs=config.collection_specs,
@@ -164,16 +160,18 @@ class DataSiteWatcherCache(BaseModel):
 
             # A cache that saves no state never writes a local copy, so it
             # keeps none on disk.
-            local_watcher_state = (
+            local_checkpoint_state_writer = (
                 FSFileConnection(
-                    base_dir=config.syftbox_folder / CACHE_DIR / WATCHER_STATE_DIR
+                    base_dir=config.syftbox_folder
+                    / CACHE_DIR
+                    / WATCHER_CHECKPOINT_STATE_DIR
                 )
                 if config.persist_watcher_state
                 else InMemoryCacheFileConnection[bytes]()
             )
             cache = cls(
                 file_connection=FSFileConnection(base_dir=config.syftbox_folder),
-                local_watcher_state=local_watcher_state,
+                local_checkpoint_state_writer=local_checkpoint_state_writer,
                 connection_router=connection_router,
                 syftbox_folder=config.syftbox_folder,
                 collection_specs=config.collection_specs,
@@ -231,7 +229,7 @@ class DataSiteWatcherCache(BaseModel):
 
     def clear_cache(self):
         self.file_connection.clear_cache()
-        self.local_watcher_state.clear_cache()
+        self.local_checkpoint_state_writer.clear_cache()
         self.file_hashes = {}
         self.last_sync = None
         self.peers = []
@@ -260,7 +258,7 @@ class DataSiteWatcherCache(BaseModel):
                 event_count += len(event_message.events)
             self._record_received(peer_email, raw.msg_id)
         if received and self.persist_watcher_state:
-            self._save_watcher_state(peer_email)
+            self._save_checkpoint_state(peer_email)
         self.connection_router.mark_all_processed([raw for raw, _ in received])
 
         self.last_sync = datetime.now()
@@ -296,8 +294,8 @@ class DataSiteWatcherCache(BaseModel):
         ``<syftbox>/<peer_email>/``, so an event aimed anywhere else is dropped
         before it reaches the local file connection.
 
-        The saved state of ``peer_email`` holds only the accepted events, so a
-        restore never writes a dropped event.
+        The checkpoint state of ``peer_email`` holds only the accepted events,
+        so a restore never writes a dropped event.
         """
         # Trusted: this DS owns the outbox folder and only peer_email can write to it.
         accepted = _events_within_peer_datasite(event_message.events, peer_email)
@@ -358,13 +356,13 @@ class DataSiteWatcherCache(BaseModel):
         state. A cache that saves no state starts every peer empty.
 
         Raises:
-            ValueError: if this DS key cannot decrypt the state saved on Drive,
+            ValueError: if this DS key cannot decrypt the checkpoint state on Drive,
                 or a later client saved it.
             ConnectionUnavailableError: if Drive cannot be reached and a peer
                 has no local copy that can be read.
         """
         if self.persist_watcher_state:
-            self._restore_saved_states(peer_emails)
+            self._restore_checkpoint_states(peer_emails)
         for peer_email in peer_emails:
             # 0.0 means no checkpoint yet, as for the DO's own rolling state.
             self.rolling_state_per_peer.setdefault(
@@ -372,13 +370,13 @@ class DataSiteWatcherCache(BaseModel):
                 RollingState(email=peer_email, base_checkpoint_timestamp=0.0),
             )
 
-    def _restore_saved_states(self, peer_emails: list[str]) -> None:
-        """Restore the state saved for each of ``peer_emails``. It comes from
+    def _restore_checkpoint_states(self, peer_emails: list[str]) -> None:
+        """Restore the checkpoint state of each of ``peer_emails``. It comes from
         Drive, which keeps it through a Colab runtime reset, and the local copy
         is then made to match. It comes from the local copy when Drive has no
-        state for the peer, or cannot be reached.
+        checkpoint state for the peer, or cannot be reached.
 
-        Drive is listed once, so a peer without state there costs no further
+        Drive is listed once, so a peer without checkpoint state there costs no further
         API call.
         """
         try:
@@ -386,37 +384,39 @@ class DataSiteWatcherCache(BaseModel):
                 self.connection_router.watcher_peers_with_saved_state()
             )
         except ConnectionUnavailableError as drive_error:
-            self._restore_local_states_without_drive(peer_emails, drive_error)
+            self._restore_local_checkpoint_states_without_drive(
+                peer_emails, drive_error
+            )
             return
         for peer_email in peer_emails:
             if peer_email in peers_on_drive:
-                self._restore_drive_state(peer_email)
-            elif self._has_local_state(peer_email):
-                self._restore_local_state(peer_email)
+                self._restore_drive_checkpoint_state(peer_email)
+            elif self._has_local_checkpoint_state(peer_email):
+                self._restore_local_checkpoint_state(peer_email)
 
-    def _restore_drive_state(self, peer_email: str) -> None:
-        """Restore ``peer_email`` from its state on Drive, and make the local
-        copy hold the same state."""
+    def _restore_drive_checkpoint_state(self, peer_email: str) -> None:
+        """Restore ``peer_email`` from its checkpoint state on Drive, and make the
+        local copy hold the same checkpoint state."""
         checkpoint = self.connection_router.watcher_load_checkpoint(peer_email)
         rolling_state = self.connection_router.watcher_load_rolling_state(peer_email)
-        self._replace_local_state(peer_email, checkpoint, rolling_state)
-        self._apply_saved_state(peer_email, checkpoint, rolling_state)
+        self._replace_local_checkpoint_state(peer_email, checkpoint, rolling_state)
+        self._apply_checkpoint_state(peer_email, checkpoint, rolling_state)
 
-    def _restore_local_state(self, peer_email: str) -> None:
-        """Restore ``peer_email`` from its local copy. Drive has no state for
-        it, so a local copy that cannot be read is logged, and the peer starts
+    def _restore_local_checkpoint_state(self, peer_email: str) -> None:
+        """Restore ``peer_email`` from its local copy. Drive has no checkpoint
+        state for it, so a local copy that cannot be read is logged, and the peer starts
         with no state."""
         try:
-            checkpoint, rolling_state = self._load_local_state(peer_email)
-        except UNREADABLE_LOCAL_STATE_ERRORS as e:
+            checkpoint, rolling_state = self._load_local_checkpoint_state(peer_email)
+        except UNREADABLE_LOCAL_CHECKPOINT_STATE_ERRORS as e:
             logger.warning(
-                f"Could not read the local copy of the watcher state of "
+                f"Could not read the local copy of the checkpoint state of "
                 f"{peer_email}, so it starts with no state: {e}"
             )
             return
-        self._apply_saved_state(peer_email, checkpoint, rolling_state)
+        self._apply_checkpoint_state(peer_email, checkpoint, rolling_state)
 
-    def _restore_local_states_without_drive(
+    def _restore_local_checkpoint_states_without_drive(
         self, peer_emails: list[str], drive_error: ConnectionUnavailableError
     ) -> None:
         """Restore each of ``peer_emails`` from its local copy, because Drive
@@ -429,19 +429,21 @@ class DataSiteWatcherCache(BaseModel):
                 save.
         """
         logger.warning(
-            f"Could not reach Drive, so the watcher state is restored from the "
+            f"Could not reach Drive, so the checkpoint state is restored from the "
             f"local copy: {drive_error}"
         )
         for peer_email in peer_emails:
-            if not self._has_local_state(peer_email):
+            if not self._has_local_checkpoint_state(peer_email):
                 raise drive_error
             try:
-                checkpoint, rolling_state = self._load_local_state(peer_email)
-            except UNREADABLE_LOCAL_STATE_ERRORS as e:
+                checkpoint, rolling_state = self._load_local_checkpoint_state(
+                    peer_email
+                )
+            except UNREADABLE_LOCAL_CHECKPOINT_STATE_ERRORS as e:
                 raise drive_error from e
-            self._apply_saved_state(peer_email, checkpoint, rolling_state)
+            self._apply_checkpoint_state(peer_email, checkpoint, rolling_state)
 
-    def _apply_saved_state(
+    def _apply_checkpoint_state(
         self,
         peer_email: str,
         checkpoint: Checkpoint | None,
@@ -476,7 +478,7 @@ class DataSiteWatcherCache(BaseModel):
         self.file_connection.write_file(str(path_in_syftbox), file.content)
         self.file_hashes[path_in_syftbox] = file.hash
 
-    def _save_watcher_state(self, peer_email: str) -> None:
+    def _save_checkpoint_state(self, peer_email: str) -> None:
         """Save the rolling state of ``peer_email`` in the local copy and on
         the DS's Drive. At ``DEFAULT_CHECKPOINT_EVENT_THRESHOLD`` paths, fold
         it into the checkpoint."""
@@ -522,46 +524,57 @@ class DataSiteWatcherCache(BaseModel):
         self._write_local_rolling_state(peer_email, rolling_state)
         self.connection_router.watcher_save_rolling_state(peer_email, rolling_state)
 
-    # --- The local copy of the saved state ---
+    # --- The local copy of the checkpoint state ---
 
-    def _has_local_state(self, peer_email: str) -> bool:
+    @staticmethod
+    def _local_checkpoint_state_path(peer_email: str, file_name: str) -> str:
+        """The path of ``file_name`` of ``peer_email`` in the local copy."""
+        return f"{peer_email}/{file_name}"
+
+    def _has_local_checkpoint_state(self, peer_email: str) -> bool:
         """Whether the local copy holds a checkpoint or a rolling state of
         ``peer_email``."""
         return any(
-            self.local_watcher_state.has_file(_local_state_path(peer_email, name))
+            self.local_checkpoint_state_writer.has_file(
+                self._local_checkpoint_state_path(peer_email, name)
+            )
             for name in (WATCHER_CHECKPOINT_FILE_NAME, WATCHER_ROLLING_STATE_FILE_NAME)
         )
 
-    def _load_local_state(
+    def _load_local_checkpoint_state(
         self, peer_email: str
     ) -> tuple[Checkpoint | None, RollingState | None]:
         """The checkpoint and the rolling state of ``peer_email`` in the local
         copy, each None when there is none.
 
         Raises:
-            One of ``UNREADABLE_LOCAL_STATE_ERRORS``: if a file is damaged, or
-                a later client wrote it.
+            One of ``UNREADABLE_LOCAL_CHECKPOINT_STATE_ERRORS``: if a file is
+                damaged, or a later client wrote it.
         """
         checkpoint = self._read_local_checkpoint(peer_email)
-        path = _local_state_path(peer_email, WATCHER_ROLLING_STATE_FILE_NAME)
-        if not self.local_watcher_state.has_file(path):
+        path = self._local_checkpoint_state_path(
+            peer_email, WATCHER_ROLLING_STATE_FILE_NAME
+        )
+        if not self.local_checkpoint_state_writer.has_file(path):
             return checkpoint, None
         data = self._read_local_file(path)
         return checkpoint, RollingState.from_compressed_data(data)
 
     def _read_local_checkpoint(self, peer_email: str) -> Checkpoint | None:
         """The checkpoint of ``peer_email`` in the local copy, or None."""
-        path = _local_state_path(peer_email, WATCHER_CHECKPOINT_FILE_NAME)
-        if not self.local_watcher_state.has_file(path):
+        path = self._local_checkpoint_state_path(
+            peer_email, WATCHER_CHECKPOINT_FILE_NAME
+        )
+        if not self.local_checkpoint_state_writer.has_file(path):
             return None
         return Checkpoint.from_compressed_data(self._read_local_file(path))
 
     def _read_local_file(self, path: str) -> bytes:
         """The bytes of ``path`` in the local copy. The file connection returns
         bytes that read as UTF-8 as text, which only a damaged file does."""
-        return content_bytes(self.local_watcher_state.read_file(path))
+        return content_bytes(self.local_checkpoint_state_writer.read_file(path))
 
-    def _replace_local_state(
+    def _replace_local_checkpoint_state(
         self,
         peer_email: str,
         checkpoint: Checkpoint | None,
@@ -569,23 +582,25 @@ class DataSiteWatcherCache(BaseModel):
     ) -> None:
         """Make the local copy of ``peer_email`` hold ``checkpoint`` and
         ``rolling_state``, and nothing else."""
-        self.local_watcher_state.delete_directory(peer_email)
+        self.local_checkpoint_state_writer.delete_directory(peer_email)
         if checkpoint is not None:
             self._write_local_checkpoint(peer_email, checkpoint)
         if rolling_state is not None:
             self._write_local_rolling_state(peer_email, rolling_state)
 
     def _write_local_checkpoint(self, peer_email: str, checkpoint: Checkpoint) -> None:
-        self.local_watcher_state.write_file(
-            _local_state_path(peer_email, WATCHER_CHECKPOINT_FILE_NAME),
+        self.local_checkpoint_state_writer.write_file(
+            self._local_checkpoint_state_path(peer_email, WATCHER_CHECKPOINT_FILE_NAME),
             checkpoint.as_compressed_data(),
         )
 
     def _write_local_rolling_state(
         self, peer_email: str, rolling_state: RollingState
     ) -> None:
-        self.local_watcher_state.write_file(
-            _local_state_path(peer_email, WATCHER_ROLLING_STATE_FILE_NAME),
+        self.local_checkpoint_state_writer.write_file(
+            self._local_checkpoint_state_path(
+                peer_email, WATCHER_ROLLING_STATE_FILE_NAME
+            ),
             rolling_state.as_compressed_data(),
         )
 
