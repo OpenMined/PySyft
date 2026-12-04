@@ -19,7 +19,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from syft.sync.checkpoints.checkpoint import CHECKPOINT_VERSION, Checkpoint
+from syft.sync.checkpoints.checkpoint import CHECKPOINT_V2_VERSION, CheckpointV2
 from syft.sync.connections.drive.gdrive_client import GDriveClient
 from syft.sync.connections.drive.drive_cache import DriveFileFilter
 from syft.sync.connections.drive.drive_cached_client import (
@@ -196,7 +196,7 @@ def _checkpoints_owner_with_version(checkpoint_version: int):
     router = do_manager._connection_router
     cached_client = drive_cached_client_of(router.connections)
     router.upload_checkpoint(
-        Checkpoint(email=do_manager.email, version=checkpoint_version)
+        CheckpointV2(email=do_manager.email, version=checkpoint_version)
     )
 
     folder_id = router.connections.owner_store_con._get_checkpoints_folder_id()
@@ -229,7 +229,7 @@ def test_an_adopted_folder_serves_a_checkpoint_from_an_earlier_client():
     checkpoint = router.get_latest_checkpoint()
 
     assert checkpoint is not None, "the adopted folder must still serve its files"
-    assert checkpoint.version == CHECKPOINT_VERSION
+    assert checkpoint.version == CHECKPOINT_V2_VERSION
     assert _checkpoints_folder_names(cached_client) == [
         router.connections.owner_store_con._get_checkpoints_folder_name()
     ], "the read must go through the adopt, which renames the folder"
@@ -241,7 +241,9 @@ def test_an_adopted_folder_still_refuses_a_later_checkpoint(caplog):
     # the rename does not vouch for the content. A checkpoint from a later client
     # is refused inside an adopted folder exactly as it is anywhere else, and the
     # caller falls back to a download of all events.
-    router, cached_client, _ = _checkpoints_owner_with_version(CHECKPOINT_VERSION + 1)
+    router, cached_client, _ = _checkpoints_owner_with_version(
+        CHECKPOINT_V2_VERSION + 1
+    )
 
     with caplog.at_level(logging.WARNING):
         assert router.get_latest_checkpoint() is None
