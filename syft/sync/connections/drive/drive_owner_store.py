@@ -7,12 +7,12 @@ and the rolling state have folders of their own under /SyftBox.
 from syft.sync.checkpoints.checkpoint import (
     CHECKPOINT_FILENAME_PREFIX,
     INCREMENTAL_CHECKPOINT_PREFIX,
-    Checkpoint,
+    CheckpointV2,
     IncrementalCheckpoint,
 )
 from syft.sync.checkpoints.rolling_state import (
     ROLLING_STATE_FILENAME_PREFIX,
-    RollingState,
+    RollingStateV1,
 )
 from syft.sync.connections.drive.gdrive_client import (
     SYFT_FILE_PROPERTY_KEY,
@@ -227,7 +227,7 @@ class DriveOwnerStoreConnection(OwnerStoreConnection):
         latest_file = None
         latest_timestamp = -1.0
         for item in items:
-            timestamp = Checkpoint.filename_to_timestamp(item["name"])
+            timestamp = CheckpointV2.filename_to_timestamp(item["name"])
             if timestamp is not None and timestamp > latest_timestamp:
                 latest_timestamp = timestamp
                 latest_file = item
@@ -490,7 +490,7 @@ class DriveOwnerStoreConnection(OwnerStoreConnection):
         latest_file = None
         latest_timestamp = -1.0
         for item in items:
-            timestamp = RollingState.filename_to_timestamp(item["name"])
+            timestamp = RollingStateV1.filename_to_timestamp(item["name"])
             if timestamp is not None and timestamp > latest_timestamp:
                 latest_timestamp = timestamp
                 latest_file = item

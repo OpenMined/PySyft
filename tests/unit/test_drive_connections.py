@@ -5,6 +5,7 @@ the suite uses.
 """
 
 import inspect
+import io
 import threading
 import time
 import uuid
@@ -331,6 +332,21 @@ def test_file_events_sent_through_p2p_reach_the_scientist_outbox(pair):
     )
 
 
+def test_outbox_messages_download_to_files_in_given_folder(pair, tmp_path):
+    do_cached_client, ds_cached_client = pair
+    name = _events_name(1.0)
+    DriveP2PConnection(do_cached_client).send(
+        DS, name, b"results", MessageKind.FILE_EVENTS
+    )
+
+    [message] = DriveP2PConnection(ds_cached_client).receive(
+        DO, MessageKind.FILE_EVENTS, download_folder=tmp_path
+    )
+
+    assert (tmp_path / name).read_bytes() == b"results"
+    assert message.data == b"results"
+
+
 def test_outbox_messages_after_given_one_are_received_oldest_first(pair):
     do_cached_client, ds_cached_client = pair
     names = [_events_name(ts) for ts in (1.0, 3.0, 2.0)]
@@ -590,34 +606,42 @@ def test_owner_store_files_carry_the_syft_tag(pair):
 # -- WatcherStoreConnection -------------------------------------------------------
 
 
+def _read(get, peer: str) -> bytes | None:
+    """What ``get`` writes for ``peer``, or None when it has nothing."""
+    target = io.BytesIO()
+    return target.getvalue() if get(peer, target) else None
+
+
 def test_watcher_state_save_replaces_previous(pair):
     _, ds_cached_client = pair
     store = DriveWatcherStoreConnection(ds_cached_client)
-    assert store.get_checkpoint(DO) is None
+    assert _read(store.get_checkpoint, DO) is None
 
-    store.put_checkpoint(DO, b"checkpoint 1")
-    store.put_rolling_state(DO, b"rolling state")
-    store.put_checkpoint(DO, b"checkpoint 2")
+    store.put_checkpoint(DO, io.BytesIO(b"checkpoint 1"))
+    store.put_rolling_state(DO, io.BytesIO(b"rolling state"))
+    store.put_checkpoint(DO, io.BytesIO(b"checkpoint 2"))
 
-    assert store.get_checkpoint(DO) == b"checkpoint 2"
-    assert store.get_rolling_state(DO) == b"rolling state"
+    assert _read(store.get_checkpoint, DO) == b"checkpoint 2"
+    assert _read(store.get_rolling_state, DO) == b"rolling state"
 
 
 def test_watcher_state_save_and_load_after_first_save_make_no_lookup(pair, monkeypatch):
     _, ds_cached_client = pair
     store = DriveWatcherStoreConnection(ds_cached_client)
-    store.put_rolling_state(DO, b"first")
+    store.put_rolling_state(DO, io.BytesIO(b"first"))
     calls = _count_drive_calls(monkeypatch)
 
-    store.put_rolling_state(DO, b"second")
+    store.put_rolling_state(DO, io.BytesIO(b"second"))
 
-    assert store.get_rolling_state(DO) == b"second"
+    assert _read(store.get_rolling_state, DO) == b"second"
     assert calls["list"] == 0
 
 
 def test_watcher_state_two_folders_of_one_peer_refused(pair):
     _, ds_cached_client = pair
-    DriveWatcherStoreConnection(ds_cached_client).put_rolling_state(DO, b"state")
+    DriveWatcherStoreConnection(ds_cached_client).put_rolling_state(
+        DO, io.BytesIO(b"state")
+    )
     first = DriveWatcherStoreConnection(ds_cached_client)
     watcher_folder_id = first._watcher_folder_id()
     assert watcher_folder_id is not None
@@ -627,21 +651,21 @@ def test_watcher_state_two_folders_of_one_peer_refused(pair):
     store.peers_with_saved_state()
 
     with pytest.raises(RuntimeError, match="Exactly one is expected"):
-        store.get_rolling_state(DO)
+        _read(store.get_rolling_state, DO)
 
 
 def test_watcher_state_reset_keeps_other_peers(pair):
     _, ds_cached_client = pair
     store = DriveWatcherStoreConnection(ds_cached_client)
     other_do = "other-do@example.com"
-    store.put_rolling_state(DO, b"from do")
-    store.put_rolling_state(other_do, b"from other do")
+    store.put_rolling_state(DO, io.BytesIO(b"from do"))
+    store.put_rolling_state(other_do, io.BytesIO(b"from other do"))
     assert set(store.peers_with_saved_state()) == {DO, other_do}
 
     store.reset(DO)
 
-    assert store.get_rolling_state(DO) is None
-    assert store.get_rolling_state(other_do) == b"from other do"
+    assert _read(store.get_rolling_state, DO) is None
+    assert _read(store.get_rolling_state, other_do) == b"from other do"
     assert store.peers_with_saved_state() == [other_do]
 
 
@@ -845,12 +869,16 @@ def test_the_router_marks_handled_messages_processed_through_p2p():
 def test_the_router_reads_the_outbox_through_p2p():
     router, p2p = _router_with_mock_p2p()
     p2p.receive.return_value = []
-    assert (
-        router.watcher_receive_events_messages(DO, after="m", already_received={"m"})
-        == []
+    received = router.watcher_receive_events_messages(
+        DO, after="m", already_received={"m"}
     )
+    assert list(received) == []
     p2p.receive.assert_called_once_with(
-        DO, MessageKind.FILE_EVENTS, after="m", already_received={"m"}
+        DO,
+        MessageKind.FILE_EVENTS,
+        after="m",
+        already_received={"m"},
+        download_folder=None,
     )
 
 
@@ -869,7 +897,7 @@ def test_router_reads_unreadable_events_message_as_none():
     p2p.receive.return_value = [unreadable, readable]
 
     with pytest.warns(UserWarning, match="Skipped unreadable outbox message bad"):
-        pairs = router.watcher_receive_events_messages(DS)
+        pairs = list(router.watcher_receive_events_messages(DS))
 
     assert [(raw.msg_id, message) for raw, message in pairs] == [
         ("bad", None),
@@ -893,7 +921,7 @@ def test_router_stops_at_events_message_not_readable_yet():
     ]
 
     with pytest.warns(UserWarning, match="Outbox messages of ds@example.com wait"):
-        pairs = router.watcher_receive_events_messages(DS)
+        pairs = list(router.watcher_receive_events_messages(DS))
 
     assert [raw.msg_id for raw, _ in pairs] == ["first"]
 
