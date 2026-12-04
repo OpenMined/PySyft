@@ -318,10 +318,10 @@ class PeeringConnection(RouterConnection, ABC):
         """Emails of peers who opened channels towards me."""
 
     @abstractmethod
-    def warm_cache_new_peer_file_ids(self) -> None:
-        """Cache the folders and files that peers shared since the last call,
-        such as channels, version documents, key bundles and datasets, so the
-        lookups find them at once."""
+    def update_cache_from_changes_feed(self) -> None:
+        """Cache the folders and files that changed since the last call, such
+        as the channels, version documents, key bundles and datasets that peers
+        shared, so the lookups find them at once."""
 
     # -- peer list (SYFT_peers.json) -------------------------------------------
     @abstractmethod

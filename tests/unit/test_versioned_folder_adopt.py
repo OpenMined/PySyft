@@ -21,12 +21,19 @@ import pytest
 
 from syft.sync.checkpoints.checkpoint import CHECKPOINT_VERSION, Checkpoint
 from syft.sync.connections.drive.gdrive_client import GDriveClient
+from syft.sync.connections.drive.drive_cache import DriveFileFilter
 from syft.sync.connections.drive.drive_cached_client import (
     DriveCachedClient,
+    _is_any_version_of,
     _partition_by_version,
+)
+from syft.sync.connections.drive.mock_drive_service import (
+    MockDriveBackingStore,
+    MockDriveService,
 )
 from syft.sync.connections.drive.gdrive_retry import execute_with_retries
 from syft.sync.syftbox_manager import SyftboxManager
+from syft.version import SYFT_VERSION
 from syft.sync.connections.drive.drive_connections import drive_cached_client_of
 
 EMAIL = "alice@example.com"
@@ -77,6 +84,30 @@ def test_partition_returns_empty_for_a_bad_current_version():
     assert _partition_by_version(folders, current_version="garbage") == ([], [], [])
 
 
+def test_any_version_of_needs_same_name_around_version():
+    current_version_folder_name = f"{SYFT_VERSION}#{EMAIL}"
+    assert _is_any_version_of(f"0.1.9#{EMAIL}", current_version_folder_name)
+    assert not _is_any_version_of(
+        f"syft_datasite#0.1.9#bob@example.com#inbox#{EMAIL}",
+        current_version_folder_name,
+    )
+    assert not _is_any_version_of(EMAIL, current_version_folder_name)
+
+
+def test_personal_folder_lookup_skips_old_p2p_folder():
+    # '#{email}' also matches a P2P folder name. Adopting one would rename it.
+    service = MockDriveService(MockDriveBackingStore(), EMAIL)
+    cached_client = DriveCachedClient.from_service(
+        EMAIL, service, warm_syftbox_folder_id_cache=False
+    )
+    p2p_name = f"syft_datasite#0.0.1#bob@example.com#inbox#{EMAIL}"
+    cached_client.create_folder(p2p_name, cached_client.get_syftbox_folder_id())
+    cached_client.reset_caches()
+
+    assert cached_client.find_personal_syftbox_folder_id() is None
+    assert cached_client.find_file_id(DriveFileFilter(name=p2p_name)) is not None
+
+
 # ---------- adoption --------------------------------------------------------
 
 
@@ -84,7 +115,7 @@ def test_a_compatible_folder_wins_and_nothing_is_renamed():
     cached_client = _cached_client()
     folders = [("same", f"0.2.5#{EMAIL}"), ("old", f"0.1.9#{EMAIL}")]
     got = cached_client.find_or_adopt_versioned_folder(
-        folders, current_name=f"0.2.7#{EMAIL}", current_version="0.2.7"
+        folders, current_version_folder_name=f"0.2.7#{EMAIL}", current_version="0.2.7"
     )
     assert got == "same"
     assert _renames(cached_client) == []
@@ -94,7 +125,7 @@ def test_an_older_folder_is_adopted_by_rename():
     cached_client = _cached_client()
     folders = [("old", f"0.1.9#{EMAIL}")]
     got = cached_client.find_or_adopt_versioned_folder(
-        folders, current_name=f"0.2.7#{EMAIL}", current_version="0.2.7"
+        folders, current_version_folder_name=f"0.2.7#{EMAIL}", current_version="0.2.7"
     )
     assert got == "old", "the client must keep the folder that holds the data"
     assert _renames(cached_client) == [("old", f"0.2.7#{EMAIL}")]
@@ -108,7 +139,7 @@ def test_the_highest_older_folder_is_adopted():
         ("v0", f"0.0.4#{EMAIL}"),
     ]
     got = cached_client.find_or_adopt_versioned_folder(
-        folders, current_name=f"0.2.7#{EMAIL}", current_version="0.2.7"
+        folders, current_version_folder_name=f"0.2.7#{EMAIL}", current_version="0.2.7"
     )
     assert got == "v2"
     assert _renames(cached_client) == [("v2", f"0.2.7#{EMAIL}")]
@@ -121,7 +152,9 @@ def test_a_newer_folder_stops_the_client():
     folders = [("new", f"0.3.0#{EMAIL}")]
     with pytest.raises(RuntimeError, match="0.3.0"):
         cached_client.find_or_adopt_versioned_folder(
-            folders, current_name=f"0.2.7#{EMAIL}", current_version="0.2.7"
+            folders,
+            current_version_folder_name=f"0.2.7#{EMAIL}",
+            current_version="0.2.7",
         )
     assert _renames(cached_client) == []
 
@@ -129,7 +162,7 @@ def test_a_newer_folder_stops_the_client():
 def test_no_folder_returns_none_so_the_caller_creates_one():
     cached_client = _cached_client()
     got = cached_client.find_or_adopt_versioned_folder(
-        [], current_name=f"0.2.7#{EMAIL}", current_version="0.2.7"
+        [], current_version_folder_name=f"0.2.7#{EMAIL}", current_version="0.2.7"
     )
     assert got is None
     assert _renames(cached_client) == []
@@ -140,7 +173,9 @@ def test_two_compatible_folders_still_raise():
     folders = [("a", f"0.2.1#{EMAIL}"), ("b", f"0.2.2#{EMAIL}")]
     with pytest.raises(RuntimeError):
         cached_client.find_or_adopt_versioned_folder(
-            folders, current_name=f"0.2.7#{EMAIL}", current_version="0.2.7"
+            folders,
+            current_version_folder_name=f"0.2.7#{EMAIL}",
+            current_version="0.2.7",
         )
 
 
@@ -171,6 +206,8 @@ def _checkpoints_owner_with_version(checkpoint_version: int):
             fileId=folder_id, body={"name": older_name}
         )
     )
+    # The upgraded client starts without the cache of the earlier one.
+    cached_client.reset_caches()
     return router, cached_client, older_name
 
 
