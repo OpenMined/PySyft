@@ -169,6 +169,7 @@ def parse_gdrive_query(
     - 'email' in owners - Owner filter
     - 'me' in owners - Current user is owner
     - not 'me' in owners - Current user is NOT owner
+    - not 'email' in owners - That user is NOT owner
     - trashed=false - Not trashed
     - properties has { key='K' and value='V' } - Public property match
     - Combinations with 'and'
@@ -200,16 +201,17 @@ def parse_gdrive_query(
             conditions.append(has_property)
             continue
 
-        # Handle "not 'me' in owners"
-        if re.match(r"not\s+['\"]me['\"]\s+in\s+owners", part, re.IGNORECASE):
+        # Handle "not 'me' in owners" and "not 'email' in owners"
+        match = re.match(
+            r"not\s+['\"]([^'\"]+)['\"]\s+in\s+owners", part, re.IGNORECASE
+        )
+        if match:
+            excluded = current_user if match.group(1) == "me" else match.group(1)
 
-            def not_me_owner(f, user=current_user):
-                for owner in f.owners:
-                    if owner.get("emailAddress") == user:
-                        return False
-                return True
+            def not_owned_by(f, user=excluded):
+                return all(owner.get("emailAddress") != user for owner in f.owners)
 
-            conditions.append(not_me_owner)
+            conditions.append(not_owned_by)
             continue
 
         # Handle "'me' in owners"

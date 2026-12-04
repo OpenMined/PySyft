@@ -586,6 +586,36 @@ def test_owner_store_overwrites_and_deletes_the_rolling_state(pair):
     assert store.get_rolling_state() is None
 
 
+def test_rolling_state_put_after_restart_replaces_latest_file(pair):
+    do_cached_client, _ = pair
+    store = DriveOwnerStoreConnection(do_cached_client)
+    store.put_rolling_state("rolling_state_1.0.tar.gz", b"state 1")
+    do_cached_client.reset_caches()
+    assert store.get_rolling_state() == b"state 1"
+
+    store.put_rolling_state("rolling_state_2.0.tar.gz", b"state 2")
+
+    rolling_state_names = [
+        f.name
+        for f in do_cached_client.client.drive_service._backing_store.files.values()
+        if f.name.startswith("rolling_state_")
+    ]
+    assert rolling_state_names == ["rolling_state_1.0.tar.gz"]
+    assert store.get_rolling_state() == b"state 2"
+
+
+def test_checkpoint_read_does_not_search_folder_again(pair, monkeypatch):
+    do_cached_client, _ = pair
+    store = DriveOwnerStoreConnection(do_cached_client)
+    store.put_checkpoint("checkpoint_1.0.tar.gz", b"full")
+    calls = _count_drive_calls(monkeypatch)
+
+    assert store.latest_checkpoint() == b"full"
+
+    # One list of the checkpoint files; the folder id comes from the cache.
+    assert calls["list"] == 1
+
+
 def test_owner_store_files_carry_the_syft_tag(pair):
     do_cached_client, _ = pair
     store = DriveOwnerStoreConnection(do_cached_client)

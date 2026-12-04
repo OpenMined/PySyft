@@ -6,36 +6,20 @@ the file was shared. The changes feed showed the same share within seconds.
 """
 
 import warnings
-from dataclasses import dataclass
 
-from syft.sync.connections.drive.gdrive_client import (
-    GOOGLE_FOLDER_MIME_TYPE,
-    GDriveClient,
-)
+from syft.sync.connections.drive.drive_cache import DriveFileMetadata
+from syft.sync.connections.drive.gdrive_client import GDriveClient
 from syft.sync.connections.drive.gdrive_retry import execute_with_retries
-from syft.sync.utils.syftbox_utils import lowercase_email
 
 CHANGES_PAGE_SIZE = 1000
 CHANGE_FIELDS = (
     "nextPageToken, newStartPageToken, changes(fileId, removed, "
-    "file(name, mimeType, trashed, owners(emailAddress)))"
+    "file(name, mimeType, trashed, owners(emailAddress), parents))"
 )
 LATE_BOOKMARK_WARNING = (
     "The Drive changes feed took its bookmark only now, so files that peers "
     "shared before now are found only by search, which can take minutes."
 )
-
-
-@dataclass(frozen=True)
-class DriveFileMetadata:
-    """A folder or file as Drive's changes feed shows it. A removed one (deleted,
-    trashed or no longer shared with me) has only its id."""
-
-    file_id: str
-    removed: bool
-    name: str | None = None
-    owner_email: str | None = None
-    is_folder: bool = False
 
 
 class DriveChangesFeedAPI:
@@ -89,19 +73,4 @@ def _drive_file_metadata(entry: dict) -> DriveFileMetadata:
     file = entry.get("file")
     if entry.get("removed") or file is None or file.get("trashed"):
         return DriveFileMetadata(file_id=entry["fileId"], removed=True)
-    return DriveFileMetadata(
-        file_id=entry["fileId"],
-        removed=False,
-        name=file["name"],
-        owner_email=single_owner_email(file),
-        is_folder=file.get("mimeType") == GOOGLE_FOLDER_MIME_TYPE,
-    )
-
-
-def single_owner_email(file_metadata: dict) -> str | None:
-    """The email of the one owner of a file, in lowercase, or None when it has
-    none or several."""
-    owners = file_metadata.get("owners", [])
-    if len(owners) != 1 or "emailAddress" not in owners[0]:
-        return None
-    return lowercase_email(owners[0]["emailAddress"])
+    return DriveFileMetadata.from_drive_file({**file, "id": entry["fileId"]})

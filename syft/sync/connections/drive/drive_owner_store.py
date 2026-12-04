@@ -4,6 +4,8 @@ The event log is the personal folder /SyftBox/{version}#{email}. Checkpoints
 and the rolling state have folders of their own under /SyftBox.
 """
 
+from typing import cast
+
 from syft.sync.checkpoints.checkpoint import (
     CHECKPOINT_FILENAME_PREFIX,
     INCREMENTAL_CHECKPOINT_PREFIX,
@@ -17,6 +19,10 @@ from syft.sync.checkpoints.rolling_state import (
 from syft.sync.connections.drive.gdrive_client import (
     SYFT_FILE_PROPERTY_KEY,
     SYFT_FILE_PROPERTY_VALUE,
+)
+from syft.sync.connections.drive.drive_cache import (
+    DriveFileFilter,
+    DriveFileMetadata,
 )
 from syft.sync.connections.drive.drive_cached_client import (
     SYFTBOX_FOLDER,
@@ -33,6 +39,32 @@ from syft.sync.connections.drive.gdrive_utils import (
 from syft.sync.events.file_change_event import FileChangeEventsMessageFileName
 from syft.sync.connections.protocols import OwnerStoreConnection
 from syft.version import SYFT_VERSION
+
+ROLLING_STATE_FOLDER_SUFFIX = "-rolling-state"
+CHECKPOINTS_FOLDER_SUFFIX = "-checkpoints"
+
+
+def _rolling_state_files_filter(folder_id: str) -> DriveFileFilter:
+    """The rolling state files in the rolling state folder ``folder_id``."""
+    return DriveFileFilter(
+        name_contains=(ROLLING_STATE_FILENAME_PREFIX,),
+        parent_id=folder_id,
+        is_folder=False,
+    )
+
+
+def _latest_rolling_state_file(
+    files: list[DriveFileMetadata],
+) -> DriveFileMetadata | None:
+    """The file with the latest rolling state timestamp in its name, or None
+    when no name holds one."""
+    timestamped_files = [
+        (RollingStateV1.filename_to_timestamp(cast(str, f.name)), f) for f in files
+    ]
+    valid_files = [(ts, f) for ts, f in timestamped_files if ts is not None]
+    if not valid_files:
+        return None
+    return max(valid_files, key=lambda pair: pair[0])[1]
 
 
 def _filter_valid_file_metadatas(
@@ -56,28 +88,13 @@ class DriveOwnerStoreConnection(OwnerStoreConnection):
 
     def __init__(self, cached_client: DriveCachedClient):
         self._cached_client = cached_client
-        # Rolling state caches for single-API-call optimization
-        self._rolling_state_folder_id: str | None = None
-        self._rolling_state_file_id: str | None = None
-        # fname -> gdrive id
-        self.personal_syftbox_event_id_cache: dict[str, str] = {}
 
     def clone_for_thread(self) -> "DriveOwnerStoreConnection":
-        """A store over a new Drive client, for use from another thread, with
-        this store's caches."""
-        clone = DriveOwnerStoreConnection(self._cached_client.clone_for_thread())
-        clone._rolling_state_folder_id = self._rolling_state_folder_id
-        clone._rolling_state_file_id = self._rolling_state_file_id
-        clone.personal_syftbox_event_id_cache = dict(
-            self.personal_syftbox_event_id_cache
-        )
-        return clone
+        """A store over a new Drive client, for use from another thread."""
+        return DriveOwnerStoreConnection(self._cached_client.clone_for_thread())
 
     def reset_caches(self) -> None:
         self._cached_client.reset_caches()
-        self._rolling_state_folder_id = None
-        self._rolling_state_file_id = None
-        self.personal_syftbox_event_id_cache.clear()
 
     def append_event(self, name: str, data: bytes) -> str:
         """Write raw bytes to /SyftBox/myemail."""
@@ -91,9 +108,7 @@ class DriveOwnerStoreConnection(OwnerStoreConnection):
         file_payload, _ = self._cached_client.client.create_file_payload(data)
 
         res = self._cached_client.client.create_syft_file(file_metadata, file_payload)
-        gdrive_id = res.get("id")
-        self.personal_syftbox_event_id_cache[name] = gdrive_id
-        return gdrive_id
+        return res.get("id")
 
     def fetch(self, handle: str) -> bytes:
         """Download raw bytes by file ID."""
@@ -161,16 +176,13 @@ class DriveOwnerStoreConnection(OwnerStoreConnection):
 
     def _get_checkpoints_folder_name(self) -> str:
         """Get the checkpoints folder name: {email}-{version}-checkpoints"""
-        return f"{self._cached_client.email}-{SYFT_VERSION}-checkpoints"
+        return f"{self._cached_client.email}-{SYFT_VERSION}{CHECKPOINTS_FOLDER_SUFFIX}"
 
     def _get_checkpoints_folder_id(self) -> str | None:
-        """Find the checkpoints folder ID from Google Drive."""
-        folders = self._cached_client.client.find_folders(
-            name_contains=[f"{self._cached_client.email}-", "-checkpoints"],
-            parent_id=self._cached_client.get_syftbox_folder_id(),
-        )
-        return self._cached_client.find_or_adopt_versioned_folder(
-            folders, current_name=self._get_checkpoints_folder_name()
+        """The id of the checkpoints folder, or None if there is none yet."""
+        return self._cached_client.find_versioned_folder_id(
+            name_contains=(f"{self._cached_client.email}-", CHECKPOINTS_FOLDER_SUFFIX),
+            current_version_folder_name=self._get_checkpoints_folder_name(),
         )
 
     def _get_or_create_checkpoints_folder_id(self) -> str:
@@ -178,10 +190,10 @@ class DriveOwnerStoreConnection(OwnerStoreConnection):
         folder_id = self._get_checkpoints_folder_id()
         if folder_id is not None:
             return folder_id
-        # Create the folder
-        folder_name = self._get_checkpoints_folder_name()
-        syftbox_folder_id = self._cached_client.get_syftbox_folder_id()
-        return self._cached_client.client.create_folder(folder_name, syftbox_folder_id)
+        return self._cached_client.create_folder(
+            self._get_checkpoints_folder_name(),
+            self._cached_client.get_syftbox_folder_id(),
+        )
 
     def put_checkpoint(self, name: str, data: bytes) -> str:
         """Upload raw checkpoint bytes to Google Drive.
@@ -388,151 +400,94 @@ class DriveOwnerStoreConnection(OwnerStoreConnection):
 
     def _get_rolling_state_folder_name(self) -> str:
         """Get the rolling state folder name: {email}-{version}-rolling-state"""
-        return f"{self._cached_client.email}-{SYFT_VERSION}-rolling-state"
-
-    def _get_rolling_state_folder_id(self, use_cache: bool = True) -> str | None:
-        """
-        Find the rolling state folder ID from Google Drive.
-
-        Args:
-            use_cache: If True, return cached value if available.
-        """
-        if use_cache and self._rolling_state_folder_id is not None:
-            return self._rolling_state_folder_id
-
-        folders = self._cached_client.client.find_folders(
-            name_contains=[f"{self._cached_client.email}-", "-rolling-state"],
-            parent_id=self._cached_client.get_syftbox_folder_id(),
+        return (
+            f"{self._cached_client.email}-{SYFT_VERSION}{ROLLING_STATE_FOLDER_SUFFIX}"
         )
-        folder_id = self._cached_client.find_or_adopt_versioned_folder(
-            folders, current_name=self._get_rolling_state_folder_name()
+
+    def _get_rolling_state_folder_id(self) -> str | None:
+        """The id of the rolling state folder, or None if there is none yet."""
+        return self._cached_client.find_versioned_folder_id(
+            name_contains=(
+                f"{self._cached_client.email}-",
+                ROLLING_STATE_FOLDER_SUFFIX,
+            ),
+            current_version_folder_name=self._get_rolling_state_folder_name(),
         )
-        if folder_id is not None:
-            self._rolling_state_folder_id = folder_id
-        return folder_id
 
     def _get_or_create_rolling_state_folder_id(self) -> str:
         """Get or create the rolling state folder."""
         folder_id = self._get_rolling_state_folder_id()
         if folder_id is not None:
             return folder_id
-        # Create the folder
-        folder_name = self._get_rolling_state_folder_name()
-        syftbox_folder_id = self._cached_client.get_syftbox_folder_id()
-        folder_id = self._cached_client.client.create_folder(
-            folder_name, syftbox_folder_id
+        return self._cached_client.create_folder(
+            self._get_rolling_state_folder_name(),
+            self._cached_client.get_syftbox_folder_id(),
         )
-        self._rolling_state_folder_id = folder_id
-        return folder_id
 
     def put_rolling_state(self, name: str, data: bytes) -> str:
         """Upload raw rolling state bytes to Google Drive.
 
-        Optimized to use update() if file ID is cached.
+        Replaces the content of the latest rolling state file that the Drive
+        client cached, in one Drive call. Without one, creates the file ``name``.
         """
         payload, _ = self._cached_client.client.create_file_payload(data)
-
-        # Try to update existing file if we have a cached ID
-        if self._rolling_state_file_id is not None:
+        folder_id = self._get_or_create_rolling_state_folder_id()
+        cached_files = self._cached_client.cache.find(
+            _rolling_state_files_filter(folder_id)
+        )
+        latest_file = _latest_rolling_state_file(cached_files)
+        if latest_file is not None:
             try:
                 execute_with_retries(
                     self._cached_client.client.drive_service.files().update(
-                        fileId=self._rolling_state_file_id,
-                        media_body=payload,
+                        fileId=latest_file.file_id, media_body=payload
                     )
                 )
-                return self._rolling_state_file_id
+                return latest_file.file_id
             except Exception as e:
-                # The cached file is gone or unreachable. Clear the cache and
-                # write a new file below.
+                # The cached file is gone or unreachable. Forget it and write a
+                # new file below.
                 print(
                     f"Warning: could not update rolling state "
-                    f"{self._rolling_state_file_id}, writing a new file: {e}"
+                    f"{latest_file.file_id}, writing a new file: {e}"
                 )
-                self._rolling_state_file_id = None
-
-        folder_id = self._get_or_create_rolling_state_folder_id()
-
-        file_metadata = {
-            "name": name,
-            "parents": [folder_id],
-        }
-
-        result = self._cached_client.client.create_syft_file(file_metadata, payload)
-        file_id = result.get("id")
-        self._rolling_state_file_id = file_id
-        return file_id
+                self._cached_client.cache.remove([latest_file.file_id])
+        return self._cached_client.create_file(name, folder_id, payload)
 
     @raise_unavailable("Could not read the rolling state from Drive.")
     def get_rolling_state(self) -> bytes | None:
         """Download the latest rolling state as raw bytes, or None.
 
-        Also populates the folder and file ID caches for subsequent uploads.
+        The Drive client caches the files it lists, so the next
+        ``put_rolling_state`` replaces the latest one.
         """
         folder_id = self._get_rolling_state_folder_id()
         if folder_id is None:
             return None
-
-        query = (
-            f"'{folder_id}' in parents and trashed=false "
-            f"and name contains '{ROLLING_STATE_FILENAME_PREFIX}'"
+        rolling_state_files = self._cached_client.search_files(
+            _rolling_state_files_filter(folder_id).as_drive_query()
         )
-        results = execute_with_retries(
-            self._cached_client.client.drive_service.files().list(
-                q=query, fields="files(id, name)"
-            )
-        )
-        items = results.get("files", [])
-
-        if not items:
-            return None
-
-        latest_file = None
-        latest_timestamp = -1.0
-        for item in items:
-            timestamp = RollingStateV1.filename_to_timestamp(item["name"])
-            if timestamp is not None and timestamp > latest_timestamp:
-                latest_timestamp = timestamp
-                latest_file = item
-
+        latest_file = _latest_rolling_state_file(rolling_state_files)
         if latest_file is None:
             return None
-
-        data = self._cached_client.client.download_file(latest_file["id"])
-        self._rolling_state_file_id = latest_file["id"]
-        return data
+        return self._cached_client.client.download_file(latest_file.file_id)
 
     def delete_rolling_state(self) -> None:
-        """Delete all existing rolling state files and clear cache."""
-        # Clear the file ID cache
-        self._rolling_state_file_id = None
-
+        """Delete all existing rolling state files, from Drive and the cache."""
         folder_id = self._get_rolling_state_folder_id()
         if folder_id is None:
             return
-
-        # List all rolling state files
-        query = (
-            f"'{folder_id}' in parents and trashed=false "
-            f"and name contains '{ROLLING_STATE_FILENAME_PREFIX}'"
+        rolling_state_files = self._cached_client.search_files(
+            _rolling_state_files_filter(folder_id).as_drive_query()
         )
-        results = execute_with_retries(
-            self._cached_client.client.drive_service.files().list(
-                q=query, fields="files(id, name)"
-            )
-        )
-        items = results.get("files", [])
-
-        # Delete each rolling state file
-        for item in items:
+        for rolling_state_file in rolling_state_files:
             try:
-                execute_with_retries(
-                    self._cached_client.client.drive_service.files().delete(
-                        fileId=item["id"]
-                    )
-                )
+                self._cached_client.delete_file(rolling_state_file.file_id)
             except Exception as e:
-                print(f"Warning: Failed to delete rolling state {item['name']}: {e}")
+                print(
+                    f"Warning: Failed to delete rolling state "
+                    f"{rolling_state_file.name}: {e}"
+                )
 
     # -- the whole account -----------------------------------------------------
 
@@ -541,7 +496,7 @@ class DriveOwnerStoreConnection(OwnerStoreConnection):
         of My Drive when they lost their folder."""
         file_ids = set(self.gather_all_file_and_folder_ids())
         file_ids |= set(self.find_orphaned_syft_files())
-        self._cached_client.client.delete_multiple_files_by_ids(list(file_ids))
+        self._cached_client.delete_files(list(file_ids))
         return len(file_ids)
 
     def gather_all_file_and_folder_ids(self) -> list[str]:

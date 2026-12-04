@@ -6,14 +6,14 @@ A collection folder is named ``{prefix}{variant}_{tag}_{content_hash}``.
 import re
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, cast
 
 from pydantic import BaseModel
 
 from syft.sync.connections.base_connection import FileCollection
 from syft.sync.connections.drive.gdrive_client import GOOGLE_FOLDER_MIME_TYPE
+from syft.sync.connections.drive.drive_cache import DriveFileFilter
 from syft.sync.connections.drive.drive_cached_client import DriveCachedClient
-from syft.sync.connections.drive.drive_changes_feed import single_owner_email
 from syft.sync.connections.drive.gdrive_retry import execute_with_retries
 from syft.sync.connections.protocols import CollectionsConnection
 
@@ -91,45 +91,24 @@ class DriveCollectionsConnection(CollectionsConnection):
 
     def __init__(self, cached_client: DriveCachedClient):
         self._cached_client = cached_client
-        # folder name -> id of my collection folder
-        self.collection_folder_id_cache: dict[str, str] = {}
 
     def clone_for_thread(self) -> "DriveCollectionsConnection":
-        """Collections over a new Drive client, for use from another thread,
-        with these caches."""
-        clone = DriveCollectionsConnection(self._cached_client.clone_for_thread())
-        clone.collection_folder_id_cache = dict(self.collection_folder_id_cache)
-        return clone
+        """Collections over a new Drive client, for use from another thread."""
+        return DriveCollectionsConnection(self._cached_client.clone_for_thread())
 
     def reset_caches(self) -> None:
         self._cached_client.reset_caches()
-        self.collection_folder_id_cache.clear()
 
     def create(self, prefix: str, tag: str, content_hash: str, owner_email: str) -> str:
         """Create /SyftBox/{prefix}_{tag}_{hash} folder."""
         folder_name = CollectionFolder(
             prefix=prefix, tag=tag, content_hash=content_hash
         ).folder_name
-
-        # Check cache
-        if folder_name in self.collection_folder_id_cache:
-            return self.collection_folder_id_cache[folder_name]
-
-        syftbox_folder_id = self._cached_client.get_syftbox_folder_id()
-
-        # Check if exists
-        folder_id = self._cached_client.client.find_folder_by_name(
-            folder_name, parent_id=syftbox_folder_id
-        )
-        if folder_id:
-            self.collection_folder_id_cache[folder_name] = folder_id
-            return folder_id
-
-        # Create new folder
-        folder_id = self._cached_client.client.create_folder(
-            folder_name, syftbox_folder_id
-        )
-        self.collection_folder_id_cache[folder_name] = folder_id
+        folder_id = self._find_own_collection_folder_id(folder_name)
+        if folder_id is None:
+            folder_id = self._cached_client.create_folder(
+                folder_name, self._cached_client.get_syftbox_folder_id()
+            )
         return folder_id
 
     def mark_shared_with_any(self, prefix: str, tag: str, content_hash: str) -> None:
@@ -159,10 +138,9 @@ class DriveCollectionsConnection(CollectionsConnection):
 
         for file_path, content in files.items():
             file_payload, _ = self._cached_client.client.create_file_payload(content)
-            file_name = Path(file_path).name
-
-            file_metadata = {"name": file_name, "parents": [folder_id]}
-            self._cached_client.client.create_syft_file(file_metadata, file_payload)
+            self._cached_client.create_file(
+                Path(file_path).name, folder_id, file_payload
+            )
 
     def list_mine(self, prefix: str) -> list[str]:
         """List collections created by DO (owned by me). Returns list of tags.
@@ -222,22 +200,10 @@ class DriveCollectionsConnection(CollectionsConnection):
         collections = self.list_mine_with_permissions(prefix)
         for c in collections:
             if c.tag == tag:
-                self._cached_client.client.delete_file_by_id(c.folder_id)
-                folder_name = CollectionFolder(
-                    prefix=prefix,
-                    tag=c.tag,
-                    content_hash=c.content_hash,
-                    variant=c.variant,
-                ).folder_name
-                self.collection_folder_id_cache.pop(folder_name, None)
+                self._cached_client.delete_file(c.folder_id)
 
     def delete_by_handle(self, handle: str) -> None:
-        self._cached_client.client.delete_file_by_id(handle)
-        self.collection_folder_id_cache = {
-            name: folder_id
-            for name, folder_id in self.collection_folder_id_cache.items()
-            if folder_id != handle
-        }
+        self._cached_client.delete_file(handle)
 
     def list_shared_with_me(self, prefix: str) -> list[dict]:
         """List collections shared with DS (not owned by me), one per layout.
@@ -263,41 +229,25 @@ class DriveCollectionsConnection(CollectionsConnection):
 
     def _shared_collection_folders(self, prefix: str) -> list[tuple[str, str]]:
         """(owner email, name) of each folder that peers shared with me and whose
-        name starts with ``prefix``, once each.
-
-        The changes feed shows a folder within seconds of the share. The Drive
-        search also finds the folders shared before this client started.
-        """
-        feed_folders = [
-            (folder.owner_email, folder.name)
-            for folder in self._cached_client.peer_folders_from_feed()
-            if folder.name.startswith(prefix)
-        ]
-        query = (
-            f"{collection_name_query(prefix)} and not 'me' in owners "
-            f"and trashed=false and mimeType='{GOOGLE_FOLDER_MIME_TYPE}'"
+        name starts with ``prefix``, once each."""
+        # Drive matches only "name contains", so keep the names that start
+        # with the prefix.
+        peer_folders = self._cached_client.list_peer_folders((prefix,))
+        return list(
+            dict.fromkeys(
+                (cast(str, f.owner_email), cast(str, f.name))
+                for f in peer_folders
+                if cast(str, f.name).startswith(prefix)
+            )
         )
-        searched_folders = []
-        for folder in self._cached_client.client.list_all_files(
-            query, fields="name, owners"
-        ):
-            owner_email = single_owner_email(folder)
-            if owner_email is not None:
-                searched_folders.append((owner_email, folder["name"]))
-        return list(dict.fromkeys(feed_folders + searched_folders))
 
     def download(
         self, prefix: str, tag: str, content_hash: str, owner_email: str
     ) -> dict[str, bytes]:
         """Download all files from a collection."""
-        folder_name = CollectionFolder(
-            prefix=prefix, tag=tag, content_hash=content_hash
-        ).folder_name
-        folder_id = self._cached_client.find_peer_folder_id(owner_email, folder_name)
-
-        if not folder_id:
-            raise ValueError(f"Collection {tag} with hash {content_hash} not found")
-
+        folder_id = self._shared_collection_folder_id(
+            prefix, tag, content_hash, owner_email
+        )
         file_metadatas = self._cached_client.get_file_metadatas_from_folder(folder_id)
         files = {}
         for file_meta in file_metadatas:
@@ -311,14 +261,9 @@ class DriveCollectionsConnection(CollectionsConnection):
         self, prefix: str, tag: str, content_hash: str, owner_email: str
     ) -> List[Dict]:
         """Get file metadata from a collection without downloading."""
-        folder_name = CollectionFolder(
-            prefix=prefix, tag=tag, content_hash=content_hash
-        ).folder_name
-        folder_id = self._cached_client.find_peer_folder_id(owner_email, folder_name)
-
-        if not folder_id:
-            raise ValueError(f"Collection {tag} with hash {content_hash} not found")
-
+        folder_id = self._shared_collection_folder_id(
+            prefix, tag, content_hash, owner_email
+        )
         file_metadatas = self._cached_client.get_file_metadatas_from_folder(folder_id)
         return [{"file_id": f["id"], "file_name": f["name"]} for f in file_metadatas]
 
@@ -326,25 +271,48 @@ class DriveCollectionsConnection(CollectionsConnection):
         """Download a single file from a collection."""
         return self._cached_client.client.download_file(handle)
 
-    def _get_collection_folder_id(
-        self, prefix: str, tag: str, content_hash: str
+    def _shared_collection_folder_id(
+        self, prefix: str, tag: str, content_hash: str, owner_email: str
     ) -> str:
-        """Get folder ID for a collection, with caching."""
+        """The id of the collection folder that ``owner_email`` shared with me.
+
+        Raises:
+            ValueError: when there is none.
+        """
         folder_name = CollectionFolder(
             prefix=prefix, tag=tag, content_hash=content_hash
         ).folder_name
-        if folder_name in self.collection_folder_id_cache:
-            return self.collection_folder_id_cache[folder_name]
-
-        syftbox_folder_id = self._cached_client.get_syftbox_folder_id()
-        folder_id = self._cached_client.client.find_folder_by_name(
-            folder_name, parent_id=syftbox_folder_id
+        folder_filter = DriveFileFilter(
+            name=folder_name, owner_email=owner_email, is_folder=True
         )
+        folder_id = self._cached_client.find_file_id(folder_filter)
+        if folder_id is None:
+            raise ValueError(f"Collection {tag} with hash {content_hash} not found")
+        return folder_id
 
-        if not folder_id:
+    def _get_collection_folder_id(
+        self, prefix: str, tag: str, content_hash: str
+    ) -> str:
+        """The id of my collection folder.
+
+        Raises:
+            ValueError: when there is none.
+        """
+        folder_name = CollectionFolder(
+            prefix=prefix, tag=tag, content_hash=content_hash
+        ).folder_name
+        folder_id = self._find_own_collection_folder_id(folder_name)
+        if folder_id is None:
             raise ValueError(
                 f"Collection folder {tag} with hash {content_hash} not found"
             )
-
-        self.collection_folder_id_cache[folder_name] = folder_id
         return folder_id
+
+    def _find_own_collection_folder_id(self, folder_name: str) -> str | None:
+        """The id of my collection folder ``folder_name`` in /SyftBox, or None."""
+        folder_filter = DriveFileFilter(
+            name=folder_name,
+            parent_id=self._cached_client.get_syftbox_folder_id(),
+            is_folder=True,
+        )
+        return self._cached_client.find_file_id(folder_filter)
