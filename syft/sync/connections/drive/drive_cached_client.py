@@ -530,6 +530,7 @@ class DriveCachedClient:
             return None
 
         folder_id, name = older[-1]
+        # Only private folders are renamed, never P2P folders: peers find those by name.
         self.rename_folder(folder_id, current_version_folder_name)
         print(
             "Adopted the folder of an earlier version: "
