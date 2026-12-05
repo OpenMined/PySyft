@@ -11,6 +11,9 @@ rates PRs against the same guidelines.
 @dev-guidelines/guidelines.md
 @dev-guidelines/language.md
 
+Before you commit, check every new or changed name and line in the diff against the low-level
+section of `guidelines.md`, and fix what breaks it. Ruff and the tests do not check this.
+
 If keeping an import at the top of a file causes a hard circular import, ask the user whether to
 resolve it now or later.
 
@@ -68,6 +71,13 @@ roles: two DOs, for example one with a private benchmark and one with a private 
 writes the analysis that brings their data together. The enclave runs the job, not a DO, and only
 once every DO has approved it, so no party sees another party's data. The code is in
 `packages/syft-enclave`; start with its `docs/flow.md`.
+
+### State on disk
+
+Unless `persist_watcher_state` is off, a DS saves the state it needs after a restart, such as its
+checkpoints and rolling states, to its Drive and to local disk, and restores it from Drive, or from
+local disk when Drive has none or cannot be reached. Keep state that can grow large on disk, not in
+memory: the goal is that every message sent and received is stored only on disk.
 
 ### Workspace packages
 

@@ -41,10 +41,12 @@ def _event(
 
 
 def _cache() -> DataSiteWatcherCache:
-    return DataSiteWatcherCache.from_config(
+    cache = DataSiteWatcherCache.from_config(
         DataSiteWatcherCacheConfig(email=VICTIM, use_in_memory_cache=True),
         router_with_mock_connection(VICTIM),
     )
+    cache.init_peer_states([PEER])
+    return cache
 
 
 def _has(cache: DataSiteWatcherCache, path: str) -> bool:
@@ -101,15 +103,15 @@ def test_deletion_aimed_at_victim_datasite_is_dropped():
     assert _has(cache, f"{VICTIM}/keep.txt")
 
 
-def test_email_comparison_ignores_case():
+def test_event_with_uppercase_email_lands_in_lowercase_folder():
     cache = _cache()
     cache.apply_event_message(
         FileChangeEventsMessage(events=[_event(PEER.upper(), "file.txt")]), PEER
     )
-    assert _has(cache, f"{PEER.upper()}/file.txt")
+    assert _has(cache, f"{PEER}/file.txt")
 
 
-def test_saved_message_holds_only_accepted_events():
+def test_saved_state_holds_only_accepted_events():
     cache = _cache()
     forged = _event(VICTIM, "syft.pub.yaml")
     legitimate = _event(PEER, "data/file.txt")
@@ -117,28 +119,34 @@ def test_saved_message_holds_only_accepted_events():
 
     cache.apply_event_message(message, PEER)
 
-    assert [e.id for e in cache.get_cached_events()] == [legitimate.id]
-    saved = cache.events_connection.get_latest()
-    assert saved.message_filepath == message.message_filepath
+    saved_events = cache.rolling_state_per_peer[PEER].events
+    assert [e.id for e in saved_events] == [legitimate.id]
 
 
-def test_dropped_event_is_not_restored_after_restart(tmp_path):
-    """On start, the watcher rebuilds its state from saved messages, with no sender to check."""
-    config = DataSiteWatcherCacheConfig(
-        email=VICTIM, use_in_memory_cache=False, syftbox_folder=tmp_path / "SyftBox"
+def test_dropped_event_is_not_restored_after_restart():
+    """Over the mock Drive: on start, the DS restores its saved state, which
+    holds only the accepted events."""
+    ds, do = SyftboxManager.pair_with_mock_drive_service_connection(
+        use_in_memory_cache=False
     )
-    forged = _event(VICTIM, "syft.pub.yaml")
-    legitimate = _event(PEER, "data/file.txt")
-    router = router_with_mock_connection(VICTIM)
-    DataSiteWatcherCache.from_config(config, router).apply_event_message(
-        FileChangeEventsMessage(events=[forged, legitimate]), PEER
+    forged = _event(ds.email, "syft.pub.yaml")
+    legitimate = _event(do.email, "data/file.txt")
+    do._connection_router.owner_write_event_messages_to_outbox(
+        ds.email, FileChangeEventsMessage(events=[forged, legitimate])
     )
+    ds.sync()
 
-    restarted = DataSiteWatcherCache.from_config(config, router)
+    restarted_manager = ds._copy()
+    restarted_manager.load_peers()
+    restarted_syncer = restarted_manager.datasite_watcher_syncer
+    assert restarted_syncer is not None
+    restarted = restarted_syncer.datasite_watcher_cache
 
-    assert Path(f"{VICTIM}/syft.pub.yaml") not in restarted.file_hashes
-    assert set(restarted.last_msg_id_per_peer) == {PEER}
-    assert restarted.file_hashes[Path(f"{PEER}/data/file.txt")] == legitimate.new_hash
+    assert Path(f"{ds.email}/syft.pub.yaml") not in restarted.file_hashes
+    assert restarted.rolling_state_per_peer[do.email].received_msg_ids
+    assert (
+        restarted.file_hashes[Path(f"{do.email}/data/file.txt")] == legitimate.new_hash
+    )
 
 
 def test_forged_outbox_message_cannot_rewrite_ds_root_permissions():

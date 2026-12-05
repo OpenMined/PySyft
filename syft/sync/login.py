@@ -8,7 +8,7 @@ from syft.sync.utils.print_utils import (
     print_client_connected,
     print_client_connecting,
 )
-from syft.sync.utils.syftbox_utils import get_email_colab
+from syft.sync.utils.syftbox_utils import get_email_colab, lowercase_email
 from syft.sync.config.config import settings
 from syft.sync.login_utils import handle_potential_version_mismatches_on_login
 
@@ -16,7 +16,7 @@ from syft.sync.login_utils import handle_potential_version_mismatches_on_login
 def _verify_token_matches_email(client: SyftboxManager) -> None:
     """Raise if the email login was called with doesn't match the token's account."""
     actual = client._connection_router.get_authenticated_email()
-    if actual.lower() != client.email.lower():
+    if lowercase_email(actual) != client.email:
         raise ValueError(
             f"Token/email mismatch: login was called with email={client.email!r} "
             f"but the provided token authenticates as {actual!r}. "
@@ -91,7 +91,7 @@ def _resolve_login_params(
     else:
         raise ValueError(f"Environment {env} not supported")
 
-    return email, token_path
+    return lowercase_email(email), token_path
 
 
 def _import_key_file(
