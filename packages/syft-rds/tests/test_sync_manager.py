@@ -1294,9 +1294,11 @@ def test_in_memory_connection_load_state():
         == 5
     )
 
-    # verify events in DS cache
-    loaded_events_ds = ds_manager2.sync_engine.datasite_watcher_syncer.datasite_watcher_cache.get_cached_events()
-    assert len(loaded_events_ds) == 2
+    # verify the DS restored the events it received
+    watcher_cache_ds = (
+        ds_manager2.sync_engine.datasite_watcher_syncer.datasite_watcher_cache
+    )
+    assert len(watcher_cache_ds.rolling_state_per_peer[do_manager2.email].events) == 2
 
     # Verify datasets were loaded
     loaded_datasets = do_manager2.datasets.get_all()

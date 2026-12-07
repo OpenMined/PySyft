@@ -1,13 +1,14 @@
 """A watcher deletes what it received from a peer that reset its SyftBox.
 
-It deletes the peer's files and saved messages, and forgets which messages of
-the peer it received, so the next sync lists the peer's whole outbox again.
+It deletes the peer's files and the state it saved of the peer, locally and on
+the DS's Drive, so the next sync lists the peer's whole outbox again.
 """
 
 import time
 import uuid
 from pathlib import Path
 
+from syft.sync.connections.connection_router import ConnectionRouter
 from syft.sync.events.file_change_event import (
     FileChangeEvent,
     FileChangeEventsMessage,
@@ -25,18 +26,25 @@ OTHER_PEER = "other@example.com"
 OLD_JOB = "app_data/job/old.job"
 
 
-def _cache(syftbox_folder: Path | None = None) -> DataSiteWatcherCache:
-    """A watcher cache on disk in ``syftbox_folder``, or in memory without one."""
+def _cache(
+    syftbox_folder: Path | None = None, router: ConnectionRouter | None = None
+) -> DataSiteWatcherCache:
+    """A watcher cache on disk in ``syftbox_folder``, or in memory without one,
+    on the mock Drive of ``router``, or a new one."""
     config = DataSiteWatcherCacheConfig(
         email=ME,
         use_in_memory_cache=syftbox_folder is None,
         syftbox_folder=syftbox_folder,
     )
-    return DataSiteWatcherCache.from_config(config, router_with_mock_connection(ME))
+    return DataSiteWatcherCache.from_config(
+        config, router or router_with_mock_connection(ME)
+    )
 
 
-def _receive(cache: DataSiteWatcherCache, peer_email: str, path: str) -> str:
-    """Apply a message from ``peer_email`` as sync_down does, and return its msg_id."""
+def _receive(cache: DataSiteWatcherCache, peer_email: str, path: str) -> None:
+    """Apply a message from ``peer_email`` and save the state, as sync_down does."""
+    if not cache.has_peer_state(peer_email):
+        cache.init_peer_states([peer_email])
     content = f"{peer_email}:{path}"
     event = FileChangeEvent(
         id=uuid.uuid4(),
@@ -49,16 +57,15 @@ def _receive(cache: DataSiteWatcherCache, peer_email: str, path: str) -> str:
     )
     message = FileChangeEventsMessage(events=[event])
     cache.apply_event_message(message, peer_email)
-    msg_id = message.message_filepath.as_string()
-    cache._record_received(peer_email, msg_id)
-    return msg_id
+    cache._record_received(peer_email, message.message_filepath.as_string())
+    cache._save_checkpoint_state(peer_email)
 
 
 def test_delete_peer_data_keeps_other_peers_data(tmp_path):
     syftbox = tmp_path / "SyftBox_ds"
     cache = _cache(syftbox)
     _receive(cache, RESET_PEER, OLD_JOB)
-    other_peer_msg = _receive(cache, OTHER_PEER, "public/data.csv")
+    _receive(cache, OTHER_PEER, "public/data.csv")
     dataset = syftbox / RESET_PEER / "public/syft_datasets/v0/tag"
     cache.collection_hashes[dataset] = "hash"
 
@@ -66,10 +73,10 @@ def test_delete_peer_data_keeps_other_peers_data(tmp_path):
 
     assert not (syftbox / RESET_PEER / OLD_JOB).exists()
     assert (syftbox / OTHER_PEER / "public/data.csv").exists()
-    assert cache.received_msg_ids_per_peer == {OTHER_PEER: {other_peer_msg}}
-    assert set(cache.last_msg_id_per_peer) == {OTHER_PEER}
+    assert set(cache.rolling_state_per_peer) == {OTHER_PEER}
     assert [Path(path).parts[0] for path in cache.file_hashes] == [OTHER_PEER]
     assert dataset not in cache.collection_hashes
+    assert cache.connection_router.watcher_peers_with_saved_state() == [OTHER_PEER]
 
 
 def test_deleted_peer_data_not_restored_after_restart(tmp_path):
@@ -78,45 +85,12 @@ def test_deleted_peer_data_not_restored_after_restart(tmp_path):
     _receive(cache, RESET_PEER, OLD_JOB)
     cache.delete_peer_data(RESET_PEER)
 
-    restarted = _cache(syftbox)
+    restarted = _cache(syftbox, cache.connection_router)
+    restarted.init_peer_states([RESET_PEER])
 
-    assert restarted.last_msg_id_per_peer == {}
-    assert restarted.received_msg_ids_per_peer == {}
     assert restarted.file_hashes == {}
-
-
-def test_delete_peer_data_forgets_unreadable_messages():
-    # A message that could not be read is received but never saved.
-    cache = _cache()
-    cache._record_received(RESET_PEER, "syfteventsmessagev3_1.0_unreadable.tar.gz")
-
-    cache.delete_peer_data(RESET_PEER)
-
-    assert cache.received_msg_ids_per_peer == {}
-
-
-def test_delete_peer_data_skips_unreadable_saved_message(tmp_path):
-    syftbox = tmp_path / "SyftBox_ds"
-    cache = _cache(syftbox)
-    _receive(cache, RESET_PEER, OLD_JOB)
-    cache.events_connection.write_file("broken.json", "not a message")
-
-    cache.delete_peer_data(RESET_PEER)
-
-    assert cache.events_connection.get_keys() == ["broken.json"]
-
-
-def test_delete_peer_data_keeps_files_filter_protects(tmp_path):
-    syftbox = tmp_path / "SyftBox_ds"
-    cache = _cache(syftbox)
-    _receive(cache, RESET_PEER, "private/data.csv")
-    _receive(cache, RESET_PEER, "public/data.csv")
-    cache.pre_write_filter = lambda path, is_delete: "private" not in path
-
-    cache.delete_peer_data(RESET_PEER)
-
-    assert (syftbox / RESET_PEER / "private/data.csv").exists()
-    assert not (syftbox / RESET_PEER / "public/data.csv").exists()
+    assert restarted.rolling_state_per_peer[RESET_PEER].received_msg_ids == []
+    assert not (syftbox / RESET_PEER / OLD_JOB).exists()
 
 
 def test_in_memory_cache_deletes_peer_data():
@@ -126,5 +100,5 @@ def test_in_memory_cache_deletes_peer_data():
     cache.delete_peer_data(RESET_PEER)
 
     assert cache.file_connection.get_keys() == []
-    assert len(cache.events_connection) == 0
-    assert cache.last_msg_id_per_peer == {}
+    assert cache.local_checkpoint_state_writer.get_keys() == []
+    assert cache.rolling_state_per_peer == {}

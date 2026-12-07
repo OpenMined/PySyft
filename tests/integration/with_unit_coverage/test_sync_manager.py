@@ -27,6 +27,7 @@ import pytest
 from syft.sync.utils.waiting import poll_until
 from syft_bg.api import create_api_from_job
 from syft_bg.approve.handlers.job import ApprovedJobHandler
+from syft.sync.syftbox_manager import TEST_PAIR_POLL_INTERVAL
 from tests.unit.utils import create_tmp_dataset_files, grant_job_inbox_access
 from tests.integration.with_unit_coverage.utils import (
     create_rds_test_pair,
@@ -48,6 +49,9 @@ EMAIL_DO = os.environ.get("AI_AUDIT_EMAIL_DO", "do@test.com")
 
 FILE_DS = os.environ.get("ai_audit_credentials_fname_ds", "token_ds.json")
 EMAIL_DS = os.environ.get("AI_AUDIT_EMAIL_DS", "ds@test.com")
+# The changes feed shows a dataset a peer shared within seconds.
+DATASET_WAIT_TIMEOUT = 30
+DATASET_POLL_INTERVAL = 1
 
 token_path_do = CREDENTIALS_DIR / FILE_DO
 token_path_ds = CREDENTIALS_DIR / FILE_DS
@@ -97,10 +101,11 @@ def test_google_drive_connection_syncing():
 
     manager_ds.sync()
 
-    events = (
-        manager_ds.datasite_watcher_syncer.datasite_watcher_cache.get_cached_events()
-    )
-    assert len(events) > 0
+    watcher_cache = manager_ds.datasite_watcher_syncer.datasite_watcher_cache
+    assert watcher_cache.rolling_state_per_peer[manager_do.email].events
+    # The DS archived what it read, which Drive allows for files the DO owns.
+    router_do = manager_do._connection_router
+    assert router_do.owner_get_outbox_file_metadatas(EMAIL_DS) == []
 
 
 @pytest.mark.flaky(reruns=3, reruns_delay=2)
@@ -183,11 +188,13 @@ def test_datasets():
     assert len(dataset_do.private_files) > 0
     assert len(dataset_do.mock_files) > 0
 
-    ds_manager.sync()
-
+    dataset_ds = ds_manager.wait_until_has_dataset(
+        "my dataset",
+        datasite=do_manager.email,
+        timeout=DATASET_WAIT_TIMEOUT,
+        poll_interval=DATASET_POLL_INTERVAL,
+    )
     assert len(ds_manager.datasets.get_all()) == 1
-
-    dataset_ds = ds_manager.datasets.get("my dataset", datasite=do_manager.email)
     assert dataset_ds.mock_files[0].exists()
 
     mock_content_ds = (dataset_ds.mock_dir / "mock.txt").read_text()
@@ -238,13 +245,13 @@ def test_datasets_shared_with_any():
     do_manager.load_peers()
     do_manager.approve_peer_request(ds_manager.email, peer_must_exist=False)
 
-    # DS should now see the dataset
-    # Google Drive search index takes time to propagate permission changes
-    time.sleep(5)
-    ds_collections = ds_manager.sync_engine._connection_router.watcher_list_collections(
-        DATASET_COLLECTION_PREFIX
+    # DS should now get the dataset
+    ds_manager.wait_until_has_dataset(
+        "any dataset",
+        datasite=do_manager.email,
+        timeout=DATASET_WAIT_TIMEOUT,
+        poll_interval=DATASET_POLL_INTERVAL,
     )
-    assert any(c["tag"] == "any dataset" for c in ds_collections)
 
 
 @pytest.mark.flaky(reruns=3, reruns_delay=2)
@@ -317,6 +324,7 @@ path.write_text(json.dumps(state))
 
 
 @pytest.mark.flaky(reruns=3, reruns_delay=2)
+@pytest.mark.usefixtures("setup_delete_syftboxes")
 def test_api_policies(tmp_path, monkeypatch):
     """Create an api with an input policy, call it, and hit the rate limit."""
     monkeypatch.setattr("syft_bg.approve.api_store.get_syftbg_dir", lambda: tmp_path)
@@ -445,7 +453,7 @@ def test_google_drive_connection_load_state():
         load_peers=False,
     )
 
-    grant_job_inbox_access(manager_do1, EMAIL_DS)
+    grant_job_inbox_access(manager_do1.sync_engine, EMAIL_DS)
 
     # make some changes
     manager_ds1.sync_engine._send_file_change(
@@ -483,11 +491,12 @@ def test_google_drive_connection_load_state():
         load_peers=False,
     )
 
+    # A real account can also hold requests from other accounts.
     manager_do2.load_peers()
-    assert len(manager_do2.peers) == 1
+    assert EMAIL_DS in [p.email for p in manager_do2.peers]
 
     manager_ds2.load_peers()
-    assert len(manager_ds2.peers) == 1
+    assert EMAIL_DO in [p.email for p in manager_ds2.peers]
 
     # sync so we have something in the syftbox and do outbox
     manager_do2.sync()
@@ -509,6 +518,9 @@ def test_google_drive_connection_load_state():
         add_peers=False,
         load_peers=True,
     )
+    # A new login finds the DO's peer info with Drive's search, which can take
+    # 1-2 minutes to show a file that another account shared.
+    manager_ds3.wait_until_peered(EMAIL_DO, poll_interval=TEST_PAIR_POLL_INTERVAL)
 
     manager_do3.sync()
     manager_ds3.sync()
@@ -518,8 +530,10 @@ def test_google_drive_connection_load_state():
     )
     assert len(loaded_events_do) == 2
 
-    loaded_events_ds = manager_ds3.sync_engine.datasite_watcher_syncer.datasite_watcher_cache.get_cached_events()
-    assert len(loaded_events_ds) == 2
+    watcher_cache_ds = (
+        manager_ds3.sync_engine.datasite_watcher_syncer.datasite_watcher_cache
+    )
+    assert len(watcher_cache_ds.rolling_state_per_peer[manager_do3.email].events) == 2
 
     # verify datasets were loaded from GDrive
     loaded_datasets = manager_do3.datasets.get_all()
@@ -531,7 +545,7 @@ def test_google_drive_connection_load_state():
         len(manager_do3.sync_engine.datasite_owner_syncer.any_shared_collections) == 1
     )
     assert (
-        manager_do3.sync_engine.datasite_owner_syncer.any_shared_collections[0][0]
+        manager_do3.sync_engine.datasite_owner_syncer.any_shared_collections[0][1]
         == "load_state_dataset"
     )
 

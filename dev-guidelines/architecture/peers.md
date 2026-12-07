@@ -5,6 +5,11 @@
 3. **DO approves**: `do_manager.approve_peer_request(ds_email)` - Moves peer from `_peer_requests` to `_approved_peers`
 4. **Sync enabled**: Only approved peers can sync files. Unapproved peer messages are ignored.
 
+The DS sends nothing until it has read the DO's policy from the DO's `SYFT_version.json`. Each side
+finds the other's folders, `SYFT_version.json` and key bundle in Drive's changes feed first. The
+feed shows a new share within seconds, while Drive's search took 1-2 minutes on a Workspace account.
+Search stays the fallback, for files shared before the client started.
+
 Peer states: `ACCEPTED`, `REQUESTED_BY_ME`, `REQUESTED_BY_PEER`, `REJECTED`
 
 ## When a peer deletes its SyftBox
@@ -21,8 +26,9 @@ from scratch:
 
 - The client deletes the inbox and outbox folders it made for the peer, and the peer's entry in
   `SYFT_peers.json`.
-- A DS deletes the files and messages it received from the peer, with the results of its jobs. A
-  DO forgets what it sent the peer, so it sends everything again once the peer is approved again.
+- A DS deletes the files it received from the peer, with the results of its jobs, and the state it
+  saved of the peer, locally and on its Drive. A DO forgets what it sent the peer, so it sends
+  everything again once the peer is approved again.
 - The client prints a warning. To connect again, the user runs `add_peer`, which also trusts the
   peer's new key.
 

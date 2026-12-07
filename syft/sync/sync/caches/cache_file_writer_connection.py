@@ -91,6 +91,9 @@ class InMemoryCacheFileConnection(CacheFileConnection[T]):
         path = Path(path)
         return self.sorted_files[path]
 
+    def has_file(self, path: str | Path) -> bool:
+        return Path(path) in self.sorted_files
+
     def delete_file(self, path: str | Path) -> None:
         path = Path(path)
         if path in self.sorted_files:
@@ -174,6 +177,9 @@ class FSFileConnection(CacheFileConnection[T]):
     def read_file(self, path: str) -> T:
         full_path = self._resolve_full_path(path)
         return self._read_file_full_path(full_path)
+
+    def has_file(self, path: str | Path) -> bool:
+        return self._resolve_full_path(path).is_file()
 
     def delete_file(self, path: str | Path) -> None:
         path = Path(path)

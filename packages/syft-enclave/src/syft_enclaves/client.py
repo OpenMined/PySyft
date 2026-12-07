@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
+from syft.sync.utils.syftbox_utils import lowercase_email
 from syft_datasets import Dataset
 from syft_datasets.dataset_manager import SyftDatasetManager
 from syft_job.read_permissions import (
@@ -35,9 +36,6 @@ from syft_enclaves.enclave_job_info import (
     EnclaveJobInfo,
     PartyApprovalStatus,
     enclave_approval_file_name,
-)
-from syft_enclaves.immutability import (
-    make_private_dataset_immutability_filter,
 )
 from syft_enclaves.log_requests import (
     log_request_file_name,
@@ -111,8 +109,9 @@ class SyftEnclaveClient:
         # generic sync engine (a SyftboxManager) as ``rds.sync_engine``.
         self._rds = rds
         # Data owners whose approval gates every job run on this enclave.
-        # Fixed at launch/deploy time; stored in memory.
-        self.data_owners = list(data_owners or [])
+        # Fixed at launch/deploy time; stored in memory, in lowercase like every
+        # email, so they match the approvals of the data owners.
+        self.data_owners = [lowercase_email(email) for email in data_owners or []]
         # When set, every finished job gets a signed receipt in its outputs.
         self.receipts = receipts
 
@@ -147,8 +146,8 @@ class SyftEnclaveClient:
     def reject_peer_request(self, email_or_peer: str | Peer):
         self._rds.reject_peer_request(email_or_peer)
 
-    def validate_peer(self, peer_email: str) -> Peer:
-        return self._rds.validate_peer(peer_email)
+    def validate_peer_ready(self, peer_email: str) -> Peer:
+        return self._rds.validate_peer_ready(peer_email)
 
     def attest_peer(
         self,
@@ -580,9 +579,7 @@ class SyftEnclaveClient:
     def _push_file(self, changed_file: Path) -> None:
         """Push a changed file to the enclave."""
         relative_path = changed_file.relative_to(self._rds.syftbox_folder)
-        self._rds.sync_engine.datasite_watcher_syncer.on_file_change(
-            relative_path, process_now=True
-        )
+        self._rds.sync_engine.datasite_watcher_syncer.on_file_change(relative_path)
 
     def _require_enclave_job(self, job: JobInfo) -> EnclaveJobInfo:
         """Wrap ``job`` like ``self.jobs`` does, and refuse a job of another kind."""
@@ -837,16 +834,9 @@ class SyftEnclaveClient:
         """
         rds = SyftRDSClient.from_config(config, connections)
         rds.job_client = EnclaveJobClient(rds.job_client)
-
-        sync_engine = rds.sync_engine
-        if sync_engine.datasite_watcher_syncer:
-            sync_engine.datasite_watcher_syncer.datasite_watcher_cache.pre_write_filter = make_private_dataset_immutability_filter(
-                sync_engine.syftbox_folder
-            )
         # An enclave starts a new SyftBox at each boot and attestation trusts its
         # key, so the clients skip the handling of deleted SyftBoxes.
-        sync_engine.peer_manager.handles_syftbox_resets = False
-
+        rds.sync_engine.peer_manager.handles_syftbox_resets = False
         return cls(rds, data_owners=data_owners)
 
     @classmethod
@@ -856,6 +846,7 @@ class SyftEnclaveClient:
         token_path: Path | str | None = None,
         data_owners: list[str] | None = None,
         persist_owner_state: bool = False,
+        persist_watcher_state: bool = False,
     ) -> "SyftEnclaveClient":
         """Build an enclave client backed by a real Google Drive connection.
 
@@ -865,10 +856,14 @@ class SyftEnclaveClient:
             email: The enclave datasite's email address.
             token_path: Path to a pre-authorized Google Drive OAuth token.
             data_owners: Emails whose approval gates every job on this enclave.
-            persist_owner_state: Keep the owner-only state used to restore
-                this datasite later (event log, rolling state, checkpoints).
+            persist_owner_state: Keep the state used to restore this datasite
+                later: the owner's event log, rolling state and checkpoints.
                 Off by default - an enclave gets ephemeral keys and wipes its
                 state on boot, so there is never anything to restore.
+            persist_watcher_state: Keep the watcher state of its DS role on its
+                Drive: the files it received from each DO and their hashes.
+                Off by default, because an enclave gets a new key at each boot
+                and cannot read state saved with an older key.
         """
         config = SyftRDSClientConfig.for_jupyter(
             email=email,
@@ -877,6 +872,8 @@ class SyftEnclaveClient:
             token_path=Path(token_path) if token_path is not None else None,
             encryption=True,
             persist_owner_state=persist_owner_state,
+            persist_watcher_state=persist_watcher_state,
+            freeze_private_datasets=True,
         )
 
         # Note: We do not currently provide the ability to load encryption keys passed during creation of enclave.
@@ -894,6 +891,7 @@ class SyftEnclaveClient:
         use_in_memory_cache: bool = True,
         encryption: bool = False,
         enclave_persist_owner_state: bool = False,
+        enclave_persist_watcher_state: bool = False,
     ) -> tuple[
         "SyftEnclaveClient",
         "SyftEnclaveClient",
@@ -913,6 +911,8 @@ class SyftEnclaveClient:
                 requires encryption.
             enclave_persist_owner_state: Whether the enclave keeps restorable
                 owner state. Off by default, as in production.
+            enclave_persist_watcher_state: Whether the enclave keeps the watcher
+                state of its DS role. Off by default, as in production.
         Returns:
             Tuple of (enclave, do1, do2, ds)
         """
@@ -926,7 +926,8 @@ class SyftEnclaveClient:
             ds_email,
             use_in_memory_cache,
             policies,
-            enclave_persist_owner_state,
+            enclave_persist_owner_state=enclave_persist_owner_state,
+            enclave_persist_watcher_state=enclave_persist_watcher_state,
         )
         clients = create_clients(configs)
         enclave, do1, do2, ds = clients

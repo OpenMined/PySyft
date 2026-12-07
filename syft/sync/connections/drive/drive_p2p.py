@@ -1,6 +1,7 @@
 """Messages between peers on Google Drive: the inbox and outbox folders."""
 
 import threading
+import time
 import warnings
 from collections.abc import Container
 from concurrent.futures import ThreadPoolExecutor
@@ -11,23 +12,22 @@ from syft.sync.connections.drive.drive_cached_client import (
     valid_events_from_file_metadatas,
 )
 from syft.sync.connections.drive.gdrive_retry import (
+    DEFAULT_BACKOFF_MULTIPLIER,
+    DEFAULT_INITIAL_DELAY,
+    DEFAULT_MAX_RETRIES,
     batch_execute_with_retries,
     execute_with_retries,
+    is_retryable_error,
     raise_unavailable,
 )
 from syft.sync.events.file_change_event import FileChangeEventsMessageFileName
 from syft.sync.messages.proposed_filechange import FileNameParseError, MessageFileName
 from syft.sync.connections.exceptions import ConnectionUnavailableError
-from syft.sync.connections.protocols import P2PConnection
+from syft.sync.connections.protocols import OUTBOX_LOOKBACK_SECONDS, P2PConnection
 from syft.sync.connections.types import MessageKind, RawMessage, SendStatus
 
 # Threads that download the messages of one receive at the same time.
 DOWNLOAD_WORKERS = 10
-
-# How far before ``after`` the outbox is listed again, for messages that land
-# after newer ones (a retried send, or notebook and syft-bg both writing).
-# The ones in that window the DS already has are in ``already_received``.
-OUTBOX_LOOKBACK_SECONDS = 60
 
 
 def _download_or_skip(client: GDriveClient, listed: dict) -> bytes | None:
@@ -73,13 +73,12 @@ class DriveP2PConnection(P2PConnection):
     outbox. ``msg_id`` is the file name. A written file is ``DELIVERED``: it
     waits in the folder until the peer reads it.
 
-    Both are read through ``receive``. A processed inbox message is archived.
-    The outbox keeps every message, so the DS rebuilds a lost cache by reading
-    it again, and ``receive`` lists only the messages from shortly before
-    ``after`` on, leaving out the ones already received. That
-    ends with send-and-forget, once the DS keeps what it received in its own
-    storage. The DO still compacts its own outbox through the Drive-only
-    methods below.
+    Both are read through ``receive``, and a processed message of either kind
+    is archived: the DS keeps what it received in its own storage. A message
+    whose move failed stays in the outbox, so ``receive`` lists only the
+    outbox messages from shortly before ``after`` on, leaving out the ones
+    already received. The DO still compacts the messages waiting in its own
+    outbox through the Drive-only methods below.
     """
 
     keeps_sent_messages = True
@@ -97,12 +96,13 @@ class DriveP2PConnection(P2PConnection):
     def send(
         self, peer: str, msg_id: str, data: bytes, kind: MessageKind
     ) -> SendStatus:
-        if kind is MessageKind.PROPOSED_CHANGES:
-            self.watcher_send_raw_bytes_to_inbox(peer, msg_id, data)
-        elif kind is MessageKind.FILE_EVENTS:
-            self.owner_write_raw_bytes_to_outbox(peer, msg_id, data)
-        else:
-            raise ValueError(f"Drive has no folder for messages of kind {kind!r}")
+        with raise_unavailable(f"Could not send message {msg_id} to Drive."):
+            if kind is MessageKind.PROPOSED_CHANGES:
+                self.watcher_send_raw_bytes_to_inbox(peer, msg_id, data)
+            elif kind is MessageKind.FILE_EVENTS:
+                self.owner_write_raw_bytes_to_outbox(peer, msg_id, data)
+            else:
+                raise ValueError(f"Drive has no folder for messages of kind {kind!r}")
         return SendStatus.DELIVERED
 
     def delivered(self) -> list[str]:
@@ -119,9 +119,9 @@ class DriveP2PConnection(P2PConnection):
     ) -> list[RawMessage]:
         """One listing of the folder, then the files download in parallel.
 
-        Proposed changes come from my inbox, which archives processed messages,
-        so ``after`` is not needed there. File events come from ``peer``'s
-        outbox, which keeps them. Those from ``OUTBOX_LOOKBACK_SECONDS`` before
+        Proposed changes come from my inbox, and ``after`` is not needed there.
+        File events come from ``peer``'s outbox, where a message whose move to
+        the archive failed stays. Those from ``OUTBOX_LOOKBACK_SECONDS`` before
         ``after`` on are listed, and the ones in ``already_received`` are left
         out before downloading.
 
@@ -172,35 +172,45 @@ class DriveP2PConnection(P2PConnection):
             return list(pool.map(download, listed))
 
     def mark_processed(self, message: RawMessage) -> None:
-        # The outbox keeps file events; the DS passes ``after`` instead.
-        if message.kind is MessageKind.FILE_EVENTS:
-            return
-        # The archive folder is named after ``message.sender``, which receive
-        # set from the inbox folder, never from the message body.
-        execute_with_retries(self._archive_request(message.handle, message.sender))
+        execute_with_retries(self._archive_request(message))
 
     def mark_all_processed(self, messages: list[RawMessage]) -> None:
-        """Archive every inbox message, up to ``DRIVE_BATCH_SIZE`` moves per
-        request. File events stay in the outbox.
+        """Archive every message, up to ``DRIVE_BATCH_SIZE`` moves per request.
 
-        A move that fails is warned about and its file stays in the inbox.
+        While a move fails with a transient error, the failed moves are tried
+        again, up to ``DEFAULT_MAX_RETRIES`` times. A move that still fails is
+        warned about, and its file stays in the folder it was read from.
         """
-        messages = [m for m in messages if m.kind is MessageKind.PROPOSED_CHANGES]
+        move_errors = self._archive_messages_in_batches(messages)
+        for attempt in range(DEFAULT_MAX_RETRIES):
+            if not any(is_retryable_error(error) for error in move_errors.values()):
+                break
+            time.sleep(DEFAULT_INITIAL_DELAY * DEFAULT_BACKOFF_MULTIPLIER**attempt)
+            unarchived_messages = [m for m in messages if m.handle in move_errors]
+            move_errors = self._archive_messages_in_batches(unarchived_messages)
+        for file_id, error in move_errors.items():
+            warnings.warn(f"Could not archive message file {file_id}: {error!r}")
+
+    def _archive_messages_in_batches(
+        self, messages: list[RawMessage]
+    ) -> dict[str, Exception]:
+        """Move each of ``messages`` to its archive folder, up to
+        ``DRIVE_BATCH_SIZE`` moves per request. Returns the error of each move
+        that failed, by file id."""
+        # file id -> error of its move
+        move_errors: dict[str, Exception] = {}
 
         def callback(request_id, response, exception):
             if exception is not None:
-                warnings.warn(
-                    f"Could not archive inbox file {request_id}: {exception!r}"
-                )
+                move_errors[request_id] = exception
 
         drive_service = self._cached_client.client.drive_service
         for i in range(0, len(messages), DRIVE_BATCH_SIZE):
             batch = drive_service.new_batch_http_request(callback=callback)
             for m in messages[i : i + DRIVE_BATCH_SIZE]:
-                batch.add(
-                    self._archive_request(m.handle, m.sender), request_id=m.handle
-                )
+                batch.add(self._archive_request(m), request_id=m.handle)
             batch_execute_with_retries(batch)
+        return move_errors
 
     def fetch_message(self, handle: str) -> bytes:
         return self._cached_client.client.download_file(handle)
@@ -269,18 +279,26 @@ class DriveP2PConnection(P2PConnection):
             and name.as_string() not in already_received
         ]
 
-    def _archive_request(self, file_id: str, sender: str):
-        """The request that moves an inbox file to its archive folder. The inbox
-        folder is the file's only parent and both folder ids are cached, so the
-        move is one Drive call. ``sender`` names the archive folder, so the
-        caller reads it from the transport, never from the message body."""
+    def _archive_request(self, message: RawMessage):
+        """The request that moves ``message`` from the folder it was read from
+        to its archive folder. That folder is the file's only parent and both
+        folder ids are cached, so the move is one Drive call. The archive
+        folder is named after ``message.sender``, which receive set from the
+        folder it read, never from the message body."""
         return self._cached_client.client.drive_service.files().update(
-            fileId=file_id,
-            addParents=self._cached_client.get_archive_folder_id(sender),
-            removeParents=self._cached_client.get_own_datasite_inbox_id(sender),
+            fileId=message.handle,
+            addParents=self._cached_client.get_archive_folder_id(message.sender),
+            removeParents=self._source_folder_id(message),
             fields="id",
             supportsAllDrives=True,
         )
+
+    def _source_folder_id(self, message: RawMessage) -> str | None:
+        """The folder ``message`` was read from: my inbox for proposed changes,
+        the sender's outbox to me for file events."""
+        if message.kind is MessageKind.PROPOSED_CHANGES:
+            return self._cached_client.get_own_datasite_inbox_id(message.sender)
+        return self._cached_client.get_peer_datasite_outbox_id(message.sender)
 
     def watcher_send_raw_bytes_to_inbox(
         self, recipient: str, filename: str, data: bytes

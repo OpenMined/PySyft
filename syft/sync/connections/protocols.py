@@ -27,6 +27,12 @@ if TYPE_CHECKING:
     from syft.sync.connections.base_connection import FileCollection
     from syft.sync.version.peer_info import PeerInfo
 
+# How far before ``after`` a connection that can return processed messages
+# lists again, for messages that land after newer ones (a retried send, or
+# notebook and syft-bg both writing). The receiver keeps the ids it received in
+# that window, and passes them as ``already_received``.
+OUTBOX_LOOKBACK_SECONDS = 60
+
 
 class RouterConnection:
     """What every connection of the router does besides its own work."""
@@ -55,8 +61,9 @@ class P2PConnection(RouterConnection, ABC):
       is sent back to the peer.
     """
 
-    # Whether sent messages stay where the peer reads them, as in Drive's
-    # outbox, so the owner compacts them. A live link drops them on receipt.
+    # Whether sent messages wait where the peer reads them until it processes
+    # them, as in Drive's outbox, so the owner compacts the waiting ones. A live
+    # link drops them on receipt.
     keeps_sent_messages: bool = False
 
     @abstractmethod
@@ -66,8 +73,13 @@ class P2PConnection(RouterConnection, ABC):
         """Send ``data`` to ``peer`` under ``msg_id``.
 
         ``msg_id`` is chosen by the sender and stays the same if the message is
-        sent again. ``kind`` lets a connection keep the two kinds apart, as
-        Drive does with an inbox and an outbox.
+        sent again, as after a stop. The peer then applies it once: the
+        connection drops the second copy, or the peer skips it. ``kind`` lets a
+        connection keep the two kinds apart, as Drive does with an inbox and an
+        outbox.
+
+        Raises:
+            ConnectionUnavailableError: when the backend cannot be reached.
         """
 
     @abstractmethod
@@ -88,11 +100,12 @@ class P2PConnection(RouterConnection, ABC):
         first, at most ``max_messages`` of them.
 
         ``after`` is the ``msg_id`` of the newest message the receiver
-        processed. A connection that keeps processed messages, as Drive keeps
-        the outbox, returns the later ones with no gap: a message it cannot
-        return now ends the list. It may also list back a bit before ``after``
-        for late messages, skipping the ones in ``already_received``. A
-        connection that drops processed messages ignores both.
+        processed. A connection that can return processed messages again, as
+        Drive does for an outbox message it could not archive, returns the
+        later ones with no gap: a message it cannot return now ends the list.
+        It may also list back up to ``OUTBOX_LOOKBACK_SECONDS`` before
+        ``after`` for late messages, skipping the ones in ``already_received``.
+        A connection that drops processed messages ignores both.
 
         A peer whose channel does not exist yet has no messages. The connection
         sets each ``RawMessage.sender`` from where the message came from.
@@ -100,9 +113,8 @@ class P2PConnection(RouterConnection, ABC):
 
     @abstractmethod
     def mark_processed(self, message: RawMessage) -> None:
-        """Record that ``message`` was processed; ``receive`` never returns it
-        again, or, on a connection that keeps processed messages, not once
-        ``after`` is at or past it."""
+        """Record that ``message`` was processed, so ``receive`` does not return
+        it again."""
 
     def mark_all_processed(self, messages: list[RawMessage]) -> None:
         """``mark_processed`` for each of ``messages``."""
@@ -199,18 +211,18 @@ class WatcherStoreConnection(RouterConnection, ABC):
     """
 
     @abstractmethod
-    def put_checkpoint(self, peer: str, name: str, data: bytes) -> str:
+    def put_checkpoint(self, peer: str, data: bytes) -> None:
         """Store a snapshot of every file received from ``peer``; it replaces
         the previous one."""
 
     @abstractmethod
-    def latest_checkpoint(self, peer: str) -> bytes | None:
-        """The newest snapshot of files received from ``peer``, or None."""
+    def get_checkpoint(self, peer: str) -> bytes | None:
+        """The snapshot of files received from ``peer``, or None."""
 
     @abstractmethod
-    def put_rolling_state(self, peer: str, name: str, data: bytes) -> str:
+    def put_rolling_state(self, peer: str, data: bytes) -> None:
         """Store the changes received from ``peer`` since the snapshot, and the
-        ids of the messages already processed."""
+        ids of the messages already processed; it replaces the previous one."""
 
     @abstractmethod
     def get_rolling_state(self, peer: str) -> bytes | None:
@@ -220,6 +232,10 @@ class WatcherStoreConnection(RouterConnection, ABC):
     def reset(self, peer: str) -> None:
         """Forget everything received from ``peer``, before asking it to send
         everything again."""
+
+    @abstractmethod
+    def peers_with_saved_state(self) -> list[str]:
+        """The peers that have a stored snapshot or rolling state."""
 
 
 class CollectionsConnection(RouterConnection, ABC):
@@ -305,6 +321,12 @@ class PeeringConnection(RouterConnection, ABC):
     @abstractmethod
     def peers_with_channels_to_me(self) -> set[str]:
         """Emails of peers who opened channels towards me."""
+
+    @abstractmethod
+    def update_cache_from_changes_feed(self) -> None:
+        """Cache the folders and files that changed since the last call, such
+        as the channels, version documents, key bundles and datasets that peers
+        shared, so the lookups find them at once."""
 
     # -- peer list (SYFT_peers.json) -------------------------------------------
     @abstractmethod

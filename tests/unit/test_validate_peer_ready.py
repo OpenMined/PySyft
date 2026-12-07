@@ -1,6 +1,5 @@
 import pytest
 
-from syft.sync import syftbox_manager
 from syft.sync.peers.peer import PeerNotReadyError, PeerSetupError
 from syft.sync.syftbox_manager import SyftboxManager
 
@@ -22,8 +21,8 @@ def test_peer_connected_in_this_session_is_valid():
     _start_both_then_request(ds_manager, do_manager)
     do_manager.approve_peer_request(ds_manager.email)
 
-    assert ds_manager.validate_peer(do_manager.email).email == do_manager.email
-    assert do_manager.validate_peer(ds_manager.email).email == ds_manager.email
+    assert ds_manager.validate_peer_ready(do_manager.email).email == do_manager.email
+    assert do_manager.validate_peer_ready(ds_manager.email).email == ds_manager.email
 
 
 def test_unapproved_peer_is_invalid():
@@ -31,7 +30,7 @@ def test_unapproved_peer_is_invalid():
     ds_manager.add_peer(do_manager.email)
 
     with pytest.raises(PeerNotReadyError, match="not approved"):
-        ds_manager.validate_peer(do_manager.email)
+        ds_manager.validate_peer_ready(do_manager.email)
 
 
 def test_peer_approved_without_request_is_invalid_until_peer_connects():
@@ -41,10 +40,10 @@ def test_peer_approved_without_request_is_invalid_until_peer_connects():
     do_manager.approve_peer_request(ds_manager.email, peer_must_exist=False)
 
     with pytest.raises(PeerNotReadyError, match="not approved"):
-        do_manager.validate_peer(ds_manager.email)
+        do_manager.validate_peer_ready(ds_manager.email)
 
     ds_manager.add_peer(do_manager.email)
-    assert do_manager.validate_peer(ds_manager.email).is_approved
+    assert do_manager.validate_peer_ready(ds_manager.email).is_approved
 
 
 def test_leftover_connection_warns_and_passes():
@@ -53,7 +52,7 @@ def test_leftover_connection_warns_and_passes():
     # already there when the DS client started.
 
     with pytest.warns(UserWarning, match="already connected before this client"):
-        peer = ds_manager.validate_peer(do_manager.email)
+        peer = ds_manager.validate_peer_ready(do_manager.email)
     assert peer.is_approved
 
 
@@ -63,10 +62,10 @@ def test_request_waiting_at_start_warns_once_approved():
     ds_manager.add_peer(do_manager.email)
 
     with pytest.raises(PeerSetupError, match="approve_peer_request"):
-        do_manager.validate_peer(ds_manager.email)
+        do_manager.validate_peer_ready(ds_manager.email)
     do_manager.approve_peer_request(ds_manager.email)
     with pytest.warns(UserWarning, match="sent its request before this client"):
-        assert do_manager.validate_peer(ds_manager.email).is_approved
+        assert do_manager.validate_peer_ready(ds_manager.email).is_approved
 
 
 def test_reset_then_re_peer_in_the_same_session_is_valid(recwarn):
@@ -78,24 +77,35 @@ def test_reset_then_re_peer_in_the_same_session_is_valid(recwarn):
     ds_manager.add_peer(do_manager.email)
     do_manager.approve_peer_request(ds_manager.email, peer_must_exist=False)
 
-    assert ds_manager.validate_peer(do_manager.email).is_approved
-    assert do_manager.validate_peer(ds_manager.email).is_approved
+    assert ds_manager.validate_peer_ready(do_manager.email).is_approved
+    assert do_manager.validate_peer_ready(ds_manager.email).is_approved
     assert not [w for w in recwarn if "before this client started" in str(w.message)]
+
+
+def test_approved_peer_invalid_until_its_policy_is_known():
+    ds_manager, do_manager = _pair(add_peers=False)
+    _start_both_then_request(ds_manager, do_manager)
+    do_manager.approve_peer_request(ds_manager.email)
+    ds_manager.load_peers()
+    ds_manager.peer_manager.clear_peer_info(do_manager.email)
+
+    with pytest.raises(PeerNotReadyError, match="cannot read its peer info"):
+        ds_manager.peer_manager.validate_peer_ready(do_manager.email)
 
 
 def test_wait_for_peer_request_returns_once_listed():
     ds_manager, do_manager = _pair(add_peers=False)
     ds_manager.add_peer(do_manager.email)
 
-    do_manager._wait_for_peer_request(ds_manager.email)
+    do_manager._wait_for_peer_request(ds_manager.email, poll_interval=0.01)
 
     assert do_manager.peer_manager.check_peer_request_exists(ds_manager.email)
 
 
-def test_wait_for_peer_request_times_out_without_request(monkeypatch):
-    monkeypatch.setattr(syftbox_manager, "PEER_REQUEST_WAIT_TIMEOUT", 0.05)
-    monkeypatch.setattr(syftbox_manager, "PEER_REQUEST_POLL_INTERVAL", 0.01)
+def test_wait_for_peer_request_times_out_without_request():
     ds_manager, do_manager = _pair(add_peers=False)
 
     with pytest.raises(TimeoutError, match="peer request of ds@test.com"):
-        do_manager._wait_for_peer_request(ds_manager.email)
+        do_manager._wait_for_peer_request(
+            ds_manager.email, timeout=0.05, poll_interval=0.01
+        )
