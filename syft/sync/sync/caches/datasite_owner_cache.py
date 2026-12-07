@@ -17,7 +17,7 @@ from syft.sync.sync.caches.cache_file_writer_connection import (
     InMemoryCacheFileConnection,
 )
 from syft.sync.utils.syftbox_utils import get_event_hash_from_content
-from syft.sync.checkpoints.checkpoint import CheckpointV2
+from syft.sync.checkpoints.checkpoint import Checkpoint
 from syft.sync.sync.constants import (
     CACHE_DIR,
     OWNER_FILE_HASHES_FILENAME,
@@ -415,7 +415,7 @@ class DataSiteOwnerEventCache(BaseModelCallbackMixin):
 
     def create_checkpoint(
         self, last_event_timestamp: float | None = None
-    ) -> CheckpointV2:
+    ) -> Checkpoint:
         """
         Create a checkpoint from current cache state.
 
@@ -423,20 +423,20 @@ class DataSiteOwnerEventCache(BaseModelCallbackMixin):
             last_event_timestamp: Timestamp of the last event included in this checkpoint.
 
         Returns:
-            A CheckpointV2 object containing all current files and their hashes.
+            A Checkpoint object containing all current files and their hashes.
         """
         file_contents = {
             str(path): content for path, content in self.get_syncable_paths().items()
         }
 
-        return CheckpointV2.from_file_hashes_and_contents(
+        return Checkpoint.from_file_hashes_and_contents(
             email=self.email,
             file_hashes=self.file_hashes,
             file_contents=file_contents,
             last_event_timestamp=last_event_timestamp,
         )
 
-    def apply_checkpoint(self, checkpoint: CheckpointV2, write_files: bool = True):
+    def apply_checkpoint(self, checkpoint: Checkpoint, write_files: bool = True):
         """
         Restore cache state from a checkpoint.
 

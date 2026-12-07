@@ -3,20 +3,21 @@ Checkpoint data models for syft.
 
 Two types of checkpoints:
 1. IncrementalCheckpoint - stores events for a range (e.g., events 1-50)
-2. CheckpointV2 - full state snapshot (used after compacting)
+2. Checkpoint - full state snapshot (used after compacting)
 
 Flow:
-- Events accumulate in RollingStateV1
-- At threshold (e.g., 50 events): RollingStateV1 → IncrementalCheckpoint
-- After N incremental checkpoints: compact into single full CheckpointV2
+- Events accumulate in RollingState
+- At threshold (e.g., 50 events): RollingState → IncrementalCheckpoint
+- After N incremental checkpoints: compact into single full Checkpoint
 """
 
-import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List
+from typing import TYPE_CHECKING, Dict, List
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from syft_migration import MigratableObject
 
+from syft.migrations import load_own_state, own_state_registry
 from syft.sync.utils.syftbox_utils import lowercase_email
 from syft.sync.utils.file_content import content_bytes
 from syft.sync.utils.syftbox_utils import (
@@ -31,34 +32,8 @@ if TYPE_CHECKING:
 
 CHECKPOINT_FILENAME_PREFIX = "checkpoint"
 INCREMENTAL_CHECKPOINT_PREFIX = "incremental_checkpoint"
-# Version 2 stores file content as base64 bytes; version 1 stored it as text.
-CHECKPOINT_VERSION = 2
-# An incremental checkpoint holds events, whose format did not change.
-INCREMENTAL_CHECKPOINT_VERSION = 1
-
-
-def _check_version(version: int, latest: int, kind: str) -> None:
-    """Refuse a checkpoint from a later client."""
-
-    # A later client can change what a field holds while the object still parses.
-    # The restore would then be wrong and silent. Every caller falls back to a
-    # download of all events, so a refusal costs one slow cold start.
-
-    if version > latest:
-        raise ValueError(
-            f"This {kind} has version {version}, and this client reads up to "
-            f"version {latest}."
-        )
-
-
-def _upgrade_text_content(checkpoint: dict[str, Any]) -> dict[str, Any]:
-    """A version 1 checkpoint as the current version: its text content as
-    UTF-8 bytes. Version 1 held only text, so this gives the exact bytes."""
-    files = [
-        {**file, "content": file["content"].encode("utf-8")}
-        for file in checkpoint["files"]
-    ]
-    return {**checkpoint, "version": CHECKPOINT_VERSION, "files": files}
+CHECKPOINT_CANONICAL_NAME = "Checkpoint"
+INCREMENTAL_CHECKPOINT_CANONICAL_NAME = "IncrementalCheckpoint"
 
 
 # Default compacting threshold: merge after this many incremental checkpoints
@@ -67,6 +42,30 @@ DEFAULT_COMPACTING_THRESHOLD = 4
 # Default threshold for a checkpoint: this many events in the DO's rolling
 # state, or this many paths in the rolling state that a DS keeps for a DO
 DEFAULT_CHECKPOINT_EVENT_THRESHOLD = 50
+
+
+class CheckpointFileV1(BaseModel):
+    """A file in a version 1 checkpoint, which held text content only."""
+
+    path: str
+    hash: str
+    content: str
+
+
+class CheckpointV1(MigratableObject, registry=own_state_registry):
+    """A checkpoint saved before version 2. It is only read, to upgrade it."""
+
+    canonical_name: str = CHECKPOINT_CANONICAL_NAME
+    version: str = "1"
+    timestamp: float = Field(default_factory=create_event_timestamp)
+    email: str
+    last_event_timestamp: float | None = None  # Timestamp of last event included
+    files: List[CheckpointFileV1] = []
+
+    @field_validator("email")
+    @classmethod
+    def _lowercase_email(cls, email: str) -> str:
+        return lowercase_email(email)
 
 
 class CheckpointFileV2(BaseModel):
@@ -79,7 +78,7 @@ class CheckpointFileV2(BaseModel):
     content: bytes  # File content; text as UTF-8
 
 
-class CheckpointV2(BaseModel):
+class CheckpointV2(CheckpointV1):
     """
     A checkpoint is a complete snapshot of the current state.
 
@@ -87,16 +86,8 @@ class CheckpointV2(BaseModel):
     Used to speed up initial sync by avoiding downloading all historical events.
     """
 
-    version: int = CHECKPOINT_VERSION
-    timestamp: float = Field(default_factory=create_event_timestamp)
-    email: str
-    last_event_timestamp: float | None = None  # Timestamp of last event included
+    version: str = "2"
     files: List[CheckpointFileV2] = []
-
-    @field_validator("email")
-    @classmethod
-    def _lowercase_email(cls, email: str) -> str:
-        return lowercase_email(email)
 
     @property
     def filename(self) -> str:
@@ -196,30 +187,46 @@ class CheckpointV2(BaseModel):
     @classmethod
     def from_compressed_data(cls, data: bytes) -> "CheckpointV2":
         """Load checkpoint from compressed data. A version 1 checkpoint, which
-        held text content, loads as the current version."""
-        uncompressed_data = uncompress_data(data)
-        checkpoint = json.loads(uncompressed_data)
-        _check_version(checkpoint["version"], CHECKPOINT_VERSION, "checkpoint")
-        if checkpoint["version"] <= 1:
-            return cls.model_validate(_upgrade_text_content(checkpoint))
-        return cls.model_validate_json(uncompressed_data)
+        held text content, loads as the current version.
+
+        Raises:
+            ValueError: if the data is not a checkpoint, or a later client
+                saved it.
+        """
+        return load_own_state(uncompress_data(data), CHECKPOINT_CANONICAL_NAME)
 
 
-class IncrementalCheckpoint(BaseModel):
+@own_state_registry.migration(CHECKPOINT_CANONICAL_NAME, "1", "2")
+def _checkpoint_v1_to_v2(checkpoint: CheckpointV1) -> CheckpointV2:
+    # Version 1 held only text, so its UTF-8 bytes are the exact content.
+    files = [
+        CheckpointFileV2(path=f.path, hash=f.hash, content=f.content.encode("utf-8"))
+        for f in checkpoint.files
+    ]
+    return CheckpointV2(
+        timestamp=checkpoint.timestamp,
+        email=checkpoint.email,
+        last_event_timestamp=checkpoint.last_event_timestamp,
+        files=files,
+    )
+
+
+class IncrementalCheckpointV1(MigratableObject, registry=own_state_registry):
     """
     An incremental checkpoint stores events for a specific range.
 
-    Unlike a full CheckpointV2 (which stores complete file state), an incremental
-    checkpoint stores FileChangeEvent objects - the same structure as RollingStateV1.
+    Unlike a full Checkpoint (which stores complete file state), an incremental
+    checkpoint stores FileChangeEvent objects - the same structure as RollingState.
     This enables efficient storage and simple compacting.
 
     Example: If checkpoint threshold is 50:
     - IncrementalCheckpoint #1: events 1-50
     - IncrementalCheckpoint #2: events 51-100
-    - After compacting: single full CheckpointV2 with merged state
+    - After compacting: single full Checkpoint with merged state
     """
 
-    version: int = INCREMENTAL_CHECKPOINT_VERSION
+    canonical_name: str = INCREMENTAL_CHECKPOINT_CANONICAL_NAME
+    version: str = "1"
     timestamp: float = Field(default_factory=create_event_timestamp)
     email: str
     sequence_number: int  # 1, 2, 3, ... (which checkpoint this is)
@@ -260,15 +267,22 @@ class IncrementalCheckpoint(BaseModel):
         return compress_data(self.model_dump_json().encode("utf-8"))
 
     @classmethod
-    def from_compressed_data(cls, data: bytes) -> "IncrementalCheckpoint":
-        """Load from compressed data."""
-        uncompressed_data = uncompress_data(data)
-        checkpoint = cls.model_validate_json(uncompressed_data)
-        _check_version(
-            checkpoint.version, INCREMENTAL_CHECKPOINT_VERSION, "incremental checkpoint"
-        )
-        return checkpoint
+    def from_compressed_data(cls, data: bytes) -> "IncrementalCheckpointV1":
+        """Load from compressed data.
 
+        Raises:
+            ValueError: if the data is not an incremental checkpoint, or a later
+                client saved it.
+        """
+        return load_own_state(
+            uncompress_data(data), INCREMENTAL_CHECKPOINT_CANONICAL_NAME
+        )
+
+
+# Current-version aliases: callers always work with the latest version.
+Checkpoint = CheckpointV2
+CheckpointFile = CheckpointFileV2
+IncrementalCheckpoint = IncrementalCheckpointV1
 
 # Import here to avoid circular imports
 from syft.sync.events.file_change_event import FileChangeEvent  # noqa: E402

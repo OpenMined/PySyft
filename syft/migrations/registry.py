@@ -1,3 +1,5 @@
+import json
+
 from syft_migration import (
     MigratableObject,
     MigrationError,
@@ -53,3 +55,59 @@ def load_current(data: dict, canonical_name: str) -> MigratableObject:
     return client_migration_service.migrate(
         obj, client_registry.latest_version(canonical_name)
     )
+
+
+# State that only the client that saved it reads back, such as a checkpoint. No
+# peer reads it, so this registry is not advertised to peers and holds no
+# downgrades.
+OWN_STATE_PROTOCOL_NAME = "syft-own-state"
+# Never released or compared with a peer's.
+OWN_STATE_PROTOCOL_VERSION = "0"
+
+own_state_registry = MigrationRegistry(
+    protocol_name=OWN_STATE_PROTOCOL_NAME,
+    package_name=PACKAGE_NAME,
+    package_version=SYFT_VERSION,
+    protocol_version=OWN_STATE_PROTOCOL_VERSION,
+)
+own_state_migration_service = MigrationService(registry=own_state_registry)
+
+
+def load_own_state(data: bytes, canonical_name: str) -> MigratableObject:
+    """Load the JSON ``data`` as a ``canonical_name`` and migrate it to the
+    latest version. JSON saved before the object was versioned loads too.
+
+    Raises:
+        ValueError: when ``data`` is not a ``canonical_name``, or has a version
+            this client does not know, such as one a later client saved.
+    """
+    fields = json.loads(data)
+    if not isinstance(fields, dict) or "version" not in fields:
+        raise ValueError(f"The data is not a saved {canonical_name}.")
+    if "canonical_name" not in fields:
+        # Saved before it was versioned: no name, and an int version.
+        fields |= {"canonical_name": canonical_name, "version": str(fields["version"])}
+        data = json.dumps(fields).encode()
+    if fields["canonical_name"] != canonical_name:
+        raise ValueError(
+            f"Expected a {canonical_name}, found {fields['canonical_name']}."
+        )
+    _raise_for_unknown_own_state_version(canonical_name, fields["version"])
+    saved_class = own_state_registry.get_class(canonical_name, fields["version"])
+    # From the JSON, not a dict: only JSON validation decodes base64 bytes.
+    saved_state = saved_class.model_validate_json(data)
+    return own_state_migration_service.migrate(
+        saved_state, own_state_registry.latest_version(canonical_name)
+    )
+
+
+def _raise_for_unknown_own_state_version(canonical_name: str, version: str) -> None:
+    """Refuse a ``version`` of ``canonical_name`` that this client has no class
+    for. A later client can change what a field holds while the object still
+    parses, so reading it would restore the wrong state without an error."""
+    known_versions = own_state_registry.versions(canonical_name)
+    if version not in known_versions:
+        raise ValueError(
+            f"This {canonical_name} has version {version}, and this client reads "
+            f"versions {', '.join(known_versions)}."
+        )

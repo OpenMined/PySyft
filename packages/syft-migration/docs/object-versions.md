@@ -10,11 +10,16 @@ Every path in this document is relative to the root of the repository.
 
 Three packages hold versioned objects. Each package has its own registry.
 
-| Package        | Registry           | Import from                |
-| -------------- | ------------------ | -------------------------- |
-| `syft`         | `client_registry`  | `syft.migrations.registry` |
-| `syft-job`     | `job_registry`     | `syft_job.migrations`      |
-| `syft-dataset` | `dataset_registry` | `syft_datasets.migrations` |
+| Package        | Registry             | Import from                |
+| -------------- | -------------------- | -------------------------- |
+| `syft`         | `client_registry`    | `syft.migrations.registry` |
+| `syft`         | `own_state_registry` | `syft.migrations.registry` |
+| `syft-job`     | `job_registry`       | `syft_job.migrations`      |
+| `syft-dataset` | `dataset_registry`   | `syft_datasets.migrations` |
+
+`own_state_registry` holds state that only the client that saved it reads back, such as a checkpoint
+or a rolling state. No peer reads it, so peers are not told about it, and its objects need upgrade
+migrations only, no downgrades. Load one with `load_own_state()`.
 
 An object version is an incrementing integer held as a string: `"0"`, `"1"`, `"2"`. It is not a semver. It has no relation to the package version.
 

@@ -14,8 +14,10 @@ Flow:
 
 from typing import List
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import Field, field_validator
+from syft_migration import MigratableObject
 
+from syft.migrations import load_own_state, own_state_registry
 from syft.sync.utils.syftbox_utils import lowercase_email
 from syft.sync.events.file_change_event import (
     FileChangeEvent,
@@ -28,23 +30,10 @@ from syft.sync.utils.syftbox_utils import (
 )
 
 ROLLING_STATE_FILENAME_PREFIX = "rolling_state"
-ROLLING_STATE_VERSION = 1
+ROLLING_STATE_CANONICAL_NAME = "RollingState"
 
 
-def raise_for_later_version(version: int) -> None:
-    """Refuse a rolling state from a later client."""
-
-    # A later client can change what a field holds while the object still
-    # parses. The restore would then be wrong and silent. Every caller falls
-    # back to a download of all events, so a refusal costs one slow cold start.
-    if version > ROLLING_STATE_VERSION:
-        raise ValueError(
-            f"This rolling state has version {version}, and this client reads up "
-            f"to version {ROLLING_STATE_VERSION}."
-        )
-
-
-class RollingStateV1(BaseModel):
+class RollingStateV1(MigratableObject, registry=own_state_registry):
     """
     Rolling state keeps the latest state of each file since the last checkpoint.
 
@@ -56,7 +45,8 @@ class RollingStateV1(BaseModel):
     checkpoint is created.
     """
 
-    version: int = ROLLING_STATE_VERSION
+    canonical_name: str = ROLLING_STATE_CANONICAL_NAME
+    version: str = "1"
     timestamp: float = Field(default_factory=create_event_timestamp)
     email: str
     base_checkpoint_timestamp: float  # Timestamp of the checkpoint this builds on
@@ -133,11 +123,23 @@ class RollingStateV1(BaseModel):
 
     @classmethod
     def from_compressed_data(cls, data: bytes) -> "RollingStateV1":
-        """Load rolling state from compressed data."""
-        uncompressed_data = uncompress_data(data)
-        state = cls.model_validate_json(uncompressed_data)
-        raise_for_later_version(state.version)
-        return state
+        """Load rolling state from compressed data.
+
+        Raises:
+            ValueError: if the data is not a rolling state, or a later client
+                saved it.
+        """
+        return cls.from_json(uncompress_data(data))
+
+    @classmethod
+    def from_json(cls, data: bytes) -> "RollingStateV1":
+        """Load rolling state from its JSON.
+
+        Raises:
+            ValueError: if the JSON is not a rolling state, or a later client
+                saved it.
+        """
+        return load_own_state(data, ROLLING_STATE_CANONICAL_NAME)
 
     @classmethod
     def filename_to_timestamp(cls, filename: str) -> float | None:
@@ -153,3 +155,7 @@ class RollingStateV1(BaseModel):
             return None
         except (ValueError, IndexError):
             return None
+
+
+# Current-version alias: callers always work with the latest version.
+RollingState = RollingStateV1

@@ -12,8 +12,8 @@ from syft.migrations import (
     client_migration_service,
     client_registry,
 )
-from syft.sync.checkpoints.checkpoint import CheckpointV2, IncrementalCheckpoint
-from syft.sync.checkpoints.rolling_state import RollingStateV1
+from syft.sync.checkpoints.checkpoint import Checkpoint, IncrementalCheckpoint
+from syft.sync.checkpoints.rolling_state import RollingState
 from syft.sync.connections.base_connection import FileCollection
 from syft.sync.connections.naming import PEERS_META_KEY
 from syft.sync.connections.protocols import Connections
@@ -477,7 +477,7 @@ class ConnectionRouter(BaseModel):
     # CHECKPOINT METHODS
     # =========================================================================
 
-    def upload_checkpoint(self, checkpoint: CheckpointV2) -> str:
+    def upload_checkpoint(self, checkpoint: Checkpoint) -> str:
         """Serialize, encrypt, and upload a checkpoint."""
         data = checkpoint.as_compressed_data()
         data = self.peer_store.encrypt_for_self_if_needed(data)
@@ -485,14 +485,14 @@ class ConnectionRouter(BaseModel):
             checkpoint.filename, data
         )
 
-    def get_latest_checkpoint(self) -> CheckpointV2 | None:
+    def get_latest_checkpoint(self) -> Checkpoint | None:
         """Download, decrypt, and deserialize the latest checkpoint."""
         raw = self.connections.owner_store_con.latest_checkpoint()
         if raw is None:
             return None
         try:
             raw = self.peer_store.decrypt_and_verify_for_self_if_needed(raw)
-            return CheckpointV2.from_compressed_data(raw)
+            return Checkpoint.from_compressed_data(raw)
         except Exception as e:
             logger.warning(f"Failed to load checkpoint: {e}")
             return None
@@ -557,7 +557,7 @@ class ConnectionRouter(BaseModel):
     # ROLLING STATE METHODS
     # =========================================================================
 
-    def upload_rolling_state(self, rolling_state: RollingStateV1) -> str:
+    def upload_rolling_state(self, rolling_state: RollingState) -> str:
         """Serialize, encrypt, and upload rolling state."""
         data = rolling_state.as_compressed_data()
         data = self.peer_store.encrypt_for_self_if_needed(data)
@@ -565,14 +565,14 @@ class ConnectionRouter(BaseModel):
             rolling_state.filename, data
         )
 
-    def get_rolling_state(self) -> RollingStateV1 | None:
+    def get_rolling_state(self) -> RollingState | None:
         """Download, decrypt, and deserialize rolling state."""
         raw = self.connections.owner_store_con.get_rolling_state()
         if raw is None:
             return None
         try:
             raw = self.peer_store.decrypt_and_verify_for_self_if_needed(raw)
-            return RollingStateV1.from_compressed_data(raw)
+            return RollingState.from_compressed_data(raw)
         except Exception as e:
             logger.warning(f"Failed to load rolling state: {e}")
             return None
@@ -585,9 +585,7 @@ class ConnectionRouter(BaseModel):
     # WATCHER STATE (self-encrypted at rest when encryption enabled)
     # =========================================================================
 
-    def watcher_save_checkpoint(
-        self, peer_email: str, checkpoint: CheckpointV2
-    ) -> None:
+    def watcher_save_checkpoint(self, peer_email: str, checkpoint: Checkpoint) -> None:
         """Save the files received from ``peer_email``; it replaces the previous
         checkpoint."""
         data = self.peer_store.encrypt_for_self_if_needed(
@@ -595,7 +593,7 @@ class ConnectionRouter(BaseModel):
         )
         self.connections.watcher_store_con.put_checkpoint(peer_email, data)
 
-    def watcher_load_checkpoint(self, peer_email: str) -> CheckpointV2 | None:
+    def watcher_load_checkpoint(self, peer_email: str) -> Checkpoint | None:
         """The saved checkpoint of ``peer_email``, or None if there is none.
 
         Raises:
@@ -605,12 +603,12 @@ class ConnectionRouter(BaseModel):
         data = self.connections.watcher_store_con.get_checkpoint(peer_email)
         if data is None:
             return None
-        return CheckpointV2.from_compressed_data(
+        return Checkpoint.from_compressed_data(
             self._decrypt_watcher_state(data, "checkpoint", peer_email)
         )
 
     def watcher_save_rolling_state(
-        self, peer_email: str, rolling_state: RollingStateV1
+        self, peer_email: str, rolling_state: RollingState
     ) -> None:
         """Save the changes received from ``peer_email`` since its checkpoint,
         and the ids of the messages received; it replaces the previous rolling
@@ -620,7 +618,7 @@ class ConnectionRouter(BaseModel):
         )
         self.connections.watcher_store_con.put_rolling_state(peer_email, data)
 
-    def watcher_load_rolling_state(self, peer_email: str) -> RollingStateV1 | None:
+    def watcher_load_rolling_state(self, peer_email: str) -> RollingState | None:
         """The saved rolling state of ``peer_email``, or None if there is none.
 
         Raises:
@@ -630,7 +628,7 @@ class ConnectionRouter(BaseModel):
         data = self.connections.watcher_store_con.get_rolling_state(peer_email)
         if data is None:
             return None
-        return RollingStateV1.from_compressed_data(
+        return RollingState.from_compressed_data(
             self._decrypt_watcher_state(data, "rolling state", peer_email)
         )
 
