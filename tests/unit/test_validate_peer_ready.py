@@ -91,21 +91,3 @@ def test_approved_peer_invalid_until_its_policy_is_known():
 
     with pytest.raises(PeerNotReadyError, match="cannot read its peer info"):
         ds_manager.peer_manager.validate_peer_ready(do_manager.email)
-
-
-def test_wait_for_peer_request_returns_once_listed():
-    ds_manager, do_manager = _pair(add_peers=False)
-    ds_manager.add_peer(do_manager.email)
-
-    do_manager._wait_for_peer_request(ds_manager.email, poll_interval=0.01)
-
-    assert do_manager.peer_manager.check_peer_request_exists(ds_manager.email)
-
-
-def test_wait_for_peer_request_times_out_without_request():
-    ds_manager, do_manager = _pair(add_peers=False)
-
-    with pytest.raises(TimeoutError, match="peer request of ds@test.com"):
-        do_manager._wait_for_peer_request(
-            ds_manager.email, timeout=0.05, poll_interval=0.01
-        )

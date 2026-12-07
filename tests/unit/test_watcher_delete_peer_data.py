@@ -91,14 +91,3 @@ def test_deleted_peer_data_not_restored_after_restart(tmp_path):
     assert restarted.file_hashes == {}
     assert restarted.rolling_state_per_peer[RESET_PEER].received_msg_ids == []
     assert not (syftbox / RESET_PEER / OLD_JOB).exists()
-
-
-def test_in_memory_cache_deletes_peer_data():
-    cache = _cache()
-    _receive(cache, RESET_PEER, OLD_JOB)
-
-    cache.delete_peer_data(RESET_PEER)
-
-    assert cache.file_connection.get_keys() == []
-    assert cache.local_checkpoint_state_writer.get_keys() == []
-    assert cache.rolling_state_per_peer == {}

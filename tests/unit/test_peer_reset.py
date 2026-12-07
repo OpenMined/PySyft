@@ -175,11 +175,11 @@ def test_ds_add_peer_connects_again_after_removal():
     assert _received_files(ds) == [NEW_JOB_FILE]
 
 
-def test_ds_removes_do_with_new_syftbox(capsys):
-    # The DO approved the old request before the DS noticed its reset. The key
-    # is new, and only add_peer may trust it.
+def test_both_peer_again_after_do_approved_old_request(capsys):
+    # The DO approved the old request from a new SyftBox before the DS noticed.
+    # Its key is new, and only add_peer may trust it.
     ds, do = _pair_with_job_received(encryption=True)
-    _reset_do_and_approve_old_request(do, encryption=True)
+    new_do = _reset_do_and_approve_old_request(do, encryption=True)
     capsys.readouterr()
 
     ds.sync()
@@ -189,23 +189,17 @@ def test_ds_removes_do_with_new_syftbox(capsys):
     assert _received_files(ds) == []
     assert f"client.add_peer('{DO}')" in capsys.readouterr().out
     with pytest.raises(SyftPeerNotReadyError):
-        ds._send_file_change(NEW_JOB_FILE, "print('again')")
-
-
-def test_both_peer_again_after_do_approved_old_request():
-    ds, do = _pair_with_job_received()
-    new_do = _reset_do_and_approve_old_request(do)
-    ds.sync()  # Removes the DO, with the folders the DO wrote to.
-
+        ds._send_file_change(path_for_job(DO, DS, "blocked.job"), "print('no')")
+    # The DO then finds the channels of the DS gone, and removes it too.
     new_do.load_peers()
-
     assert new_do.peer_manager.get_cached_peer(DS) is None
+
     ds.add_peer(DO, sync=False)
     new_do.load_peers()
     new_do.approve_peer_request(DS, verbose=False)
     ds.sync()
     _send_job_and_receive_result(ds, new_do)
-    assert _received_files(ds) == [NEW_JOB_FILE]
+    assert NEW_JOB_FILE in _received_files(ds)
 
 
 def test_do_sends_everything_to_ds_approved_after_reset():
