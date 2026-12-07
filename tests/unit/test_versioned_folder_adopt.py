@@ -19,7 +19,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from syft.sync.checkpoints.checkpoint import CHECKPOINT_VERSION, Checkpoint
+from syft.sync.checkpoints.checkpoint import CHECKPOINT_VERSION, CheckpointV2
 from syft.sync.connections.drive.gdrive_client import GDriveClient
 from syft.sync.connections.drive.drive_cache import DriveFileFilter
 from syft.sync.connections.drive.drive_cached_client import (
@@ -196,7 +196,7 @@ def _checkpoints_owner_with_version(checkpoint_version: int):
     router = do_manager._connection_router
     cached_client = drive_cached_client_of(router.connections)
     router.upload_checkpoint(
-        Checkpoint(email=do_manager.email, version=checkpoint_version)
+        CheckpointV2(email=do_manager.email, version=checkpoint_version)
     )
 
     folder_id = router.connections.owner_store_con._get_checkpoints_folder_id()

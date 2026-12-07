@@ -16,32 +16,32 @@ import pytest
 from syft.sync.checkpoints.checkpoint import (
     CHECKPOINT_VERSION,
     INCREMENTAL_CHECKPOINT_VERSION,
-    Checkpoint,
+    CheckpointV2,
     IncrementalCheckpoint,
 )
 from syft.sync.checkpoints.rolling_state import (
     ROLLING_STATE_VERSION,
-    RollingState,
+    RollingStateV1,
 )
 from syft.sync.utils.syftbox_utils import compress_data
 
 EMAIL = "alice@example.com"
 
 
-def _checkpoint(**kwargs) -> Checkpoint:
-    return Checkpoint(email=EMAIL, **kwargs)
+def _checkpoint(**kwargs) -> CheckpointV2:
+    return CheckpointV2(email=EMAIL, **kwargs)
 
 
 def _incremental(**kwargs) -> IncrementalCheckpoint:
     return IncrementalCheckpoint(email=EMAIL, sequence_number=1, **kwargs)
 
 
-def _rolling(**kwargs) -> RollingState:
-    return RollingState(email=EMAIL, base_checkpoint_timestamp=1.0, **kwargs)
+def _rolling(**kwargs) -> RollingStateV1:
+    return RollingStateV1(email=EMAIL, base_checkpoint_timestamp=1.0, **kwargs)
 
 
 def test_a_checkpoint_round_trips():
-    loaded = Checkpoint.from_compressed_data(_checkpoint().as_compressed_data())
+    loaded = CheckpointV2.from_compressed_data(_checkpoint().as_compressed_data())
     assert loaded.version == CHECKPOINT_VERSION
 
 
@@ -53,14 +53,14 @@ def test_an_incremental_checkpoint_round_trips():
 
 
 def test_a_rolling_state_round_trips():
-    loaded = RollingState.from_compressed_data(_rolling().as_compressed_data())
+    loaded = RollingStateV1.from_compressed_data(_rolling().as_compressed_data())
     assert loaded.version == ROLLING_STATE_VERSION
 
 
 def test_a_later_checkpoint_is_refused():
     data = _checkpoint(version=CHECKPOINT_VERSION + 1).as_compressed_data()
     with pytest.raises(ValueError, match=str(CHECKPOINT_VERSION + 1)):
-        Checkpoint.from_compressed_data(data)
+        CheckpointV2.from_compressed_data(data)
 
 
 def test_a_later_incremental_checkpoint_is_refused():
@@ -73,7 +73,7 @@ def test_a_later_incremental_checkpoint_is_refused():
 def test_a_later_rolling_state_is_refused():
     data = _rolling(version=ROLLING_STATE_VERSION + 1).as_compressed_data()
     with pytest.raises(ValueError, match=str(ROLLING_STATE_VERSION + 1)):
-        RollingState.from_compressed_data(data)
+        RollingStateV1.from_compressed_data(data)
 
 
 def test_a_version_1_checkpoint_loads_its_text_content():
@@ -88,9 +88,9 @@ def test_a_version_1_checkpoint_loads_its_text_content():
     }
     data = compress_data(json.dumps(version_1).encode("utf-8"))
 
-    loaded = Checkpoint.from_compressed_data(data)
+    loaded = CheckpointV2.from_compressed_data(data)
 
     assert loaded.version == CHECKPOINT_VERSION
     assert loaded.files[0].content == b"true"
-    reloaded = Checkpoint.from_compressed_data(loaded.as_compressed_data())
+    reloaded = CheckpointV2.from_compressed_data(loaded.as_compressed_data())
     assert reloaded.files[0].content == b"true"

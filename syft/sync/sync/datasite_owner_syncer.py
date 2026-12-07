@@ -15,11 +15,11 @@ from syft.sync.callback_mixin import BaseModelCallbackMixin
 from syft.sync.checkpoints.checkpoint import (
     DEFAULT_CHECKPOINT_EVENT_THRESHOLD,
     DEFAULT_COMPACTING_THRESHOLD,
-    Checkpoint,
+    CheckpointV2,
     IncrementalCheckpoint,
 )
 from syft.sync.checkpoints.rolling_state import (
-    RollingState,
+    RollingStateV1,
     raise_for_later_version,
 )
 from syft.sync.connections.base_connection import FileCollection
@@ -81,10 +81,10 @@ class OwnerStateOnBackend(NamedTuple):
     carries no event cursor gets no log messages: it is the whole state.
     """
 
-    full_checkpoint: Checkpoint | None
+    full_checkpoint: CheckpointV2 | None
     incremental_checkpoints: List[IncrementalCheckpoint]
     # None when the backend has no rolling state, or an empty one.
-    rolling_state: RollingState | None
+    rolling_state: RollingStateV1 | None
     log_messages: List[FileChangeEventsMessage]
     log_is_whole: bool
 
@@ -100,9 +100,9 @@ class OwnerStateOnBackend(NamedTuple):
 
 
 def _last_persisted_event_timestamp(
-    full_checkpoint: Checkpoint | None,
+    full_checkpoint: CheckpointV2 | None,
     incrementals: List[IncrementalCheckpoint],
-    rolling_state: RollingState | None = None,
+    rolling_state: RollingStateV1 | None = None,
 ) -> float | None:
     """The timestamp of the last event that the checkpoints and the rolling
     state hold. The event log is read after it."""
@@ -116,7 +116,7 @@ def _last_persisted_event_timestamp(
 
 
 def _incrementals_after(
-    full_checkpoint: Checkpoint | None, incrementals: List[IncrementalCheckpoint]
+    full_checkpoint: CheckpointV2 | None, incrementals: List[IncrementalCheckpoint]
 ) -> List[IncrementalCheckpoint]:
     """The incrementals that ``full_checkpoint`` does not hold yet.
 
@@ -212,7 +212,7 @@ class DatasiteOwnerSyncer(BaseModelCallbackMixin):
     _any_shared_collections: List[tuple] = PrivateAttr(default_factory=list)
 
     # In-memory rolling state for tracking events since last checkpoint
-    _rolling_state: RollingState | None = PrivateAttr(default=None)
+    _rolling_state: RollingStateV1 | None = PrivateAttr(default=None)
     # Counter for events since last rolling state upload
     _events_since_rolling_state_upload: int = PrivateAttr(default=0)
 
@@ -253,7 +253,7 @@ class DatasiteOwnerSyncer(BaseModelCallbackMixin):
         if not path.exists():
             return
         try:
-            state = RollingState.model_validate_json(path.read_text())
+            state = RollingStateV1.model_validate_json(path.read_text())
             raise_for_later_version(state.version)
         except (ValueError, OSError) as e:
             # A later client wrote this file, or it is damaged. The caller falls
@@ -414,7 +414,7 @@ class DatasiteOwnerSyncer(BaseModelCallbackMixin):
             full_checkpoint, incrementals, rolling_state, log_messages, log_is_whole
         )
 
-    def _apply_full_checkpoint(self, checkpoint: Checkpoint | None) -> None:
+    def _apply_full_checkpoint(self, checkpoint: CheckpointV2 | None) -> None:
         """Restore a full snapshot."""
         if checkpoint is None:
             return
@@ -442,7 +442,7 @@ class DatasiteOwnerSyncer(BaseModelCallbackMixin):
             since = _last_persisted_event_timestamp(
                 state.full_checkpoint, state.incremental_checkpoints
             )
-            self._rolling_state = RollingState(
+            self._rolling_state = RollingStateV1(
                 email=self.email, base_checkpoint_timestamp=since or 0.0
             )
             return []
@@ -1082,7 +1082,7 @@ class DatasiteOwnerSyncer(BaseModelCallbackMixin):
             content=events_message,
         )
 
-    def _apply_rolling_state_to_cache(self, rolling_state: RollingState) -> None:
+    def _apply_rolling_state_to_cache(self, rolling_state: RollingStateV1) -> None:
         """Apply events from rolling state to the cache."""
         for event in rolling_state.events:
             if event.is_deleted:
@@ -1191,7 +1191,7 @@ class DatasiteOwnerSyncer(BaseModelCallbackMixin):
         base_timestamp = (
             self._rolling_state.last_event_timestamp or incremental_cp.timestamp
         )
-        self._rolling_state = RollingState(
+        self._rolling_state = RollingStateV1(
             email=self.email,
             base_checkpoint_timestamp=base_timestamp,
         )
@@ -1201,7 +1201,7 @@ class DatasiteOwnerSyncer(BaseModelCallbackMixin):
 
         return incremental_cp
 
-    def create_checkpoint(self) -> Checkpoint:
+    def create_checkpoint(self) -> CheckpointV2:
         """
         Create a full checkpoint from current cache state.
 
@@ -1209,7 +1209,7 @@ class DatasiteOwnerSyncer(BaseModelCallbackMixin):
         Used for legacy compatibility and when manually creating checkpoints.
 
         Returns:
-            The created Checkpoint object.
+            The created CheckpointV2 object.
         """
         self._require_owner_state()
         self._load_rolling_state()
@@ -1224,7 +1224,7 @@ class DatasiteOwnerSyncer(BaseModelCallbackMixin):
             # Reset rolling state after checkpoint creation
             self.connection_router.delete_rolling_state()
             base_timestamp = last_event_timestamp or checkpoint.timestamp
-            self._rolling_state = RollingState(
+            self._rolling_state = RollingStateV1(
                 email=self.email,
                 base_checkpoint_timestamp=base_timestamp,
             )
@@ -1267,7 +1267,7 @@ class DatasiteOwnerSyncer(BaseModelCallbackMixin):
         count = self.connection_router.get_incremental_checkpoint_count()
         return count >= threshold
 
-    def compact_checkpoints(self) -> Checkpoint:
+    def compact_checkpoints(self) -> CheckpointV2:
         """
         Compact all incremental checkpoints into a single full checkpoint.
 
@@ -1279,7 +1279,7 @@ class DatasiteOwnerSyncer(BaseModelCallbackMixin):
         incremental checkpoints.
 
         Returns:
-            The compacted Checkpoint object.
+            The compacted CheckpointV2 object.
         """
         self._require_owner_state()
         print("Compacting incremental checkpoints...")
@@ -1301,7 +1301,7 @@ class DatasiteOwnerSyncer(BaseModelCallbackMixin):
             event for checkpoint in incrementals_in_order for event in checkpoint.events
         ]
         if existing_checkpoint is None:
-            compacted = Checkpoint(email=self.email).with_events(events)
+            compacted = CheckpointV2(email=self.email).with_events(events)
         else:
             print(
                 f"Merging with existing full checkpoint "
@@ -1324,7 +1324,7 @@ class DatasiteOwnerSyncer(BaseModelCallbackMixin):
         self,
         threshold: int = DEFAULT_CHECKPOINT_EVENT_THRESHOLD,
         compacting_threshold: int = DEFAULT_COMPACTING_THRESHOLD,
-    ) -> IncrementalCheckpoint | Checkpoint | None:
+    ) -> IncrementalCheckpoint | CheckpointV2 | None:
         """
         Try to create incremental checkpoint and/or compact if thresholds exceeded.
 

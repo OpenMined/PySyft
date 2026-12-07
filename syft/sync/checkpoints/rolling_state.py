@@ -44,7 +44,7 @@ def raise_for_later_version(version: int) -> None:
         )
 
 
-class RollingState(BaseModel):
+class RollingStateV1(BaseModel):
     """
     Rolling state keeps the latest state of each file since the last checkpoint.
 
@@ -132,7 +132,7 @@ class RollingState(BaseModel):
         return compress_data(self.model_dump_json().encode("utf-8"))
 
     @classmethod
-    def from_compressed_data(cls, data: bytes) -> "RollingState":
+    def from_compressed_data(cls, data: bytes) -> "RollingStateV1":
         """Load rolling state from compressed data."""
         uncompressed_data = uncompress_data(data)
         state = cls.model_validate_json(uncompressed_data)

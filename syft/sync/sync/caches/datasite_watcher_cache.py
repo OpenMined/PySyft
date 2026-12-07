@@ -9,10 +9,10 @@ from pydantic import BaseModel, Field
 
 from syft.sync.checkpoints.checkpoint import (
     DEFAULT_CHECKPOINT_EVENT_THRESHOLD,
-    Checkpoint,
-    CheckpointFile,
+    CheckpointV2,
+    CheckpointFileV2,
 )
-from syft.sync.checkpoints.rolling_state import RollingState
+from syft.sync.checkpoints.rolling_state import RollingStateV1
 from syft.sync.connections.connection_router import ConnectionRouter
 from syft.sync.connections.exceptions import ConnectionUnavailableError
 from syft.sync.connections.protocols import OUTBOX_LOOKBACK_SECONDS
@@ -126,7 +126,7 @@ class DataSiteWatcherCache(BaseModel):
     persist_watcher_state: bool
     # The changes from each peer since its checkpoint, and the ids of the
     # events messages received from it lately.
-    rolling_state_per_peer: Dict[str, RollingState] = {}
+    rolling_state_per_peer: Dict[str, RollingStateV1] = {}
     # Base syftbox folder
     syftbox_folder: Path | None = None
     # Collections to sync down (prefix + local subpath per collection type)
@@ -367,7 +367,7 @@ class DataSiteWatcherCache(BaseModel):
             # 0.0 means no checkpoint yet, as for the DO's own rolling state.
             self.rolling_state_per_peer.setdefault(
                 peer_email,
-                RollingState(email=peer_email, base_checkpoint_timestamp=0.0),
+                RollingStateV1(email=peer_email, base_checkpoint_timestamp=0.0),
             )
 
     def _restore_checkpoint_states(self, peer_emails: list[str]) -> None:
@@ -446,8 +446,8 @@ class DataSiteWatcherCache(BaseModel):
     def _apply_checkpoint_state(
         self,
         peer_email: str,
-        checkpoint: Checkpoint | None,
-        rolling_state: RollingState | None,
+        checkpoint: CheckpointV2 | None,
+        rolling_state: RollingStateV1 | None,
     ) -> None:
         """Write the files of ``checkpoint`` and apply the changes of
         ``rolling_state``, each one only if there is one. The checkpoint goes
@@ -457,13 +457,13 @@ class DataSiteWatcherCache(BaseModel):
         if rolling_state is not None:
             self._restore_rolling_state(peer_email, rolling_state)
 
-    def _restore_checkpoint(self, checkpoint: Checkpoint) -> None:
+    def _restore_checkpoint(self, checkpoint: CheckpointV2) -> None:
         """Write the files of ``checkpoint``."""
         for file in checkpoint.files:
             self._restore_checkpoint_file(checkpoint.email, file)
 
     def _restore_rolling_state(
-        self, peer_email: str, rolling_state: RollingState
+        self, peer_email: str, rolling_state: RollingStateV1
     ) -> None:
         """Apply the changes of ``rolling_state``, and record the message ids
         it received."""
@@ -472,7 +472,7 @@ class DataSiteWatcherCache(BaseModel):
         self.rolling_state_per_peer[peer_email] = rolling_state
 
     def _restore_checkpoint_file(
-        self, datasite_email: str, file: CheckpointFile
+        self, datasite_email: str, file: CheckpointFileV2
     ) -> None:
         path_in_syftbox = Path(datasite_email) / file.path
         self.file_connection.write_file(str(path_in_syftbox), file.content)
@@ -500,19 +500,19 @@ class DataSiteWatcherCache(BaseModel):
         rolling_state = self._rolling_state_local(peer_email)
         checkpoint = self._read_local_checkpoint(peer_email)
         if checkpoint is None:
-            checkpoint = Checkpoint(email=peer_email)
+            checkpoint = CheckpointV2(email=peer_email)
         folded = checkpoint.with_events(rolling_state.events)
         # The checkpoint goes first. After a stop between the two saves, the old
         # rolling state only repeats changes that the checkpoint has.
         self._save_checkpoint(peer_email, folded)
-        self.rolling_state_per_peer[peer_email] = RollingState(
+        self.rolling_state_per_peer[peer_email] = RollingStateV1(
             email=peer_email,
             base_checkpoint_timestamp=folded.timestamp,
             received_msg_ids=rolling_state.received_msg_ids,
         )
         self._save_rolling_state(peer_email)
 
-    def _save_checkpoint(self, peer_email: str, checkpoint: Checkpoint) -> None:
+    def _save_checkpoint(self, peer_email: str, checkpoint: CheckpointV2) -> None:
         """Save ``checkpoint`` in the local copy, then on the DS's Drive."""
         self._write_local_checkpoint(peer_email, checkpoint)
         self.connection_router.watcher_save_checkpoint(peer_email, checkpoint)
@@ -543,7 +543,7 @@ class DataSiteWatcherCache(BaseModel):
 
     def _load_local_checkpoint_state(
         self, peer_email: str
-    ) -> tuple[Checkpoint | None, RollingState | None]:
+    ) -> tuple[CheckpointV2 | None, RollingStateV1 | None]:
         """The checkpoint and the rolling state of ``peer_email`` in the local
         copy, each None when there is none.
 
@@ -558,16 +558,16 @@ class DataSiteWatcherCache(BaseModel):
         if not self.local_checkpoint_state_writer.has_file(path):
             return checkpoint, None
         data = self._read_local_file(path)
-        return checkpoint, RollingState.from_compressed_data(data)
+        return checkpoint, RollingStateV1.from_compressed_data(data)
 
-    def _read_local_checkpoint(self, peer_email: str) -> Checkpoint | None:
+    def _read_local_checkpoint(self, peer_email: str) -> CheckpointV2 | None:
         """The checkpoint of ``peer_email`` in the local copy, or None."""
         path = self._local_checkpoint_state_path(
             peer_email, WATCHER_CHECKPOINT_FILE_NAME
         )
         if not self.local_checkpoint_state_writer.has_file(path):
             return None
-        return Checkpoint.from_compressed_data(self._read_local_file(path))
+        return CheckpointV2.from_compressed_data(self._read_local_file(path))
 
     def _read_local_file(self, path: str) -> bytes:
         """The bytes of ``path`` in the local copy. The file connection returns
@@ -577,8 +577,8 @@ class DataSiteWatcherCache(BaseModel):
     def _replace_local_checkpoint_state(
         self,
         peer_email: str,
-        checkpoint: Checkpoint | None,
-        rolling_state: RollingState | None,
+        checkpoint: CheckpointV2 | None,
+        rolling_state: RollingStateV1 | None,
     ) -> None:
         """Make the local copy of ``peer_email`` hold ``checkpoint`` and
         ``rolling_state``, and nothing else."""
@@ -588,14 +588,16 @@ class DataSiteWatcherCache(BaseModel):
         if rolling_state is not None:
             self._write_local_rolling_state(peer_email, rolling_state)
 
-    def _write_local_checkpoint(self, peer_email: str, checkpoint: Checkpoint) -> None:
+    def _write_local_checkpoint(
+        self, peer_email: str, checkpoint: CheckpointV2
+    ) -> None:
         self.local_checkpoint_state_writer.write_file(
             self._local_checkpoint_state_path(peer_email, WATCHER_CHECKPOINT_FILE_NAME),
             checkpoint.as_compressed_data(),
         )
 
     def _write_local_rolling_state(
-        self, peer_email: str, rolling_state: RollingState
+        self, peer_email: str, rolling_state: RollingStateV1
     ) -> None:
         self.local_checkpoint_state_writer.write_file(
             self._local_checkpoint_state_path(
@@ -604,7 +606,7 @@ class DataSiteWatcherCache(BaseModel):
             rolling_state.as_compressed_data(),
         )
 
-    def _rolling_state_local(self, peer_email: str) -> RollingState:
+    def _rolling_state_local(self, peer_email: str) -> RollingStateV1:
         """The changes from ``peer_email`` since its checkpoint, as held in
         memory. ``_save_rolling_state`` writes them to the DS's storage.
 

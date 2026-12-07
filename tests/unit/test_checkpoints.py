@@ -18,10 +18,10 @@ from syft.sync.checkpoints.checkpoint import (
     CHECKPOINT_FILENAME_PREFIX,
     CHECKPOINT_VERSION,
     INCREMENTAL_CHECKPOINT_PREFIX,
-    Checkpoint,
+    CheckpointV2,
     IncrementalCheckpoint,
 )
-from syft.sync.checkpoints.rolling_state import ROLLING_STATE_VERSION, RollingState
+from syft.sync.checkpoints.rolling_state import ROLLING_STATE_VERSION, RollingStateV1
 from syft.sync.connections.drive.gdrive_client import GDriveClient
 from syft.sync.connections.drive.mock_drive_service import (
     http_error,
@@ -369,7 +369,7 @@ def test_incremental_checkpoint_deduplication():
     do_email = do_manager.email
 
     # Manually build rolling state with duplicate paths (bypasses hash conflict check)
-    rs = RollingState(
+    rs = RollingStateV1(
         email=do_email,
         base_checkpoint_timestamp=0.0,
     )
@@ -572,8 +572,8 @@ def test_try_create_checkpoint_triggers_compacting():
     # This should create incremental #3 AND trigger compacting (threshold=3, compacting=3)
     result = syncer.try_create_checkpoint(threshold=3, compacting_threshold=3)
 
-    # Result should be a full Checkpoint (from compacting), not IncrementalCheckpoint
-    assert isinstance(result, Checkpoint)
+    # Result should be a full CheckpointV2 (from compacting), not IncrementalCheckpoint
+    assert isinstance(result, CheckpointV2)
 
     # All incrementals should be deleted, full checkpoint created
     assert do_manager._connection_router.get_incremental_checkpoint_count() == 0
@@ -835,24 +835,24 @@ def test_incremental_left_after_compaction_does_not_revert_a_file():
 
 def test_checkpoint_of_later_version_refused():
     later_version = CHECKPOINT_VERSION + 1
-    checkpoint = Checkpoint(email="do@example.com", version=later_version)
+    checkpoint = CheckpointV2(email="do@example.com", version=later_version)
 
     with pytest.raises(ValueError, match=f"version {later_version}"):
-        Checkpoint.from_compressed_data(checkpoint.as_compressed_data())
+        CheckpointV2.from_compressed_data(checkpoint.as_compressed_data())
 
 
 def test_rolling_state_of_later_version_refused():
     later_version = ROLLING_STATE_VERSION + 1
-    state = RollingState(
+    state = RollingStateV1(
         email="do@example.com", base_checkpoint_timestamp=0.0, version=later_version
     )
 
     with pytest.raises(ValueError, match=f"version {later_version}"):
-        RollingState.from_compressed_data(state.as_compressed_data())
+        RollingStateV1.from_compressed_data(state.as_compressed_data())
 
 
 def test_checkpoint_with_change_without_content_raises():
-    checkpoint = Checkpoint(email="do@example.com")
+    checkpoint = CheckpointV2(email="do@example.com")
     change = get_mock_event("do@example.com/a.txt").model_copy(update={"content": None})
 
     with pytest.raises(ValueError, match="no content or no hash"):

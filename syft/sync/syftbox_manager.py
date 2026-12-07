@@ -1410,7 +1410,7 @@ class SyftboxManager(BaseModelCallbackMixin):
         Only available for Data Owners (DO).
 
         Returns:
-            The created Checkpoint object.
+            The created CheckpointV2 object.
 
         Raises:
             ValueError: If called on a Data Scientist client.
@@ -1470,7 +1470,7 @@ class SyftboxManager(BaseModelCallbackMixin):
             threshold: Create checkpoint if events since last checkpoint >= threshold.
 
         Returns:
-            The created Checkpoint, or None if not needed or not a DO.
+            The created CheckpointV2, or None if not needed or not a DO.
         """
         if not self.has_do_role:
             return None

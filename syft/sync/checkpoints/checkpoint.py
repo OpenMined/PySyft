@@ -3,12 +3,12 @@ Checkpoint data models for syft.
 
 Two types of checkpoints:
 1. IncrementalCheckpoint - stores events for a range (e.g., events 1-50)
-2. Checkpoint - full state snapshot (used after compacting)
+2. CheckpointV2 - full state snapshot (used after compacting)
 
 Flow:
-- Events accumulate in RollingState
-- At threshold (e.g., 50 events): RollingState → IncrementalCheckpoint
-- After N incremental checkpoints: compact into single full Checkpoint
+- Events accumulate in RollingStateV1
+- At threshold (e.g., 50 events): RollingStateV1 → IncrementalCheckpoint
+- After N incremental checkpoints: compact into single full CheckpointV2
 """
 
 import json
@@ -69,7 +69,7 @@ DEFAULT_COMPACTING_THRESHOLD = 4
 DEFAULT_CHECKPOINT_EVENT_THRESHOLD = 50
 
 
-class CheckpointFile(BaseModel):
+class CheckpointFileV2(BaseModel):
     """Represents a single file in the checkpoint."""
 
     model_config = ConfigDict(ser_json_bytes="base64", val_json_bytes="base64")
@@ -79,7 +79,7 @@ class CheckpointFile(BaseModel):
     content: bytes  # File content; text as UTF-8
 
 
-class Checkpoint(BaseModel):
+class CheckpointV2(BaseModel):
     """
     A checkpoint is a complete snapshot of the current state.
 
@@ -91,7 +91,7 @@ class Checkpoint(BaseModel):
     timestamp: float = Field(default_factory=create_event_timestamp)
     email: str
     last_event_timestamp: float | None = None  # Timestamp of last event included
-    files: List[CheckpointFile] = []
+    files: List[CheckpointFileV2] = []
 
     @field_validator("email")
     @classmethod
@@ -124,7 +124,7 @@ class Checkpoint(BaseModel):
         file_hashes: Dict[str, str],
         file_contents: Dict[str, str | bytes],
         last_event_timestamp: float | None = None,
-    ) -> "Checkpoint":
+    ) -> "CheckpointV2":
         """
         Create a checkpoint from file_hashes dict and file contents.
 
@@ -140,7 +140,7 @@ class Checkpoint(BaseModel):
             content = file_contents.get(path_str) or file_contents.get(path)
             if content is not None:
                 files.append(
-                    CheckpointFile(
+                    CheckpointFileV2(
                         path=path_str,
                         hash=hash_value,
                         content=content_bytes(content),
@@ -160,7 +160,7 @@ class Checkpoint(BaseModel):
         """Get file contents as a dict mapping path to content."""
         return {f.path: f.content for f in self.files}
 
-    def with_events(self, events: List["FileChangeEvent"]) -> "Checkpoint":
+    def with_events(self, events: List["FileChangeEvent"]) -> "CheckpointV2":
         """A new checkpoint: these files with ``events`` applied in order. A
         change sets its file, and a delete removes it.
 
@@ -178,12 +178,12 @@ class Checkpoint(BaseModel):
                     f"The change of {path} in {self.email} has no content or no hash."
                 )
             else:
-                files[path] = CheckpointFile(
+                files[path] = CheckpointFileV2(
                     path=path, hash=event.new_hash, content=content_bytes(event.content)
                 )
             if last_event_timestamp is None or event.timestamp > last_event_timestamp:
                 last_event_timestamp = event.timestamp
-        return Checkpoint(
+        return CheckpointV2(
             email=self.email,
             files=list(files.values()),
             last_event_timestamp=last_event_timestamp,
@@ -194,7 +194,7 @@ class Checkpoint(BaseModel):
         return compress_data(self.model_dump_json().encode("utf-8"))
 
     @classmethod
-    def from_compressed_data(cls, data: bytes) -> "Checkpoint":
+    def from_compressed_data(cls, data: bytes) -> "CheckpointV2":
         """Load checkpoint from compressed data. A version 1 checkpoint, which
         held text content, loads as the current version."""
         uncompressed_data = uncompress_data(data)
@@ -209,14 +209,14 @@ class IncrementalCheckpoint(BaseModel):
     """
     An incremental checkpoint stores events for a specific range.
 
-    Unlike a full Checkpoint (which stores complete file state), an incremental
-    checkpoint stores FileChangeEvent objects - the same structure as RollingState.
+    Unlike a full CheckpointV2 (which stores complete file state), an incremental
+    checkpoint stores FileChangeEvent objects - the same structure as RollingStateV1.
     This enables efficient storage and simple compacting.
 
     Example: If checkpoint threshold is 50:
     - IncrementalCheckpoint #1: events 1-50
     - IncrementalCheckpoint #2: events 51-100
-    - After compacting: single full Checkpoint with merged state
+    - After compacting: single full CheckpointV2 with merged state
     """
 
     version: int = INCREMENTAL_CHECKPOINT_VERSION

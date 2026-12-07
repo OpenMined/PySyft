@@ -1,8 +1,8 @@
-"""Tests for RollingState functionality.
+"""Tests for RollingStateV1 functionality.
 
 Tests verify that:
-1. RollingState is uploaded and retrieved correctly
-2. RollingState can be deleted
+1. RollingStateV1 is uploaded and retrieved correctly
+2. RollingStateV1 can be deleted
 3. Uploading replaces existing rolling state
 """
 
@@ -14,7 +14,7 @@ from googleapiclient.errors import HttpError
 from syft.sync.connections.drive.drive_owner_store import DriveOwnerStoreConnection
 from syft.sync.checkpoints.rolling_state import (
     ROLLING_STATE_FILENAME_PREFIX,
-    RollingState,
+    RollingStateV1,
 )
 from syft.sync.connections.drive.gdrive_client import GDriveClient
 from syft.sync.connections.drive.mock_drive_service import (
@@ -33,7 +33,7 @@ def test_upload_and_get_rolling_state():
     _, do_manager = SyftboxManager.pair_with_mock_drive_service_connection()
 
     # Create a rolling state
-    rs = RollingState(
+    rs = RollingStateV1(
         email=do_manager.email,
         base_checkpoint_timestamp=time.time(),
     )
@@ -55,7 +55,7 @@ def test_delete_rolling_state():
     _, do_manager = SyftboxManager.pair_with_mock_drive_service_connection()
 
     # Create and upload a rolling state
-    rs = RollingState(
+    rs = RollingStateV1(
         email=do_manager.email,
         base_checkpoint_timestamp=time.time(),
     )
@@ -76,14 +76,14 @@ def test_upload_replaces_existing_rolling_state():
     _, do_manager = SyftboxManager.pair_with_mock_drive_service_connection()
 
     # Create and upload first rolling state
-    rs1 = RollingState(
+    rs1 = RollingStateV1(
         email=do_manager.email,
         base_checkpoint_timestamp=1000.0,
     )
     do_manager._connection_router.upload_rolling_state(rs1)
 
     # Create and upload second rolling state
-    rs2 = RollingState(
+    rs2 = RollingStateV1(
         email=do_manager.email,
         base_checkpoint_timestamp=2000.0,
     )
@@ -217,7 +217,7 @@ def test_checkpoint_resets_rolling_state():
 
 def test_rolling_state_deduplicates_by_path():
     """Test that rolling state only keeps the latest event per file path."""
-    rs = RollingState(
+    rs = RollingStateV1(
         email="test@test.com",
         base_checkpoint_timestamp=1000.0,
     )
@@ -244,7 +244,7 @@ def test_rolling_state_deduplicates_by_path():
 
 def test_rolling_state_clear_resets_base_timestamp():
     """Test that clear() resets events and updates base_checkpoint_timestamp."""
-    rs = RollingState(
+    rs = RollingStateV1(
         email="test@test.com",
         base_checkpoint_timestamp=1000.0,
     )
