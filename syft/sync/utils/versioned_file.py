@@ -21,7 +21,12 @@ def read_versioned_json(
         ValueError: if a later client wrote the file, or it has another shape.
     """
     text = path.read_text()
-    version = json.loads(text)["version"]
+    data = json.loads(text)
+    if not isinstance(data, dict) or "version" not in data:
+        raise ValueError(f"The {kind} at {path} is missing a 'version' field.")
+    version = data["version"]
+    if not isinstance(version, int) or isinstance(version, bool):
+        raise ValueError(f"The {kind} at {path} has an invalid version: {version!r}.")
     if version > max_version:
         raise ValueError(
             f"The {kind} at {path} has version {version}, and this client "
