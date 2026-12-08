@@ -79,7 +79,7 @@ def load_own_state(
 ) -> MigratableObject:
     """Load the JSON ``data`` as a ``canonical_name`` and migrate it to the
     latest version. JSON saved before the object was versioned loads too.
-    ``context`` is the pydantic validation context, such as a content folder.
+    ``context`` is the pydantic validation context, such as a checkpoint state folder.
 
     Raises:
         ValueError: when ``data`` is not a ``canonical_name``, or has a version

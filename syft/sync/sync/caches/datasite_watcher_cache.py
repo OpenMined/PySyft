@@ -35,7 +35,7 @@ from syft.sync.sync.caches.cache_file_writer_connection import (
     FSFileConnection,
     InMemoryCacheFileConnection,
 )
-from syft.sync.sync.caches.content_folder import ContentFolder
+from syft.sync.sync.caches.checkpoint_state_folder import CheckpointStateFolder
 from syft.sync.sync.collection_spec import CollectionSyncSpec
 from syft.sync.sync.constants import (
     CACHE_DIR,
@@ -105,6 +105,18 @@ class DataSiteWatcherCacheConfig(BaseModel):
     # private dataset in an enclave. On by default.
     freeze_private_datasets: bool = True
 
+    @property
+    def local_checkpoint_state_root(self) -> Path:
+        """The folder with the local copy of the checkpoint state of every peer,
+        when the cache is on disk (``<syftbox>/.cache/watcher_checkpoint_state/``)."""
+        return self.syftbox_folder / CACHE_DIR / WATCHER_CHECKPOINT_STATE_DIR
+
+    @property
+    def message_download_folder(self) -> Path:
+        """Where the events messages of each peer download to, when the cache
+        is on disk (``<syftbox>/.cache/watcher_messages/``)."""
+        return self.syftbox_folder / CACHE_DIR / WATCHER_MESSAGES_DIR
+
 
 class DataSiteWatcherCache(BaseModel):
     file_connection: CacheFileConnection = Field(
@@ -112,7 +124,7 @@ class DataSiteWatcherCache(BaseModel):
     )
     # Writes the local copy of the checkpoint state of each peer, next to the
     # copy on the DS's Drive. The checkpoint state is the checkpoint and the
-    # rolling state. Each peer has a ``ContentFolder`` at ``<peer email>/``,
+    # rolling state. Each peer has a ``CheckpointStateFolder`` at ``<peer email>/``,
     # with a JSON file for each and the content of their files, not encrypted.
     local_checkpoint_state_writer: CacheFileConnection = Field(
         default_factory=InMemoryCacheFileConnection
@@ -167,20 +179,14 @@ class DataSiteWatcherCache(BaseModel):
             # A cache that saves no state never writes a local copy, so it
             # keeps none on disk.
             local_checkpoint_state_writer = (
-                FSFileConnection(
-                    base_dir=config.syftbox_folder
-                    / CACHE_DIR
-                    / WATCHER_CHECKPOINT_STATE_DIR
-                )
+                FSFileConnection(base_dir=config.local_checkpoint_state_root)
                 if config.persist_watcher_state
                 else InMemoryCacheFileConnection[bytes]()
             )
             cache = cls(
                 file_connection=FSFileConnection(base_dir=config.syftbox_folder),
                 local_checkpoint_state_writer=local_checkpoint_state_writer,
-                message_download_folder=(
-                    config.syftbox_folder / CACHE_DIR / WATCHER_MESSAGES_DIR
-                ),
+                message_download_folder=config.message_download_folder,
                 connection_router=connection_router,
                 syftbox_folder=config.syftbox_folder,
                 collection_specs=config.collection_specs,
@@ -338,14 +344,14 @@ class DataSiteWatcherCache(BaseModel):
         for event in accepted:
             if self._write_denied(event):
                 continue
-            if not self.persist_watcher_state:
+            if self.persist_watcher_state:
+                stored_event = StoredFileChangeEvent.from_event(
+                    event, self._local_checkpoint_state_folder(peer_email)
+                )
+                self._apply_event(stored_event)
+                self._rolling_state_local(peer_email).add_event(stored_event)
+            else:
                 self._apply_event(event)
-                continue
-            stored_event = StoredFileChangeEvent.from_event(
-                event, self._local_checkpoint_state_folder(peer_email)
-            )
-            self._apply_event(stored_event)
-            self._rolling_state_local(peer_email).add_event(stored_event)
 
     def _write_denied(self, event: FileChangeEvent) -> bool:
         """Whether ``event`` changes or deletes a file that this cache already
@@ -385,6 +391,8 @@ class DataSiteWatcherCache(BaseModel):
             self.file_hashes.pop(path_key, None)
         else:
             with event.open_content() as content:
+                # Streams the content: FSFileConnection.write_file_from()
+                # copies it in blocks with shutil.copyfileobj.
                 self.file_connection.write_file_from(path, content)
             self.file_hashes[path_key] = event.new_hash
 
@@ -612,9 +620,9 @@ class DataSiteWatcherCache(BaseModel):
 
     # --- The local copy of the checkpoint state ---
 
-    def _local_checkpoint_state_folder(self, peer_email: str) -> ContentFolder:
+    def _local_checkpoint_state_folder(self, peer_email: str) -> CheckpointStateFolder:
         """The folder of ``peer_email`` in the local copy."""
-        return ContentFolder(
+        return CheckpointStateFolder(
             connection=self.local_checkpoint_state_writer, path=peer_email
         )
 
@@ -652,7 +660,9 @@ class DataSiteWatcherCache(BaseModel):
         return checkpoint, rolling_state
 
     @staticmethod
-    def _load_local_checkpoint(folder: ContentFolder) -> StoredCheckpoint | None:
+    def _load_local_checkpoint(
+        folder: CheckpointStateFolder,
+    ) -> StoredCheckpoint | None:
         """The checkpoint in ``folder``, or None."""
         if not folder.has_json(CHECKPOINT_JSON_NAME):
             return None
@@ -660,7 +670,7 @@ class DataSiteWatcherCache(BaseModel):
 
     def _replace_local_checkpoint_state(
         self,
-        folder: ContentFolder,
+        folder: CheckpointStateFolder,
         checkpoint: StoredCheckpoint | None,
         rolling_state: StoredRollingState | None,
     ) -> None:

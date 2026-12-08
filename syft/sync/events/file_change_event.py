@@ -26,9 +26,9 @@ from syft.sync.utils.file_content import (
     content_type_of,
     decode_content,
 )
-from syft.sync.sync.caches.content_folder import (
-    CONTENT_FOLDER_CONTEXT_KEY,
-    ContentFolder,
+from syft.sync.sync.caches.checkpoint_state_folder import (
+    CHECKPOINT_STATE_FOLDER_CONTEXT_KEY,
+    CheckpointStateFolder,
 )
 
 
@@ -186,23 +186,25 @@ class StoredFileChangeEvent(BaseModel):
     # The folder that holds the content, in the file named by ``id``. Not
     # serialized: set when the event is stored, or from the validation context
     # when it is loaded.
-    _content_folder: ContentFolder | None = PrivateAttr(default=None)
+    _checkpoint_state_folder: CheckpointStateFolder | None = PrivateAttr(default=None)
 
     def model_post_init(self, context: Any) -> None:
         if isinstance(context, dict):
-            self._content_folder = context.get(CONTENT_FOLDER_CONTEXT_KEY)
+            self._checkpoint_state_folder = context.get(
+                CHECKPOINT_STATE_FOLDER_CONTEXT_KEY
+            )
 
     @classmethod
     def from_event(
-        cls, event: FileChangeEventV0, content_folder: ContentFolder
+        cls, event: FileChangeEventV0, checkpoint_state_folder: CheckpointStateFolder
     ) -> "StoredFileChangeEvent":
-        """Write the content of ``event`` to ``content_folder``, and return
+        """Write the content of ``event`` to ``checkpoint_state_folder``, and return
         ``event`` without it."""
         if not event.is_deleted:
             with event.open_content() as content:
-                content_folder.write_content(event.id, content)
+                checkpoint_state_folder.write_content(event.id, content)
         stored = cls.model_validate(event.model_dump(exclude={"content"}))
-        stored._content_folder = content_folder
+        stored._checkpoint_state_folder = checkpoint_state_folder
         return stored
 
     @property
@@ -226,9 +228,9 @@ class StoredFileChangeEvent(BaseModel):
         Raises:
             ValueError: for a delete, which has no content.
         """
-        if self.is_deleted or self._content_folder is None:
+        if self.is_deleted or self._checkpoint_state_folder is None:
             raise ValueError(f"The delete of {self.path_in_datasite} has no content.")
-        return self._content_folder.open_content(self.id)
+        return self._checkpoint_state_folder.open_content(self.id)
 
 
 class FileChangeEventsMessageV0(MigratableObject, registry=client_registry):

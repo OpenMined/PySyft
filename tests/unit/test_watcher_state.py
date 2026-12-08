@@ -23,7 +23,7 @@ from syft.sync.sync.caches import datasite_watcher_cache
 from syft.sync.sync.caches.cache_file_writer_connection import (
     InMemoryCacheFileConnection,
 )
-from syft.sync.sync.caches.content_folder import ContentFolder
+from syft.sync.sync.caches.checkpoint_state_folder import CheckpointStateFolder
 from syft.sync.sync.caches.datasite_watcher_cache import DataSiteWatcherCache
 from syft.sync.sync.constants import (
     CACHE_DIR,
@@ -110,7 +110,9 @@ def _saved_on_drive(
     archive = io.BytesIO()
     if not download(do_email, archive):
         return None
-    folder = ContentFolder(connection=InMemoryCacheFileConnection(), path=do_email)
+    folder = CheckpointStateFolder(
+        connection=InMemoryCacheFileConnection(), path=do_email
+    )
     return read_archive(archive, folder)
 
 

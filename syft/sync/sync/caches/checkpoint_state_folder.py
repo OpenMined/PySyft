@@ -1,6 +1,5 @@
-"""A folder of content files, and the JSON files that point to them.
-
-The DS keeps one per DO: the local copy of the checkpoint state of that DO.
+"""The local copy of the checkpoint state of one DO: its JSON files, and the
+content files they point to. The DS keeps one per DO.
 A content file is named by an id and never changes once written. So a new
 content never overwrites one that a JSON file still points to, and a stop in
 the middle of a save leaves the previous JSON files with all their content.
@@ -19,11 +18,11 @@ from pydantic import BaseModel, ConfigDict
 from syft.sync.sync.caches.cache_file_writer_connection import CacheFileConnection
 
 CONTENT_FOLDER_NAME = "content"
-# The key of the validation context that gives a loaded model its content folder.
-CONTENT_FOLDER_CONTEXT_KEY = "content_folder"
+# The validation context key that gives a loaded model its checkpoint state folder.
+CHECKPOINT_STATE_FOLDER_CONTEXT_KEY = "checkpoint_state_folder"
 
 
-class ContentFolder(BaseModel):
+class CheckpointStateFolder(BaseModel):
     """``<path>/<name>.json`` files and the ``<path>/content/<id>`` files they
     point to, in ``connection``."""
 
@@ -35,7 +34,7 @@ class ContentFolder(BaseModel):
 
     def validation_context(self) -> dict[str, Any]:
         """The context to validate a model in, so it points to this folder."""
-        return {CONTENT_FOLDER_CONTEXT_KEY: self}
+        return {CHECKPOINT_STATE_FOLDER_CONTEXT_KEY: self}
 
     # --- Content files ---
 
@@ -58,7 +57,7 @@ class ContentFolder(BaseModel):
         return [i for i in content_ids if str(i) not in file_names]
 
     def delete_content_except(self, content_ids: Iterable[UUID]) -> None:
-        """Delete every file in the content folder but those of
+        """Delete every file in ``content/`` but those of
         ``content_ids``: the content no JSON file points to, and temporary
         files, which a stop in the middle of a save leaves behind."""
         kept_names = {str(i) for i in content_ids}
@@ -94,7 +93,7 @@ def write_content_archive(
     target: BinaryIO,
     json_name: str,
     json_data: bytes,
-    folder: ContentFolder,
+    folder: CheckpointStateFolder,
     content_ids: Iterable[UUID],
 ) -> None:
     """Write a tar.gz to ``target`` of ``json_data`` as ``json_name``, and of
@@ -113,7 +112,7 @@ def write_content_archive(
 
 
 def read_content_archive(
-    source: BinaryIO, json_names: Collection[str], folder: ContentFolder
+    source: BinaryIO, json_names: Collection[str], folder: CheckpointStateFolder
 ) -> dict[str, bytes]:
     """Write each ``content/<id>`` member of the tar.gz ``source`` to
     ``folder``, one at a time, and return the members named in

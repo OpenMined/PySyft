@@ -1,5 +1,5 @@
-"""The checkpoint state of a DS in a content folder: the JSON files of its
-checkpoint and rolling state, the content files they point to, and the tar.gz
+"""The checkpoint state folder of a DS: the JSON files of its checkpoint and
+rolling state, the content files they point to, and the tar.gz
 of both that goes to Drive."""
 
 import io
@@ -21,19 +21,21 @@ from syft.sync.checkpoints.checkpoint import (
 from syft.sync.checkpoints.rolling_state import StoredRollingState
 from syft.sync.events.file_change_event import FileChangeEvent, StoredFileChangeEvent
 from syft.sync.sync.caches.cache_file_writer_connection import FSFileConnection
-from syft.sync.sync.caches.content_folder import ContentFolder
+from syft.sync.sync.caches.checkpoint_state_folder import CheckpointStateFolder
 from tests.unit.utils import get_mock_event
 
 DO = "do@example.com"
 LARGE_FILE_SIZE = 10 * 1024 * 1024
 
 
-def _folder(base_dir: Path) -> ContentFolder:
-    return ContentFolder(connection=FSFileConnection(base_dir=base_dir), path=DO)
+def _folder(base_dir: Path) -> CheckpointStateFolder:
+    return CheckpointStateFolder(
+        connection=FSFileConnection(base_dir=base_dir), path=DO
+    )
 
 
 def _rolling_state_with(
-    events: list[FileChangeEvent], folder: ContentFolder
+    events: list[FileChangeEvent], folder: CheckpointStateFolder
 ) -> StoredRollingState:
     """A rolling state of ``events``, their content stored in ``folder``."""
     rolling_state = StoredRollingState(email=DO, base_checkpoint_timestamp=0.0)
@@ -70,7 +72,7 @@ def test_rolling_state_archive_round_trip_keeps_content(tmp_path):
     assert restored.events[0].content == event.content
 
 
-def test_read_archive_refuses_file_outside_content_folder(tmp_path):
+def test_read_archive_refuses_file_outside_checkpoint_state_folder(tmp_path):
     archive = io.BytesIO()
     with tarfile.open(fileobj=archive, mode="w:gz") as tar:
         info = tarfile.TarInfo("../escaped.txt")

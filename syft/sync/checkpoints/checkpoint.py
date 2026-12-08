@@ -22,9 +22,9 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
 from syft_migration import MigratableObject
 
 from syft.migrations import load_own_state, own_state_registry
-from syft.sync.sync.caches.content_folder import (
-    CONTENT_FOLDER_CONTEXT_KEY,
-    ContentFolder,
+from syft.sync.sync.caches.checkpoint_state_folder import (
+    CHECKPOINT_STATE_FOLDER_CONTEXT_KEY,
+    CheckpointStateFolder,
     read_content_archive,
     write_content_archive,
 )
@@ -237,22 +237,24 @@ class StoredCheckpointFileV1(BaseModel):
 
     # The folder that holds the content. Not serialized: set when the file is
     # stored, or from the validation context when it is loaded.
-    _content_folder: ContentFolder | None = PrivateAttr(default=None)
+    _checkpoint_state_folder: CheckpointStateFolder | None = PrivateAttr(default=None)
 
     def model_post_init(self, context: Any) -> None:
         if isinstance(context, dict):
-            self._content_folder = context.get(CONTENT_FOLDER_CONTEXT_KEY)
+            self._checkpoint_state_folder = context.get(
+                CHECKPOINT_STATE_FOLDER_CONTEXT_KEY
+            )
 
     @classmethod
     def store(
-        cls, path: str, file_hash: str, content: BinaryIO, folder: ContentFolder
+        cls, path: str, file_hash: str, content: BinaryIO, folder: CheckpointStateFolder
     ) -> "StoredCheckpointFileV1":
         """The file ``path``, with ``content`` copied to a new content file in
         ``folder``."""
         content_id = uuid4()
         folder.write_content(content_id, content)
         file = cls(path=path, hash=file_hash, content_id=content_id)
-        file._content_folder = folder
+        file._checkpoint_state_folder = folder
         return file
 
     @property
@@ -265,17 +267,19 @@ class StoredCheckpointFileV1(BaseModel):
         """The content as a stream, to copy it without reading it into memory.
 
         Raises:
-            ValueError: if the file has no content folder.
+            ValueError: if the file has no checkpoint state folder.
         """
-        if self._content_folder is None:
-            raise ValueError(f"The checkpoint file {self.path} has no content folder.")
-        return self._content_folder.open_content(self.content_id)
+        if self._checkpoint_state_folder is None:
+            raise ValueError(
+                f"The checkpoint file {self.path} has no checkpoint state folder."
+            )
+        return self._checkpoint_state_folder.open_content(self.content_id)
 
 
 class StoredCheckpointV1(MigratableObject, registry=own_state_registry):
     """Every file a DS received from a DO, up to the DO's last change before
     the checkpoint. It holds only the path and hash of each file: the content
-    is a file in the DO's content folder.
+    is a file in the DO's checkpoint state folder.
     """
 
     canonical_name: str = STORED_CHECKPOINT_CANONICAL_NAME
@@ -300,7 +304,7 @@ class StoredCheckpointV1(MigratableObject, registry=own_state_registry):
         return [file.content_id for file in self.files]
 
     def with_events(
-        self, events: List["StoredFileChangeEvent"], folder: ContentFolder
+        self, events: List["StoredFileChangeEvent"], folder: CheckpointStateFolder
     ) -> "StoredCheckpointV1":
         """A new checkpoint: these files with ``events`` applied in order. A
         change sets its file, with a copy of its content in ``folder``; a
@@ -331,9 +335,9 @@ class StoredCheckpointV1(MigratableObject, registry=own_state_registry):
         checkpoint._dropped_content_ids = dropped_content_ids
         return checkpoint
 
-    # --- In a content folder ---
+    # --- In a checkpoint state folder ---
 
-    def save(self, folder: ContentFolder) -> None:
+    def save(self, folder: CheckpointStateFolder) -> None:
         """Write the JSON of this checkpoint to ``folder``, then delete the
         content of the files it dropped."""
         folder.write_json(CHECKPOINT_JSON_NAME, self.model_dump_json().encode())
@@ -342,7 +346,7 @@ class StoredCheckpointV1(MigratableObject, registry=own_state_registry):
         self._dropped_content_ids = []
 
     @classmethod
-    def load(cls, folder: ContentFolder) -> "StoredCheckpointV1":
+    def load(cls, folder: CheckpointStateFolder) -> "StoredCheckpointV1":
         """The checkpoint saved in ``folder``.
 
         Raises:
@@ -351,7 +355,9 @@ class StoredCheckpointV1(MigratableObject, registry=own_state_registry):
         return cls.from_json(folder.read_json(CHECKPOINT_JSON_NAME), folder)
 
     @classmethod
-    def from_json(cls, data: bytes, folder: ContentFolder) -> "StoredCheckpointV1":
+    def from_json(
+        cls, data: bytes, folder: CheckpointStateFolder
+    ) -> "StoredCheckpointV1":
         """The checkpoint of the JSON ``data``, its files pointing to their
         content in ``folder``.
 
@@ -365,7 +371,7 @@ class StoredCheckpointV1(MigratableObject, registry=own_state_registry):
 
     # --- As one archive ---
 
-    def write_archive(self, target: BinaryIO, folder: ContentFolder) -> None:
+    def write_archive(self, target: BinaryIO, folder: CheckpointStateFolder) -> None:
         """Write a tar.gz of the JSON and the content of the files in
         ``folder`` to ``target``, one file at a time."""
         write_content_archive(
@@ -378,7 +384,7 @@ class StoredCheckpointV1(MigratableObject, registry=own_state_registry):
 
     @classmethod
     def read_archive(
-        cls, source: BinaryIO, folder: ContentFolder
+        cls, source: BinaryIO, folder: CheckpointStateFolder
     ) -> "StoredCheckpointV1":
         """The checkpoint in the tar.gz ``source``, with the content of its
         files written to ``folder`` one file at a time.

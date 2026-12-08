@@ -25,8 +25,8 @@ from syft.sync.events.file_change_event import (
     FileChangeEventsMessage,
     StoredFileChangeEvent,
 )
-from syft.sync.sync.caches.content_folder import (
-    ContentFolder,
+from syft.sync.sync.caches.checkpoint_state_folder import (
+    CheckpointStateFolder,
     read_content_archive,
     write_content_archive,
 )
@@ -190,8 +190,8 @@ class StoredRollingStateV1(MigratableObject, registry=own_state_registry):
     ids of the events messages it received lately.
 
     It holds the latest event of each path, and only its metadata: the content
-    of each event is a file in the DO's content folder. Adding an event writes
-    no content, because the event was stored when it was received.
+    of each event is a file in the DO's checkpoint state folder. Adding an
+    event writes no content, because the event was stored when it was received.
     """
 
     canonical_name: str = STORED_ROLLING_STATE_CANONICAL_NAME
@@ -248,9 +248,9 @@ class StoredRollingStateV1(MigratableObject, registry=own_state_registry):
     def _drop_content_of(self, events: list[StoredFileChangeEvent]) -> None:
         self._dropped_content_ids += [e.id for e in events if not e.is_deleted]
 
-    # --- In a content folder ---
+    # --- In a checkpoint state folder ---
 
-    def save(self, folder: ContentFolder) -> None:
+    def save(self, folder: CheckpointStateFolder) -> None:
         """Write the JSON of this rolling state to ``folder``, then delete the
         content of the events it dropped."""
         folder.write_json(ROLLING_STATE_JSON_NAME, self.model_dump_json().encode())
@@ -259,7 +259,7 @@ class StoredRollingStateV1(MigratableObject, registry=own_state_registry):
         self._dropped_content_ids = []
 
     @classmethod
-    def load(cls, folder: ContentFolder) -> "StoredRollingStateV1":
+    def load(cls, folder: CheckpointStateFolder) -> "StoredRollingStateV1":
         """The rolling state saved in ``folder``.
 
         Raises:
@@ -268,7 +268,9 @@ class StoredRollingStateV1(MigratableObject, registry=own_state_registry):
         return cls.from_json(folder.read_json(ROLLING_STATE_JSON_NAME), folder)
 
     @classmethod
-    def from_json(cls, data: bytes, folder: ContentFolder) -> "StoredRollingStateV1":
+    def from_json(
+        cls, data: bytes, folder: CheckpointStateFolder
+    ) -> "StoredRollingStateV1":
         """The rolling state of the JSON ``data``, its events pointing to their
         content in ``folder``.
 
@@ -282,7 +284,7 @@ class StoredRollingStateV1(MigratableObject, registry=own_state_registry):
 
     # --- As one archive ---
 
-    def write_archive(self, target: BinaryIO, folder: ContentFolder) -> None:
+    def write_archive(self, target: BinaryIO, folder: CheckpointStateFolder) -> None:
         """Write a tar.gz of the JSON and the content of the events in
         ``folder`` to ``target``, one file at a time."""
         write_content_archive(
@@ -295,7 +297,7 @@ class StoredRollingStateV1(MigratableObject, registry=own_state_registry):
 
     @classmethod
     def read_archive(
-        cls, source: BinaryIO, folder: ContentFolder
+        cls, source: BinaryIO, folder: CheckpointStateFolder
     ) -> "StoredRollingStateV1":
         """The rolling state in the tar.gz ``source``, with the content of its
         events written to ``folder`` one file at a time.
