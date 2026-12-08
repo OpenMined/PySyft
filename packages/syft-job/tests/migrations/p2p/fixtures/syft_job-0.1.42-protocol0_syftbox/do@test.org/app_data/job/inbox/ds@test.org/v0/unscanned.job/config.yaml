@@ -1,0 +1,15 @@
+canonical_name: JobSubmissionMetadata
+code_path: null
+datasets: null
+dependencies: []
+entrypoint: null
+files:
+  - script.sh
+headers:
+  submission_hash: 71ee03092c8b583f295dc53de941326150b95c1a13754aacbe359ad3b257c4a3
+is_folder_submission: false
+job_type: local
+name: unscanned.job
+submitted_at: '2026-12-08T10:54:42.478987Z'
+type: bash
+version: '0'

@@ -49,4 +49,4 @@ repos:
       - id: prettier
         # migrations/history/ holds release artifacts that CD writes and commits
         # during a release, without pre-commit; they are frozen, never formatted.
-        exclude: (\.min\.(js|css)$|^ci/|^test_outputs/|^packages/syft-datasets/tests/migrations/(p2p|unit)/fixtures/|/migrations/history/)
+        exclude: (\.min\.(js|css)$|^ci/|^test_outputs/|^(packages/[^/]+/)?tests/migrations/p2p/fixtures/|^packages/syft-datasets/tests/migrations/unit/fixtures/|/migrations/history/)

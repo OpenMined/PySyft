@@ -1,0 +1,15 @@
+canonical_name: Dataset
+version: '0'
+uid: 47fb4d24-c98f-4415-9998-14526922694c
+created_at: '2026-12-08T10:54:14.965153Z'
+updated_at: '2026-12-08T10:54:14.965153Z'
+name: demo
+summary: demo dataset
+tags:
+- demo
+location: null
+mock_url: syft://do@test.org/public/syft_datasets/v0/demo
+private_url: syft://do@test.org/private/syft_datasets/v0/demo
+readme_url: syft://do@test.org/public/syft_datasets/v0/demo/readme.md
+mock_files_urls:
+- syft://do@test.org/public/syft_datasets/v0/demo/mock.csv
