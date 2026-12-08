@@ -134,14 +134,15 @@ def test_checkpoint_saved_before_versioning_loads_base64_content():
 
 
 def test_rolling_state_saved_before_versioning_loads():
+    # As v0.10.2 saved it: only a DO saved a rolling state, with no received ids.
     version_1 = {
         "version": 1,
         "timestamp": 1.0,
         "email": EMAIL,
-        "base_checkpoint_timestamp": 1.0,
-        "received_msg_ids": ["m"],
+        "base_checkpoint_timestamp": 2.0,
     }
 
     loaded = RollingState.from_json(json.dumps(version_1).encode("utf-8"))
 
-    assert loaded.received_msg_ids == ["m"]
+    assert loaded.base_checkpoint_timestamp == 2.0
+    assert loaded.received_msg_ids == []
