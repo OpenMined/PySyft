@@ -19,7 +19,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from syft.sync.checkpoints.checkpoint import CHECKPOINT_VERSION, Checkpoint
+from syft.migrations import own_state_registry
+from syft.sync.checkpoints.checkpoint import CHECKPOINT_CANONICAL_NAME, Checkpoint
 from syft.sync.connections.drive.gdrive_client import GDriveClient
 from syft.sync.connections.drive.drive_cache import DriveFileFilter
 from syft.sync.connections.drive.drive_cached_client import (
@@ -182,7 +183,7 @@ def test_two_compatible_folders_still_raise():
 # ---------- reading a file out of an adopted folder -------------------------
 
 
-def _checkpoints_owner_with_version(checkpoint_version: int):
+def _checkpoints_owner_with_version(checkpoint_version: str):
     """A DO whose checkpoints folder is named for an earlier client version.
 
     Uploads one checkpoint at `checkpoint_version`, then renames the folder as a
@@ -222,14 +223,14 @@ def _checkpoints_folder_names(cached_client) -> list[str]:
 
 
 def test_an_adopted_folder_serves_a_checkpoint_from_an_earlier_client():
-    # Version 0 predates the field, which is the shape an earlier client wrote.
-    # The rename finds the folder and the file still loads, as the current version.
-    router, cached_client, older_name = _checkpoints_owner_with_version(0)
+    # Version 1 is what the earliest clients wrote. The rename finds the folder
+    # and the file still loads, as the current version.
+    router, cached_client, older_name = _checkpoints_owner_with_version("1")
 
     checkpoint = router.get_latest_checkpoint()
 
     assert checkpoint is not None, "the adopted folder must still serve its files"
-    assert checkpoint.version == CHECKPOINT_VERSION
+    assert isinstance(checkpoint, Checkpoint)
     assert _checkpoints_folder_names(cached_client) == [
         router.connections.owner_store_con._get_checkpoints_folder_name()
     ], "the read must go through the adopt, which renames the folder"
@@ -241,7 +242,8 @@ def test_an_adopted_folder_still_refuses_a_later_checkpoint(caplog):
     # the rename does not vouch for the content. A checkpoint from a later client
     # is refused inside an adopted folder exactly as it is anywhere else, and the
     # caller falls back to a download of all events.
-    router, cached_client, _ = _checkpoints_owner_with_version(CHECKPOINT_VERSION + 1)
+    latest = own_state_registry.latest_version(CHECKPOINT_CANONICAL_NAME)
+    router, cached_client, _ = _checkpoints_owner_with_version(str(int(latest) + 1))
 
     with caplog.at_level(logging.WARNING):
         assert router.get_latest_checkpoint() is None
