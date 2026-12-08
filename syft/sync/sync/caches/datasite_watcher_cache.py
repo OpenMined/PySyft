@@ -62,6 +62,12 @@ def _is_within_peer_datasite(event: FileChangeEvent, peer_email: str) -> bool:
     return not path.is_absolute() and ".." not in path.parts
 
 
+def _is_in_datasite(path_in_syftbox: Path, peer_email: str) -> bool:
+    """Whether ``path_in_syftbox`` is under the mirror of ``peer_email``'s datasite."""
+    parts = path_in_syftbox.parts
+    return bool(parts) and parts[0] == peer_email
+
+
 def _sent_at(msg_id: str) -> float:
     """The send time in the name of an events message."""
     return FileChangeEventsMessageFileName.from_string(msg_id).timestamp
@@ -236,6 +242,38 @@ class DataSiteWatcherCache(BaseModel):
         self.current_check_point = None
         self.rolling_state_per_peer = {}
         self.collection_hashes = {}
+
+    def delete_peer_data(self, peer_email: str) -> None:
+        """Delete everything received from ``peer_email``: its files, and its
+        state here, in the local copy and on the DS's Drive. The next
+        ``sync_down`` lists the whole outbox of the peer again."""
+        self._delete_datasite_files(peer_email)
+        self.rolling_state_per_peer.pop(peer_email, None)
+        self._delete_local_checkpoint_state(peer_email)
+        if self.persist_watcher_state:
+            self.connection_router.watcher_delete_saved_state(peer_email)
+        self.file_hashes = {
+            path: file_hash
+            for path, file_hash in self.file_hashes.items()
+            if not _is_in_datasite(Path(path), peer_email)
+        }
+        self.collection_hashes = {
+            path: content_hash
+            for path, content_hash in self.collection_hashes.items()
+            if self.get_collection_owner_email(path) != peer_email
+        }
+
+    def _delete_datasite_files(self, peer_email: str) -> None:
+        """Delete the mirrored files of ``peer_email``."""
+        for path in self.file_connection.get_keys():
+            if _is_in_datasite(Path(path), peer_email):
+                self.file_connection.delete_file(path)
+
+    def _delete_local_checkpoint_state(self, peer_email: str) -> None:
+        """Delete the local copy of the checkpoint state of ``peer_email``."""
+        for name in (WATCHER_CHECKPOINT_FILE_NAME, WATCHER_ROLLING_STATE_FILE_NAME):
+            path = self._local_checkpoint_state_path(peer_email, name)
+            self.local_checkpoint_state_writer.delete_file(path)
 
     def sync_down(self, peer_email: str) -> int:
         """Apply the events messages of ``peer_email`` not received yet: those

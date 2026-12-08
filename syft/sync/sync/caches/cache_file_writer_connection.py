@@ -77,6 +77,9 @@ class InMemoryCacheFileConnection(CacheFileConnection[T]):
     def get_items(self) -> List[Tuple[Path, T]]:
         return list(self.sorted_files.items())
 
+    def get_keys(self) -> List[str]:
+        return [str(path) for path in self.sorted_files]
+
     def clear_cache(self):
         self.sorted_files = KeySortedDict()
 

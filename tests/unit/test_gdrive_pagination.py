@@ -288,5 +288,5 @@ def test_peer_requests_read_every_page():
     for peer in peers:
         DrivePeeringConnection(peer).open_channels("do@example.com")
 
-    requests = DrivePeeringConnection(do_cached_client).incoming_peer_requests()
+    requests = DrivePeeringConnection(do_cached_client).peers_with_channels_to_me()
     assert sorted(requests) == sorted(peer_emails)

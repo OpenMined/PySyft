@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from enum import Enum
 from pathlib import Path
 from typing import Dict, List, NoReturn, Optional
+from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, PrivateAttr, model_validator
 from syft.sync.connections.connection_router import ConnectionRouter
@@ -157,8 +158,14 @@ class PeerManager(BaseModel):
     has_do_role: bool = False
     has_ds_role: bool = False
     skip_peer_on_patch_version_diff: bool = False
+    # Whether this client notices peers that deleted their SyftBox. The enclave
+    # mode turns it off: an enclave starts a new SyftBox at each boot.
+    handles_syftbox_resets: bool = True
 
     _own_version: Optional[VersionInfo] = PrivateAttr(default=None)
+    # The id of this SyftBox, from its published version file. None until the
+    # first peer info this client builds.
+    _syftbox_id: Optional[str] = PrivateAttr(default=None)
     _executor: Optional[ThreadPoolExecutor] = PrivateAttr(default=None)
     # Set by the first load_peers(), which records Peer.state_at_start.
     _first_load_done: bool = PrivateAttr(default=False)
@@ -169,8 +176,12 @@ class PeerManager(BaseModel):
     # ========== Peer List Properties ==========
 
     def clear_caches(self) -> None:
-        """Clear the caches."""
+        """Clear the caches.
+
+        After ``delete_syftbox`` this also gives the next SyftBox a new id.
+        """
         self.peer_store.clear_caches()
+        self._syftbox_id = None
 
     @property
     def approved_peers(self) -> List[Peer]:
@@ -245,7 +256,23 @@ class PeerManager(BaseModel):
         return PeerInfo(
             version_info=self.get_own_version(),
             encryption_policy=self.peer_store.encryption_policy,
+            syftbox_id=self._get_own_syftbox_id(),
         )
+
+    def _get_own_syftbox_id(self) -> str:
+        """The id of this SyftBox: the one in its published version file, or a
+        new one when that file has none, because the SyftBox is new or an
+        earlier release wrote the file.
+
+        Raises:
+            ConnectionUnavailableError: when Drive cannot be reached.
+            UnreadablePeerInfoError: when an unsupported release wrote the file.
+        """
+        if self._syftbox_id is None:
+            published = self.connection_router.read_own_peer_info_file()
+            published_id = published.syftbox_id if published is not None else None
+            self._syftbox_id = published_id or uuid4().hex
+        return self._syftbox_id
 
     def write_own_peer_info(self) -> None:
         """Write the peer info file to own SyftBox folder, and the version to local disk."""
@@ -537,30 +564,40 @@ class PeerManager(BaseModel):
         if verbose:
             self._print_add_peer_start(peer_email, force, is_accepting)
 
-        peer = self.connection_router.add_peer(peer_email=peer_email, verbose=False)
-
         # Both sides publish their bundle at peering, so a pair can start to
-        # encrypt in a later session. The peer's bundle is None until it does.
+        # encrypt in a later session. The bundle and the version file go out
+        # before the channels, so a peer that finds the channels can read both.
         self._write_encryption_bundle_for_peer(peer_email)
-        # A peer on an unsupported release still completes peering; every
-        # version check then refuses it with the reason.
-        peer.info = self._read_peer_info_or_none(
-            peer_email, self.connection_router.read_peer_info_file
-        )
-        peer.public_encryption_bundle = self._read_peer_encryption_bundle(peer_email)
+        self.share_peer_info_with_peer(peer_email)
+        peer = self.connection_router.add_peer(peer_email=peer_email, verbose=False)
+        self._read_info_and_bundle_of(peer)
 
         self.connection_router.update_peer_state(
             peer_email,
             new_state.value,
             public_encryption_bundle=peer.public_encryption_bundle,
+            syftbox_id=peer.recorded_syftbox_id,
         )
-        self.share_peer_info_with_peer(peer_email)
-
         peer.state = new_state
         self.peer_store.set_peer(peer)
 
         if verbose:
             self._print_add_peer_done(peer_email, is_accepting)
+
+    def _read_info_and_bundle_of(self, peer: Peer) -> None:
+        """Read the version file and the key bundle that ``peer`` published, and
+        record its SyftBox id.
+
+        A peer on an unsupported release still completes peering; every version
+        check then refuses it with the reason. The bundle is None until the
+        peer publishes one.
+        """
+        peer.info = self._read_peer_info_or_none(
+            peer.email, self.connection_router.read_peer_info_file
+        )
+        peer.public_encryption_bundle = self._read_peer_encryption_bundle(peer.email)
+        if self.handles_syftbox_resets:
+            peer.recorded_syftbox_id = peer.syftbox_id
 
     def _return_early(
         self, existing_peer_obj, peer_email: str, force: bool, verbose: bool
@@ -614,15 +651,22 @@ class PeerManager(BaseModel):
             return None
         return json.loads(bundle_json)["public_encryption_bundle"]
 
-    def load_peers(self, force_download: bool = False):
+    def load_peers(self, force_download: bool = False) -> List[str]:
         """Load peers: from JSON (accepted + requested_by_me) + new requests from folder scan.
 
         It first reads the changes feed, so it sees what peers shared just now.
+        It also finds the peers that reset their SyftBox, see
+        ``_find_reset_peer_emails``, and records the first SyftBox id seen of
+        every other peer.
 
         Args:
             force_download: If True, re-fetch SYFT_peers.json from Drive instead
                 of using the cached copy. Use when an external writer (e.g. another
                 process) may have modified the file.
+
+        Returns:
+            The emails of the accepted peers that reset their SyftBox. The
+            caller removes them with ``remove_peer``.
         """
         if not self.has_do_role and not self.has_ds_role:
             raise ValueError("Client has no role. Set has_do_role or has_ds_role.")
@@ -631,34 +675,8 @@ class PeerManager(BaseModel):
         json_peers = self.connection_router.get_all_peers_from_json(
             force_download=force_download
         )
-        peers = [
-            p
-            for p in json_peers
-            if p.state in (PeerState.ACCEPTED, PeerState.REQUESTED_BY_ME)
-        ]
-
-        # Detect new peer requests (folders for our datasite not yet in JSON)
-        known_emails = {p.email for p in peers}
-        peer_request_emails = {
-            p.email for p in self.connection_router.get_peer_requests()
-        }
-        for email in peer_request_emails:
-            if email not in known_emails:
-                peers.append(
-                    Peer(
-                        email=email,
-                        platforms=[self.connection_router.connections.platform],
-                        state=PeerState.REQUESTED_BY_PEER,
-                    )
-                )
-            else:
-                # Both sides created folders — upgrade state
-                existing = next(p for p in peers if p.email == email)
-                if existing.state == PeerState.REQUESTED_BY_ME:
-                    existing.state = PeerState.ACCEPTED
-                    self.connection_router.update_peer_state(
-                        email, PeerState.ACCEPTED.value
-                    )
+        emails_with_channels = self.connection_router.get_peers_with_channels_to_me()
+        peers = self._peers_from_registry_and_channels(json_peers, emails_with_channels)
 
         first_load = not self._first_load_done
         if first_load:
@@ -668,6 +686,13 @@ class PeerManager(BaseModel):
                     p.state_at_start = p.state
         self.peer_store.set_peers(peers)
         self.load_peer_infos_parallel([peer.email for peer in peers])
+        reset_peer_emails = []
+        if self.handles_syftbox_resets:
+            reset_peer_emails = self._find_reset_peer_emails(
+                peers, emails_with_channels
+            )
+            other_peers = [p for p in peers if p.email not in reset_peer_emails]
+            self._record_first_syftbox_ids(other_peers)
 
         # Peer policies are known only after the versions load.
         encrypted = [
@@ -680,6 +705,80 @@ class PeerManager(BaseModel):
             # Only a pair that encrypts uses the bundle we published.
             self._check_published_bundles([p.email for p in encrypted])
         self._read_missing_peer_bundles(encrypted)
+        return reset_peer_emails
+
+    def _peers_from_registry_and_channels(
+        self, json_peers: List[Peer], emails_with_channels: set[str]
+    ) -> List[Peer]:
+        """The accepted and requested peers of the peer list, and a request from
+        every other peer that opened channels towards me.
+
+        A peer I requested that opened channels approved me, so it is accepted
+        now. A peer I rejected stays out.
+        """
+        peers = [
+            p
+            for p in json_peers
+            if p.state in (PeerState.ACCEPTED, PeerState.REQUESTED_BY_ME)
+        ]
+        for peer in peers:
+            if peer.is_requested_by_me and peer.email in emails_with_channels:
+                # Both sides created folders — upgrade state
+                peer.state = PeerState.ACCEPTED
+                self.connection_router.update_peer_state(
+                    peer.email, PeerState.ACCEPTED.value
+                )
+
+        decided_emails = {
+            p.email
+            for p in json_peers
+            if p.state
+            in (PeerState.ACCEPTED, PeerState.REQUESTED_BY_ME, PeerState.REJECTED)
+        }
+        for email in sorted(emails_with_channels - decided_emails):
+            peers.append(
+                Peer(
+                    email=email,
+                    platforms=[self.connection_router.connections.platform],
+                    state=PeerState.REQUESTED_BY_PEER,
+                )
+            )
+        return peers
+
+    def _find_reset_peer_emails(
+        self, peers: List[Peer], emails_with_channels: set[str]
+    ) -> List[str]:
+        """The emails of the accepted peers that reset their SyftBox: their
+        channels to me are gone, or they publish another SyftBox id."""
+        reset_peer_emails = []
+        for peer in peers:
+            channels_gone = peer.email not in emails_with_channels
+            if peer.is_approved and (channels_gone or peer.has_new_syftbox):
+                reset_peer_emails.append(peer.email)
+        return reset_peer_emails
+
+    def remove_peer(self, peer_email: str) -> None:
+        """Remove ``peer_email`` from my peers: delete my channels with it, its
+        entry in SYFT_peers.json, and what this process knows of it. To
+        connect again, the user adds the peer again."""
+        self.connection_router.remove_peer(peer_email)
+        self.peer_store.remove_peer(peer_email)
+
+    def _record_first_syftbox_ids(self, peers: List[Peer]) -> None:
+        """Record the SyftBox id of each accepted peer that has none recorded,
+        such as a peer in the peer list of an earlier release."""
+        for peer in peers:
+            first_id_seen = (
+                peer.recorded_syftbox_id is None and peer.syftbox_id is not None
+            )
+            if peer.is_approved and first_id_seen:
+                peer.recorded_syftbox_id = peer.syftbox_id
+                self.connection_router.update_peer_state(
+                    peer.email,
+                    peer.state.value,
+                    syftbox_id=peer.syftbox_id,
+                    force_download=True,
+                )
 
     def _check_published_bundles(self, peer_emails: list[str]) -> None:
         """Raise when a bundle this client published differs from its keys.

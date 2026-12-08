@@ -52,9 +52,11 @@ from syft.sync.sync.datasite_watcher_syncer import (
     DatasiteWatcherSyncerConfig,
 )
 from syft.sync.utils.path_filters import is_normal_syncable_path
+from syft.sync.utils.print_utils import print_peer_removed
 from syft.sync.utils.waiting import (
     DEFAULT_POLL_INTERVAL,
     DEFAULT_WAIT_TIMEOUT,
+    wait_for,
 )
 from syft.sync.utils.syftbox_utils import (
     random_email,
@@ -784,12 +786,11 @@ class SyftboxManager(BaseModelCallbackMixin):
             # other as connected at start.
             for manager in (sender_manager, receiver_manager):
                 manager.peer_manager.forget_states_at_start()
-            # DS creates peer request
             sender_manager.add_peer(receiver_manager.email, sync=False)
-            # The changes feed of the DO may not show the request yet.
-            receiver_manager.approve_peer_request(
-                sender_manager.email, peer_must_exist=False
+            receiver_manager._wait_for_peer_request(
+                sender_manager.email, poll_interval=TEST_PAIR_POLL_INTERVAL
             )
+            receiver_manager.approve_peer_request(sender_manager.email)
             # Each side needs the other's folders and policy before it sends.
             sender_manager.wait_until_peered(
                 receiver_manager.email, poll_interval=TEST_PAIR_POLL_INTERVAL
@@ -1170,10 +1171,26 @@ class SyftboxManager(BaseModelCallbackMixin):
             force_download: If True, re-fetch SYFT_peers.json from Drive
                 instead of using the cached copy.
         """
-        cast(PeerManager, self.peer_manager).load_peers(force_download=force_download)
+        peer_manager = cast(PeerManager, self.peer_manager)
+        reset_peer_emails = peer_manager.load_peers(force_download=force_download)
+        for peer_email in reset_peer_emails:
+            self._remove_peer(peer_email)
         if self.has_ds_role:
             self._init_new_watcher_peer_states()
         self._emit_peers_loaded()
+
+    def _remove_peer(self, peer_email: str) -> None:
+        """Remove a peer that reset its SyftBox: from my peers, and from what
+        this client keeps locally. A DS deletes what it received from the peer.
+        A DO forgets what it sent the peer, so it sends everything again when
+        the peer is added again."""
+        self.peer_manager.remove_peer(peer_email)
+        if self.has_ds_role:
+            cache = self.datasite_watcher_syncer.datasite_watcher_cache
+            cache.delete_peer_data(peer_email)
+        if self.has_do_role:
+            self.datasite_owner_syncer.event_cache.delivery_tracker.reset(peer_email)
+        print_peer_removed(peer_email, deleted_received_data=self.has_ds_role)
 
     def _init_new_watcher_peer_states(self) -> None:
         """Set up the watcher state of each syncable peer that has none yet,
@@ -1268,6 +1285,36 @@ class SyftboxManager(BaseModelCallbackMixin):
                     printed_reason = str(error)
                     print(f"Waiting for {peer_email}: {printed_reason}")
                 time.sleep(min(poll_interval, remaining_seconds))
+
+    def _wait_for_peer_request(
+        self,
+        peer_email: str,
+        timeout: float = DEFAULT_WAIT_TIMEOUT,
+        poll_interval: float = DEFAULT_POLL_INTERVAL,
+    ) -> None:
+        """Load the peers until ``peer_email`` shows as requesting or approved.
+
+        A DO that approved a request it could not see yet would find the peer's
+        channels gone at its next load, and remove the peer.
+
+        Raises:
+            TimeoutError: the request did not show within ``timeout`` seconds.
+        """
+
+        def find_request() -> bool | None:
+            self.load_peers()
+            peer = self.peer_manager.get_cached_peer(peer_email)
+            if peer is None:
+                return None
+            return True if peer.is_requested_by_peer or peer.is_approved else None
+
+        wait_for(
+            find_request,
+            f"the peer request of {peer_email}",
+            describe=lambda: "this client does not see it yet",
+            timeout=timeout,
+            poll_interval=poll_interval,
+        )
 
     def _send_file_change(self, path: str | Path, content: str):
         self.file_writer.write_file(path, content)

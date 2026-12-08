@@ -103,6 +103,12 @@ class DrivePeeringConnection(PeeringConnection):
             outbox_id = self._cached_client.create_peer_datasite_folder(peer, "outbox")
         self._cached_client.client.add_permission(outbox_id, peer, write=True)
 
+    def close_channels(self, peer: str) -> None:
+        """Delete my inbox and outbox folders for peer's datasite, and forget
+        the ids of peer's folders for mine, which peer may have deleted."""
+        self._cached_client.delete_peer_datasite_folders(peer)
+        self._cached_client.forget_own_datasite_folder_ids(peer)
+
     def _get_peers_file_id(self) -> str | None:
         """Find SYFT_peers.json file in /SyftBox folder"""
         peers_file_filter = DriveFileFilter(
@@ -173,46 +179,45 @@ class DrivePeeringConnection(PeeringConnection):
         peer: str,
         state: str,
         public_encryption_bundle: dict | None = None,
+        syftbox_id: str | None = None,
+        force_download: bool = False,
     ):
         """Update a single peer's state in the JSON file.
 
-        Preserves existing fields when updating state.
+        Preserves existing fields when updating state. ``force_download`` reads
+        the file again first, so the write keeps what another process wrote.
         """
-        peers_data = self.read_peer_registry()
+        peers_data = self.read_peer_registry(force_download=force_download)
         existing = peers_data.get(peer, {})
         existing["state"] = state
         if public_encryption_bundle is not None:
             existing["public_encryption_bundle"] = public_encryption_bundle
+        if syftbox_id is not None:
+            existing["syftbox_id"] = syftbox_id
         peers_data[peer] = existing
         self._write_peers_json(peers_data)
 
-    def incoming_peer_requests(self) -> list[str]:
-        """Get list of pending peer requests.
+    def remove_from_peer_registry(self, peer: str) -> None:
+        """Delete the entry of ``peer`` from the JSON file. The file is read
+        again first, so the write keeps what another process wrote."""
+        peers_data = self.read_peer_registry(force_download=True)
+        peers_data.pop(peer, None)
+        self._write_peers_json(peers_data)
 
-        Lists the syft_datasite#version#{self}#... folders that peers own: the
-        peers who made folders for our datasite. Filters out already-accepted
-        or rejected peers from SYFT_peers.json.
+    def peers_with_channels_to_me(self) -> set[str]:
+        """Get the peers who created folders for our datasite.
+
+        Lists the syft_datasite#version#{self}#... folders that peers own. A
+        peer's folders count only when the peer owns them.
         """
         peer_folders = self._cached_client.list_peer_folders(
             (f"{GDRIVE_P2P_FOLDER_DATASITE_PREFIX}#", f"#{self._cached_client.email}#")
         )
-        all_peers = {
+        return {
             GdriveP2PFolder.from_name(cast(str, f.name)).peer_email
             for f in peer_folders
             if self._is_own_inbox_outbox_folder(cast(str, f.name), f.owner_email)
         }
-
-        peers_data = self.read_peer_registry()
-        pending_peers = []
-        for peer_email in all_peers:
-            undecided = peers_data.get(peer_email, {}).get("state") not in [
-                "accepted",
-                "rejected",
-            ]
-            if undecided:
-                pending_peers.append(peer_email)
-
-        return pending_peers
 
     def _is_own_inbox_outbox_folder(self, name: str, owner_email: str | None) -> bool:
         """Whether the folder ``name``, owned by ``owner_email``, is an inbox or
