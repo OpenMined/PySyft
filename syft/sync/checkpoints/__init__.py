@@ -1,23 +1,23 @@
 from syft.sync.checkpoints.checkpoint import (
     Checkpoint,
     CheckpointFile,
-    CheckpointFileV2,
-    CheckpointV2,
+    StoredCheckpoint,
+    StoredCheckpointFile,
     CHECKPOINT_FILENAME_PREFIX,
 )
 from syft.sync.checkpoints.rolling_state import (
     RollingState,
-    RollingStateV1,
+    StoredRollingState,
     ROLLING_STATE_FILENAME_PREFIX,
 )
 
 __all__ = [
     "Checkpoint",
     "CheckpointFile",
-    "CheckpointFileV2",
-    "CheckpointV2",
+    "StoredCheckpoint",
+    "StoredCheckpointFile",
     "CHECKPOINT_FILENAME_PREFIX",
     "RollingState",
-    "RollingStateV1",
+    "StoredRollingState",
     "ROLLING_STATE_FILENAME_PREFIX",
 ]

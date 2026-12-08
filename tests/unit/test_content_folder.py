@@ -15,14 +15,10 @@ import pytest
 
 from syft.sync.checkpoints.checkpoint import (
     Checkpoint,
-    CheckpointFileV2,
-    CheckpointV2,
+    CheckpointFile,
+    StoredCheckpoint,
 )
-from syft.sync.checkpoints.rolling_state import (
-    ROLLING_STATE_VERSION,
-    RollingState,
-    RollingStateV1,
-)
+from syft.sync.checkpoints.rolling_state import StoredRollingState
 from syft.sync.events.file_change_event import FileChangeEvent, StoredFileChangeEvent
 from syft.sync.sync.caches.cache_file_writer_connection import FSFileConnection
 from syft.sync.sync.caches.content_folder import ContentFolder
@@ -38,9 +34,9 @@ def _folder(base_dir: Path) -> ContentFolder:
 
 def _rolling_state_with(
     events: list[FileChangeEvent], folder: ContentFolder
-) -> RollingState:
+) -> StoredRollingState:
     """A rolling state of ``events``, their content stored in ``folder``."""
-    rolling_state = RollingState(email=DO, base_checkpoint_timestamp=0.0)
+    rolling_state = StoredRollingState(email=DO, base_checkpoint_timestamp=0.0)
     for event in events:
         rolling_state.add_event(StoredFileChangeEvent.from_event(event, folder))
     return rolling_state
@@ -68,7 +64,7 @@ def test_rolling_state_archive_round_trip_keeps_content(tmp_path):
     rolling_state.write_archive(archive, saved_folder)
     archive.seek(0)
 
-    restored = RollingState.read_archive(archive, _folder(tmp_path / "restored"))
+    restored = StoredRollingState.read_archive(archive, _folder(tmp_path / "restored"))
 
     assert restored.model_dump() == rolling_state.model_dump()
     assert restored.events[0].content == event.content
@@ -83,34 +79,19 @@ def test_read_archive_refuses_file_outside_content_folder(tmp_path):
     archive.seek(0)
 
     with pytest.raises(ValueError, match="unknown file"):
-        RollingState.read_archive(archive, _folder(tmp_path / "restored"))
+        StoredRollingState.read_archive(archive, _folder(tmp_path / "restored"))
     assert not (tmp_path / "escaped.txt").exists()
 
 
-def test_version_1_rolling_state_reads_with_content_in_files(tmp_path):
-    event = get_mock_event(f"{DO}/a.txt")
-    version_1 = RollingStateV1(
-        email=DO, base_checkpoint_timestamp=0.0, received_msg_ids=["m"]
+def test_checkpoint_with_content_in_json_refused(tmp_path):
+    # Only dev builds saved a DS checkpoint in this form, no release did.
+    checkpoint = Checkpoint(
+        email=DO, files=[CheckpointFile(path="a.bin", hash="h", content=b"\x00")]
     )
-    version_1.add_event(event)
-    archive = io.BytesIO(version_1.as_compressed_data())
+    archive = io.BytesIO(checkpoint.as_compressed_data())
 
-    rolling_state = RollingState.read_archive(archive, _folder(tmp_path))
-
-    assert rolling_state.version == ROLLING_STATE_VERSION
-    assert rolling_state.received_msg_ids == ["m"]
-    assert (tmp_path / DO / "content" / str(event.id)).read_text() == event.content
-
-
-def test_version_2_checkpoint_reads_with_content_in_files(tmp_path):
-    version_2 = CheckpointV2(
-        email=DO, files=[CheckpointFileV2(path="a.bin", hash="h", content=b"\x00\xff")]
-    )
-    archive = io.BytesIO(version_2.as_compressed_data())
-
-    checkpoint = Checkpoint.read_archive(archive, _folder(tmp_path))
-
-    assert checkpoint.files[0].content == b"\x00\xff"
+    with pytest.raises(ValueError, match="unknown file"):
+        StoredCheckpoint.read_archive(archive, _folder(tmp_path))
 
 
 def test_save_deletes_content_of_replaced_event_after_json(tmp_path):
@@ -134,7 +115,7 @@ def test_fold_copies_content_so_rolling_state_deletes_its_own(tmp_path):
     rolling_state = _rolling_state_with([event], folder)
     rolling_state.save(folder)
 
-    checkpoint = Checkpoint(email=DO).with_events(rolling_state.events, folder)
+    checkpoint = StoredCheckpoint(email=DO).with_events(rolling_state.events, folder)
     checkpoint.save(folder)
     rolling_state.clear(checkpoint.timestamp)
     rolling_state.save(folder)
@@ -157,14 +138,16 @@ def test_fold_archive_and_restore_keep_large_file_out_of_memory(tmp_path):
 
     tracemalloc.start()
     try:
-        checkpoint = Checkpoint(email=DO).with_events(
+        checkpoint = StoredCheckpoint(email=DO).with_events(
             rolling_state.events, saved_folder
         )
         checkpoint.save(saved_folder)
         with tempfile.TemporaryFile() as archive:
             checkpoint.write_archive(archive, saved_folder)
             archive.seek(0)
-            restored = Checkpoint.read_archive(archive, _folder(tmp_path / "restored"))
+            restored = StoredCheckpoint.read_archive(
+                archive, _folder(tmp_path / "restored")
+            )
         with restored.files[0].open_content() as content:
             syftbox.write_file_from(f"{DO}/large.bin", content)
         _, peak = tracemalloc.get_traced_memory()

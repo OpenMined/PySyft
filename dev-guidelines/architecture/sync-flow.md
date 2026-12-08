@@ -61,7 +61,7 @@ overwrite its checkpoint state on Drive at the next save.
 
 The DS keeps the content of the files on disk, not in memory. The local copy of a DO holds
 `checkpoint.json` and `rolling_state.json`, which hold no file content, and a `content/` folder with
-one file per content, named by an id. In memory, a `CheckpointFile` or a `StoredFileChangeEvent`
+one file per content, named by an id. In memory, a `StoredCheckpointFile` or a `StoredFileChangeEvent`
 holds only that id, and reads its file when the content is used. On Drive, the checkpoint and the
 rolling state are each a `.tar.gz` of the JSON and its content files, written to a temporary file
 and uploaded from it in chunks. When a sync pass reads an outbox, the DS downloads each message to

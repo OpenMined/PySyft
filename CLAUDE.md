@@ -107,3 +107,6 @@ Read the file that matches your task before you start. They are in `dev-guidelin
   datasets.
 - `jobs.md`: how a job is submitted, approved, run, and its results returned. Read it when you
   work on jobs.
+- `migrations.md`: how syft versions what it sends to peers and saves to disk, and how two
+  releases work together. Read it when you add or change a field of such an object, or add state
+  that is saved.

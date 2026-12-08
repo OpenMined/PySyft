@@ -15,8 +15,10 @@ Flow:
 from typing import BinaryIO, List
 from uuid import UUID
 
-from pydantic import BaseModel, Field, PrivateAttr, field_validator
+from pydantic import Field, PrivateAttr, field_validator
+from syft_migration import MigratableObject
 
+from syft.migrations import load_own_state, own_state_registry
 from syft.sync.utils.syftbox_utils import lowercase_email
 from syft.sync.events.file_change_event import (
     FileChangeEvent,
@@ -29,40 +31,37 @@ from syft.sync.sync.caches.content_folder import (
     write_content_archive,
 )
 from syft.sync.utils.syftbox_utils import (
-    COMPRESSED_DATA_MEMBER_NAME,
     compress_data,
     create_event_timestamp,
     uncompress_data,
 )
 
 ROLLING_STATE_FILENAME_PREFIX = "rolling_state"
-# Version 2 keeps the content of each event in a file of its own; version 1
-# kept it inside the JSON.
-ROLLING_STATE_VERSION = 2
-ROLLING_STATE_V1_VERSION = 1
-# The JSON file of a version 2 rolling state, in its folder and its archive.
+ROLLING_STATE_CANONICAL_NAME = "RollingState"
+STORED_ROLLING_STATE_CANONICAL_NAME = "StoredRollingState"
+# The JSON file of a stored rolling state, in its folder and its archive.
 ROLLING_STATE_JSON_NAME = "rolling_state.json"
 
 
-def raise_for_later_version(version: int, latest: int = ROLLING_STATE_VERSION) -> None:
-    """Refuse a rolling state from a later client: one above ``latest``."""
+class RollingStateV1(MigratableObject, registry=own_state_registry):
+    """A rolling state saved before version 2. It is only read, to upgrade it."""
 
-    # A later client can change what a field holds while the object still
-    # parses. The restore would then be wrong and silent. Every caller falls
-    # back to a download of all events, so a refusal costs one slow cold start.
-    if version > latest:
-        raise ValueError(
-            f"This rolling state has version {version}, and this client reads up "
-            f"to version {latest}."
-        )
+    canonical_name: str = ROLLING_STATE_CANONICAL_NAME
+    version: str = "1"
+    timestamp: float = Field(default_factory=create_event_timestamp)
+    email: str
+    base_checkpoint_timestamp: float  # Timestamp of the checkpoint this builds on
+    last_event_timestamp: float | None = None  # Timestamp of last event included
+    events: List[FileChangeEvent] = Field(default_factory=list)
+
+    @field_validator("email")
+    @classmethod
+    def _lowercase_email(cls, email: str) -> str:
+        return lowercase_email(email)
 
 
-class RollingStateV1(BaseModel):
+class RollingStateV2(RollingStateV1):
     """
-    A rolling state with the content of each event inside it, in memory. The DO
-    keeps its own rolling state in this form, and a DS reads the rolling states
-    it saved in this form before version 2.
-
     Rolling state keeps the latest state of each file since the last checkpoint.
 
     This provides an optimization for initial sync:
@@ -73,21 +72,11 @@ class RollingStateV1(BaseModel):
     checkpoint is created.
     """
 
-    version: int = ROLLING_STATE_V1_VERSION
-    timestamp: float = Field(default_factory=create_event_timestamp)
-    email: str
-    base_checkpoint_timestamp: float  # Timestamp of the checkpoint this builds on
-    last_event_timestamp: float | None = None  # Timestamp of last event included
-    events: List[FileChangeEvent] = Field(default_factory=list)
+    version: str = "2"
     # The ids of the events messages that a DS received from this owner, from
     # ``OUTBOX_LOOKBACK_SECONDS`` before the newest on. The owner's own rolling
     # state keeps none.
     received_msg_ids: List[str] = Field(default_factory=list)
-
-    @field_validator("email")
-    @classmethod
-    def _lowercase_email(cls, email: str) -> str:
-        return lowercase_email(email)
 
     @property
     def filename(self) -> str:
@@ -149,22 +138,24 @@ class RollingStateV1(BaseModel):
         return compress_data(self.model_dump_json().encode("utf-8"))
 
     @classmethod
-    def from_compressed_data(cls, data: bytes) -> "RollingStateV1":
-        """Load rolling state from compressed data."""
-        uncompressed_data = uncompress_data(data)
-        return cls.from_json(uncompressed_data)
+    def from_compressed_data(cls, data: bytes) -> "RollingStateV2":
+        """Load rolling state from compressed data.
+
+        Raises:
+            ValueError: if the data is not a rolling state, or a later client
+                saved it.
+        """
+        return cls.from_json(uncompress_data(data))
 
     @classmethod
-    def from_json(cls, data: bytes) -> "RollingStateV1":
-        """Load a rolling state from its JSON.
+    def from_json(cls, data: bytes) -> "RollingStateV2":
+        """Load rolling state from its JSON.
 
         Raises:
             ValueError: if the JSON is not a rolling state, or a later client
                 saved it.
         """
-        state = cls.model_validate_json(data)
-        raise_for_later_version(state.version, ROLLING_STATE_V1_VERSION)
-        return state
+        return load_own_state(data, ROLLING_STATE_CANONICAL_NAME)
 
     @classmethod
     def filename_to_timestamp(cls, filename: str) -> float | None:
@@ -182,7 +173,19 @@ class RollingStateV1(BaseModel):
             return None
 
 
-class RollingState(BaseModel):
+@own_state_registry.migration(ROLLING_STATE_CANONICAL_NAME, "1", "2")
+def _rolling_state_v1_to_v2(rolling_state: RollingStateV1) -> RollingStateV2:
+    # Version 1 kept no received message ids.
+    return RollingStateV2(
+        timestamp=rolling_state.timestamp,
+        email=rolling_state.email,
+        base_checkpoint_timestamp=rolling_state.base_checkpoint_timestamp,
+        last_event_timestamp=rolling_state.last_event_timestamp,
+        events=rolling_state.events,
+    )
+
+
+class StoredRollingStateV1(MigratableObject, registry=own_state_registry):
     """The changes a DS received from a DO since the DO's checkpoint, and the
     ids of the events messages it received lately.
 
@@ -191,7 +194,8 @@ class RollingState(BaseModel):
     no content, because the event was stored when it was received.
     """
 
-    version: int = ROLLING_STATE_VERSION
+    canonical_name: str = STORED_ROLLING_STATE_CANONICAL_NAME
+    version: str = "1"
     timestamp: float = Field(default_factory=create_event_timestamp)
     email: str
     base_checkpoint_timestamp: float  # Timestamp of the checkpoint this builds on
@@ -255,7 +259,7 @@ class RollingState(BaseModel):
         self._dropped_content_ids = []
 
     @classmethod
-    def load(cls, folder: ContentFolder) -> "RollingState":
+    def load(cls, folder: ContentFolder) -> "StoredRollingStateV1":
         """The rolling state saved in ``folder``.
 
         Raises:
@@ -264,7 +268,7 @@ class RollingState(BaseModel):
         return cls.from_json(folder.read_json(ROLLING_STATE_JSON_NAME), folder)
 
     @classmethod
-    def from_json(cls, data: bytes, folder: ContentFolder) -> "RollingState":
+    def from_json(cls, data: bytes, folder: ContentFolder) -> "StoredRollingStateV1":
         """The rolling state of the JSON ``data``, its events pointing to their
         content in ``folder``.
 
@@ -272,9 +276,9 @@ class RollingState(BaseModel):
             ValueError: if ``data`` is not a rolling state, or a later client
                 saved it.
         """
-        state = cls.model_validate_json(data, context=folder.validation_context())
-        raise_for_later_version(state.version)
-        return state
+        return load_own_state(
+            data, STORED_ROLLING_STATE_CANONICAL_NAME, folder.validation_context()
+        )
 
     # --- As one archive ---
 
@@ -290,38 +294,23 @@ class RollingState(BaseModel):
         )
 
     @classmethod
-    def read_archive(cls, source: BinaryIO, folder: ContentFolder) -> "RollingState":
+    def read_archive(
+        cls, source: BinaryIO, folder: ContentFolder
+    ) -> "StoredRollingStateV1":
         """The rolling state in the tar.gz ``source``, with the content of its
-        events written to ``folder`` one file at a time. A version 1 rolling
-        state holds its content inside its JSON, so it is read into memory.
+        events written to ``folder`` one file at a time.
 
         Raises:
-            ValueError: if ``source`` is not a rolling state, or a later client
-                saved it.
+            ValueError: if ``source`` is not a stored rolling state, or a later
+                client saved it.
             tarfile.TarError: if ``source`` is not a tar.gz.
         """
-        json_files = read_content_archive(
-            source, {ROLLING_STATE_JSON_NAME, COMPRESSED_DATA_MEMBER_NAME}, folder
-        )
-        if ROLLING_STATE_JSON_NAME in json_files:
-            return cls.from_json(json_files[ROLLING_STATE_JSON_NAME], folder)
-        version_1 = RollingStateV1.from_json(json_files[COMPRESSED_DATA_MEMBER_NAME])
-        return cls.from_version_1(version_1, folder)
+        # A DS rolling state with its content inside the JSON is not read: only
+        # dev builds saved one, no release did.
+        json_files = read_content_archive(source, {ROLLING_STATE_JSON_NAME}, folder)
+        return cls.from_json(json_files[ROLLING_STATE_JSON_NAME], folder)
 
-    @classmethod
-    def from_version_1(
-        cls, rolling_state: RollingStateV1, folder: ContentFolder
-    ) -> "RollingState":
-        """``rolling_state`` with the content of its events written to
-        ``folder``."""
-        return cls(
-            timestamp=rolling_state.timestamp,
-            email=rolling_state.email,
-            base_checkpoint_timestamp=rolling_state.base_checkpoint_timestamp,
-            last_event_timestamp=rolling_state.last_event_timestamp,
-            events=[
-                StoredFileChangeEvent.from_event(event, folder)
-                for event in rolling_state.events
-            ],
-            received_msg_ids=rolling_state.received_msg_ids,
-        )
+
+# Current-version aliases: callers always work with the latest version.
+RollingState = RollingStateV2
+StoredRollingState = StoredRollingStateV1

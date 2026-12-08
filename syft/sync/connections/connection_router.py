@@ -14,8 +14,8 @@ from syft.migrations import (
     client_migration_service,
     client_registry,
 )
-from syft.sync.checkpoints.checkpoint import CheckpointV2, IncrementalCheckpoint
-from syft.sync.checkpoints.rolling_state import RollingStateV1
+from syft.sync.checkpoints.checkpoint import Checkpoint, IncrementalCheckpoint
+from syft.sync.checkpoints.rolling_state import RollingState
 from syft.sync.connections.base_connection import FileCollection
 from syft.sync.connections.naming import PEERS_META_KEY
 from syft.sync.connections.protocols import Connections
@@ -484,7 +484,7 @@ class ConnectionRouter(BaseModel):
     # CHECKPOINT METHODS
     # =========================================================================
 
-    def upload_checkpoint(self, checkpoint: CheckpointV2) -> str:
+    def upload_checkpoint(self, checkpoint: Checkpoint) -> str:
         """Serialize, encrypt, and upload a checkpoint."""
         data = checkpoint.as_compressed_data()
         data = self.peer_store.encrypt_for_self_if_needed(data)
@@ -492,14 +492,14 @@ class ConnectionRouter(BaseModel):
             checkpoint.filename, data
         )
 
-    def get_latest_checkpoint(self) -> CheckpointV2 | None:
+    def get_latest_checkpoint(self) -> Checkpoint | None:
         """Download, decrypt, and deserialize the latest checkpoint."""
         raw = self.connections.owner_store_con.latest_checkpoint()
         if raw is None:
             return None
         try:
             raw = self.peer_store.decrypt_and_verify_for_self_if_needed(raw)
-            return CheckpointV2.from_compressed_data(raw)
+            return Checkpoint.from_compressed_data(raw)
         except Exception as e:
             logger.warning(f"Failed to load checkpoint: {e}")
             return None
@@ -564,7 +564,7 @@ class ConnectionRouter(BaseModel):
     # ROLLING STATE METHODS
     # =========================================================================
 
-    def upload_rolling_state(self, rolling_state: RollingStateV1) -> str:
+    def upload_rolling_state(self, rolling_state: RollingState) -> str:
         """Serialize, encrypt, and upload rolling state."""
         data = rolling_state.as_compressed_data()
         data = self.peer_store.encrypt_for_self_if_needed(data)
@@ -572,14 +572,14 @@ class ConnectionRouter(BaseModel):
             rolling_state.filename, data
         )
 
-    def get_rolling_state(self) -> RollingStateV1 | None:
+    def get_rolling_state(self) -> RollingState | None:
         """Download, decrypt, and deserialize rolling state."""
         raw = self.connections.owner_store_con.get_rolling_state()
         if raw is None:
             return None
         try:
             raw = self.peer_store.decrypt_and_verify_for_self_if_needed(raw)
-            return RollingStateV1.from_compressed_data(raw)
+            return RollingState.from_compressed_data(raw)
         except Exception as e:
             logger.warning(f"Failed to load rolling state: {e}")
             return None

@@ -447,7 +447,7 @@ def test_encrypted_rolling_state_roundtrip():
     """Rolling state is encrypted at rest and decrypted on read."""
     from uuid import uuid4
 
-    from syft.sync.checkpoints.rolling_state import RollingStateV1
+    from syft.sync.checkpoints.rolling_state import RollingState
     from syft.sync.events.file_change_event import (
         FileChangeEvent,
         FileChangeEventsMessage,
@@ -458,7 +458,7 @@ def test_encrypted_rolling_state_roundtrip():
     )
 
     # Create and upload rolling state
-    rs = RollingStateV1(email=do_manager.email, base_checkpoint_timestamp=0.0)
+    rs = RollingState(email=do_manager.email, base_checkpoint_timestamp=0.0)
     event = FileChangeEvent(
         id=uuid4(),
         path_in_datasite=Path("test/file.txt"),

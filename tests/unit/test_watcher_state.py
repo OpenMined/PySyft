@@ -9,11 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from syft.sync.checkpoints.checkpoint import CHECKPOINT_JSON_NAME, Checkpoint
+from syft.sync.checkpoints.checkpoint import CHECKPOINT_JSON_NAME, StoredCheckpoint
 from syft.sync.checkpoints.rolling_state import (
     ROLLING_STATE_JSON_NAME,
-    RollingState,
-    RollingStateV1,
+    StoredRollingState,
 )
 from syft.sync.connections.exceptions import ConnectionUnavailableError
 from syft.sync.connections.types import MessageKind
@@ -32,7 +31,6 @@ from syft.sync.sync.constants import (
     WATCHER_MESSAGES_DIR,
 )
 from syft.sync.utils.syftbox_utils import (
-    COMPRESSED_DATA_MEMBER_NAME,
     compress_data,
     get_event_hash_from_content,
 )
@@ -106,7 +104,7 @@ def _drive_unreachable(*args, **kwargs):
 
 def _saved_on_drive(
     download: Callable, read_archive: Callable, do_email: str
-) -> Checkpoint | RollingState | None:
+) -> StoredCheckpoint | StoredRollingState | None:
     """What ``download`` gives for ``do_email``, read by ``read_archive`` into
     a folder in memory, or None when Drive has none."""
     archive = io.BytesIO()
@@ -116,21 +114,23 @@ def _saved_on_drive(
     return read_archive(archive, folder)
 
 
-def _checkpoint_on_drive(manager: SyftboxManager, do_email: str) -> Checkpoint | None:
+def _checkpoint_on_drive(
+    manager: SyftboxManager, do_email: str
+) -> StoredCheckpoint | None:
     """The checkpoint ``manager`` saved on its Drive for ``do_email``."""
     router = manager._connection_router
     return _saved_on_drive(
-        router.watcher_download_checkpoint, Checkpoint.read_archive, do_email
+        router.watcher_download_checkpoint, StoredCheckpoint.read_archive, do_email
     )
 
 
 def _rolling_state_on_drive(
     manager: SyftboxManager, do_email: str
-) -> RollingState | None:
+) -> StoredRollingState | None:
     """The rolling state ``manager`` saved on its Drive for ``do_email``."""
     router = manager._connection_router
     return _saved_on_drive(
-        router.watcher_download_rolling_state, RollingState.read_archive, do_email
+        router.watcher_download_rolling_state, StoredRollingState.read_archive, do_email
     )
 
 
@@ -534,35 +534,6 @@ def test_local_copy_missing_content_starts_empty_when_drive_has_none(caplog):
     restored_state = _watcher_cache(restarted).rolling_state_per_peer[do_manager.email]
     assert restored_state.received_msg_ids == []
     assert "misses 1 content files" in caplog.text
-
-
-def _drive_archive_names(manager: SyftboxManager, do_email: str) -> list[str]:
-    """The names in the rolling state archive ``manager`` saved for ``do_email``."""
-    archive = io.BytesIO()
-    assert manager._connection_router.watcher_download_rolling_state(do_email, archive)
-    with tarfile.open(fileobj=archive, mode="r:gz") as tar:
-        return tar.getnames()
-
-
-def test_earlier_drive_format_restores_and_next_save_replaces_it(tmp_path):
-    ds_manager, do_manager = _pair_on_disk()
-    event = get_mock_event(f"{do_manager.email}/result.txt")
-    version_1 = RollingStateV1(email=do_manager.email, base_checkpoint_timestamp=0.0)
-    version_1.add_event(event)
-    ds_manager._connection_router.watcher_upload_rolling_state(
-        do_manager.email, io.BytesIO(version_1.as_compressed_data())
-    )
-
-    restarted = _restart_on_empty_folder(ds_manager, tmp_path)
-
-    restored = restarted.syftbox_folder / event.path_in_syftbox
-    assert restored.read_text() == event.content
-    assert _drive_archive_names(restarted, do_manager.email) == [
-        COMPRESSED_DATA_MEMBER_NAME
-    ]
-    _send_to_ds(do_manager, restarted, [get_mock_event(f"{do_manager.email}/b.txt")])
-    restarted.sync()
-    assert ROLLING_STATE_JSON_NAME in _drive_archive_names(restarted, do_manager.email)
 
 
 def test_messages_download_to_files_deleted_after_sync(monkeypatch):
