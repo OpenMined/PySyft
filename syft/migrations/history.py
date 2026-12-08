@@ -7,7 +7,7 @@ from .registry import client_registry
 # Release artifacts of past syft releases:
 #   package-artifacts/<package_name>-<package_version>.json  (every release)
 #   protocols/protocol-<protocol_version>.json               (only when the protocol changed)
-# None exist before 1.0.0: protocol 0 stays open (docs/release.md).
+# Written after each release by `just post-release` (docs/release.md).
 HISTORY_DIR = Path(__file__).parent / "history"
 PACKAGE_ARTIFACTS_DIR = HISTORY_DIR / "package-artifacts"
 PROTOCOLS_DIR = HISTORY_DIR / "protocols"
