@@ -1,8 +1,12 @@
-from typing import Generic, List, TypeVar
-from pydantic import BaseModel, Field
-from pathlib import Path
+import io
+import os
 import shutil
-from typing import Tuple
+from pathlib import Path
+from typing import BinaryIO, Generic, List, Tuple, TypeVar
+
+from pydantic import BaseModel, Field
+
+from syft.sync.utils.file_content import content_bytes
 
 T = TypeVar("T")
 
@@ -104,6 +108,24 @@ class InMemoryCacheFileConnection(CacheFileConnection[T]):
         for k in keys_to_delete:
             del self.sorted_files[k]
 
+    def open_file(self, path: str | Path) -> BinaryIO:
+        """The bytes of ``path`` as a stream."""
+        return io.BytesIO(content_bytes(self.sorted_files[Path(path)]))
+
+    def write_file_from(self, path: str | Path, source: BinaryIO) -> None:
+        """Write the bytes of ``source`` to ``path``. They are kept as
+        ``read_file`` of ``FSFileConnection`` gives them back: as text when
+        they read as UTF-8."""
+        self.sorted_files[Path(path)] = _deserialize(self, source.read())
+
+    def file_size(self, path: str | Path) -> int:
+        return len(content_bytes(self.sorted_files[Path(path)]))
+
+    def file_names(self, folder: str | Path) -> List[str]:
+        """The names of the files directly in ``folder``."""
+        folder = Path(folder)
+        return [k.name for k in self.sorted_files if k.parent == folder]
+
     def __len__(self) -> int:
         return len(self.sorted_files)
 
@@ -189,6 +211,32 @@ class FSFileConnection(CacheFileConnection[T]):
         full_path = self._resolve_full_path(path)
         if full_path.exists() and full_path.is_dir():
             shutil.rmtree(full_path)
+
+    def open_file(self, path: str | Path) -> BinaryIO:
+        """The bytes of ``path`` as a stream, read from disk as they are used."""
+        return open(self._resolve_full_path(path), "rb")
+
+    def write_file_from(self, path: str | Path, source: BinaryIO) -> None:
+        """Copy ``source`` to ``path`` in chunks, without reading it into
+        memory. It goes to a temporary file that is then renamed, so ``path``
+        holds the whole file or the previous one, never part of it."""
+        full_path = self._resolve_full_path(path)
+        full_path.parent.mkdir(parents=True, exist_ok=True)
+        temp_path = full_path.with_name(f".{full_path.name}.tmp")
+        with open(temp_path, "wb") as target:
+            shutil.copyfileobj(source, target)
+        os.replace(temp_path, full_path)
+
+    def file_size(self, path: str | Path) -> int:
+        return self._resolve_full_path(path).stat().st_size
+
+    def file_names(self, folder: str | Path) -> List[str]:
+        """The names of the files directly in ``folder``; none when it does
+        not exist."""
+        full_path = self._resolve_full_path(folder)
+        if not full_path.is_dir():
+            return []
+        return [f.name for f in full_path.iterdir() if f.is_file()]
 
     def _read_file_full_path(self, full_path: Path) -> T:
         with open(full_path, "rb") as f:

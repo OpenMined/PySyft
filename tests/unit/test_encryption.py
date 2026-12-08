@@ -1,11 +1,11 @@
 import copy
+import io
 import json
 import pickle
 from pathlib import Path
 
 import pytest
 
-from syft.sync.checkpoints.rolling_state import RollingState
 from syft.sync.connections.drive.drive_connections import drive_cached_client_of
 from syft.sync.encryption_policy import EncryptionPolicy
 from syft.sync.peers.exceptions import SyftPeerNotReadyError
@@ -644,16 +644,14 @@ def test_watcher_state_encrypted_at_rest():
         encryption=True
     )
     router = ds_manager._connection_router
-    state = RollingState(
-        email=do_manager.email,
-        base_checkpoint_timestamp=0.0,
-        received_msg_ids=["msg-1"],
-    )
+    archive = b"rolling state archive"
 
-    router.watcher_save_rolling_state(do_manager.email, state)
+    router.watcher_upload_rolling_state(do_manager.email, io.BytesIO(archive))
 
-    stored = router.connections.watcher_store_con.get_rolling_state(do_manager.email)
-    assert stored is not None
-    plaintext = router.peer_store.decrypt_for_self(stored)
-    assert RollingState.from_compressed_data(plaintext) == state
-    assert router.watcher_load_rolling_state(do_manager.email) == state
+    stored = io.BytesIO()
+    watcher_store = router.connections.watcher_store_con
+    assert watcher_store.get_rolling_state(do_manager.email, stored)
+    assert router.peer_store.decrypt_for_self(stored.getvalue()) == archive
+    downloaded = io.BytesIO()
+    assert router.watcher_download_rolling_state(do_manager.email, downloaded)
+    assert downloaded.read() == archive
