@@ -1,7 +1,9 @@
+import io
 import logging
 import warnings
-from collections.abc import Container
-from typing import TYPE_CHECKING, List, Optional
+from collections.abc import Callable, Container, Iterator
+from pathlib import Path
+from typing import TYPE_CHECKING, BinaryIO, List, Optional
 
 from pydantic import BaseModel
 from syft_migration import MigratableObject, protocol_version_at_least
@@ -192,15 +194,20 @@ class ConnectionRouter(BaseModel):
         sender_email: str,
         after: str | None = None,
         already_received: Container[str] = frozenset(),
-    ) -> list[tuple[RawMessage, FileChangeEventsMessage | None]]:
+        download_folder: Path | None = None,
+    ) -> Iterator[tuple[RawMessage, FileChangeEventsMessage | None]]:
         """The events messages from ``sender_email`` after the message
         ``after``, and any that landed after it, without those in
         ``already_received``, oldest first, as received and as read. Pass the
         received ones to ``mark_all_processed`` once they are applied.
 
+        They all download first: to files in ``download_folder`` when it is
+        given, otherwise into memory. Each is read only when the iteration
+        reaches it, so one read message is in memory at a time.
+
         A message that can never be read (wrong format for the pair, bad
         signature, cannot be decrypted or decoded) comes with None and a
-        warning, so the caller moves past it. The list ends, with a warning,
+        warning, so the caller moves past it. The messages end, with a warning,
         at a message that cannot be read yet because the peer is not set up;
         it comes again at the next receive.
         """
@@ -209,15 +216,15 @@ class ConnectionRouter(BaseModel):
             MessageKind.FILE_EVENTS,
             after=after,
             already_received=already_received,
+            download_folder=download_folder,
         )
-        read = []
         for raw in received:
             try:
-                read.append((raw, self._read_events_message(raw)))
+                message = self._read_events_message(raw)
             except SyftPeerNotReadyError as e:
                 warnings.warn(f"Outbox messages of {sender_email} wait: {e}")
-                break
-        return read
+                return
+            yield raw, message
 
     def _read_events_message(self, raw: RawMessage) -> FileChangeEventsMessage | None:
         """``raw`` verified, decrypted and decoded, or None with a warning when
@@ -585,52 +592,82 @@ class ConnectionRouter(BaseModel):
     # WATCHER STATE (self-encrypted at rest when encryption enabled)
     # =========================================================================
 
-    def watcher_save_checkpoint(self, peer_email: str, checkpoint: Checkpoint) -> None:
-        """Save the files received from ``peer_email``; it replaces the previous
-        checkpoint."""
-        data = self.peer_store.encrypt_for_self_if_needed(
-            checkpoint.as_compressed_data()
+    def watcher_upload_checkpoint(self, peer_email: str, archive: BinaryIO) -> None:
+        """Save all of ``archive``, the checkpoint archive of ``peer_email``, in
+        place of the previous one."""
+        self.connections.watcher_store_con.put_checkpoint(
+            peer_email, self._encrypted_for_self_if_needed(archive)
         )
-        self.connections.watcher_store_con.put_checkpoint(peer_email, data)
 
-    def watcher_load_checkpoint(self, peer_email: str) -> Checkpoint | None:
-        """The saved checkpoint of ``peer_email``, or None if there is none.
+    def watcher_download_checkpoint(self, peer_email: str, target: BinaryIO) -> bool:
+        """Write the saved checkpoint archive of ``peer_email`` to ``target``,
+        decrypted, and move back to its start. False if there is none.
 
         Raises:
-            ValueError: if this DS key cannot decrypt it, or a later client
-                saved it.
+            ValueError: if this DS key cannot decrypt it.
         """
-        data = self.connections.watcher_store_con.get_checkpoint(peer_email)
-        if data is None:
-            return None
-        return Checkpoint.from_compressed_data(
-            self._decrypt_watcher_state(data, "checkpoint", peer_email)
+        return self._download_watcher_state(
+            self.connections.watcher_store_con.get_checkpoint,
+            peer_email,
+            target,
+            "checkpoint",
         )
 
-    def watcher_save_rolling_state(
-        self, peer_email: str, rolling_state: RollingState
-    ) -> None:
-        """Save the changes received from ``peer_email`` since its checkpoint,
-        and the ids of the messages received; it replaces the previous rolling
-        state."""
-        data = self.peer_store.encrypt_for_self_if_needed(
-            rolling_state.as_compressed_data()
+    def watcher_upload_rolling_state(self, peer_email: str, archive: BinaryIO) -> None:
+        """Save all of ``archive``, the rolling state archive of ``peer_email``,
+        in place of the previous one."""
+        self.connections.watcher_store_con.put_rolling_state(
+            peer_email, self._encrypted_for_self_if_needed(archive)
         )
-        self.connections.watcher_store_con.put_rolling_state(peer_email, data)
 
-    def watcher_load_rolling_state(self, peer_email: str) -> RollingState | None:
-        """The saved rolling state of ``peer_email``, or None if there is none.
+    def watcher_download_rolling_state(self, peer_email: str, target: BinaryIO) -> bool:
+        """Write the saved rolling state archive of ``peer_email`` to
+        ``target``, decrypted, and move back to its start. False if there is
+        none.
 
         Raises:
-            ValueError: if this DS key cannot decrypt it, or a later client
-                saved it.
+            ValueError: if this DS key cannot decrypt it.
         """
-        data = self.connections.watcher_store_con.get_rolling_state(peer_email)
-        if data is None:
-            return None
-        return RollingState.from_compressed_data(
-            self._decrypt_watcher_state(data, "rolling state", peer_email)
+        return self._download_watcher_state(
+            self.connections.watcher_store_con.get_rolling_state,
+            peer_email,
+            target,
+            "rolling state",
         )
+
+    def _encrypted_for_self_if_needed(self, archive: BinaryIO) -> BinaryIO:
+        """All of ``archive``, encrypted with this DS key when this client
+        requires encryption. Encryption needs the whole archive in memory."""
+        archive.seek(0)
+        if not self.peer_store.requires_encryption:
+            return archive
+        return io.BytesIO(self.peer_store.encrypt_for_self(archive.read()))
+
+    def _download_watcher_state(
+        self,
+        download: Callable[[str, BinaryIO], bool],
+        peer_email: str,
+        target: BinaryIO,
+        kind: str,
+    ) -> bool:
+        """Write what ``download`` gives for ``peer_email`` to ``target``,
+        decrypted when this client requires encryption, and move back to the
+        start of ``target``. ``kind`` names the state in errors.
+
+        Raises:
+            ValueError: if this DS key cannot decrypt it.
+        """
+        if self.peer_store.requires_encryption:
+            encrypted = io.BytesIO()
+            if not download(peer_email, encrypted):
+                return False
+            target.write(
+                self._decrypt_watcher_state(encrypted.getvalue(), kind, peer_email)
+            )
+        elif not download(peer_email, target):
+            return False
+        target.seek(0)
+        return True
 
     def watcher_peers_with_saved_state(self) -> list[str]:
         """The DOs whose checkpoint or rolling state the DS saved."""

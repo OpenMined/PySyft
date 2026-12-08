@@ -12,9 +12,10 @@ Flow:
 4. When new checkpoint is created, rolling state is deleted and reset
 """
 
-from typing import List
+from typing import BinaryIO, List
+from uuid import UUID
 
-from pydantic import Field, field_validator
+from pydantic import Field, PrivateAttr, field_validator
 from syft_migration import MigratableObject
 
 from syft.migrations import load_own_state, own_state_registry
@@ -22,6 +23,12 @@ from syft.sync.utils.syftbox_utils import lowercase_email
 from syft.sync.events.file_change_event import (
     FileChangeEvent,
     FileChangeEventsMessage,
+    StoredFileChangeEvent,
+)
+from syft.sync.sync.caches.checkpoint_state_folder import (
+    CheckpointStateFolder,
+    read_content_archive,
+    write_content_archive,
 )
 from syft.sync.utils.syftbox_utils import (
     compress_data,
@@ -31,6 +38,9 @@ from syft.sync.utils.syftbox_utils import (
 
 ROLLING_STATE_FILENAME_PREFIX = "rolling_state"
 ROLLING_STATE_CANONICAL_NAME = "RollingState"
+STORED_ROLLING_STATE_CANONICAL_NAME = "StoredRollingState"
+# The JSON file of a stored rolling state, in its folder and its archive.
+ROLLING_STATE_JSON_NAME = "rolling_state.json"
 
 
 class RollingStateV1(MigratableObject, registry=own_state_registry):
@@ -175,5 +185,134 @@ def _rolling_state_v1_to_v2(rolling_state: RollingStateV1) -> RollingStateV2:
     )
 
 
-# Current-version alias: callers always work with the latest version.
+class StoredRollingStateV1(MigratableObject, registry=own_state_registry):
+    """The changes a DS received from a DO since the DO's checkpoint, and the
+    ids of the events messages it received lately.
+
+    It holds the latest event of each path, and only its metadata: the content
+    of each event is a file in the DO's checkpoint state folder. Adding an
+    event writes no content, because the event was stored when it was received.
+    """
+
+    canonical_name: str = STORED_ROLLING_STATE_CANONICAL_NAME
+    version: str = "1"
+    timestamp: float = Field(default_factory=create_event_timestamp)
+    email: str
+    base_checkpoint_timestamp: float  # Timestamp of the checkpoint this builds on
+    last_event_timestamp: float | None = None  # Timestamp of last event included
+    events: List[StoredFileChangeEvent] = Field(default_factory=list)
+    # The ids of the events messages that the DS received from this DO, from
+    # ``OUTBOX_LOOKBACK_SECONDS`` before the newest on.
+    received_msg_ids: List[str] = Field(default_factory=list)
+
+    # The content of the events that ``add_event`` or ``clear`` dropped. The
+    # next ``save`` deletes it, once the saved JSON no longer points to it.
+    _dropped_content_ids: List[UUID] = PrivateAttr(default_factory=list)
+
+    @field_validator("email")
+    @classmethod
+    def _lowercase_email(cls, email: str) -> str:
+        return lowercase_email(email)
+
+    @property
+    def event_count(self) -> int:
+        """Number of events in this rolling state."""
+        return len(self.events)
+
+    def content_ids(self) -> list[UUID]:
+        """The ids of the content files the events point to."""
+        return [event.id for event in self.events if not event.is_deleted]
+
+    def add_event(self, event: StoredFileChangeEvent) -> None:
+        """Add ``event``, in place of the event of the same path."""
+        same_path = [
+            e for e in self.events if e.path_in_datasite == event.path_in_datasite
+        ]
+        self._drop_content_of(same_path)
+        self.events = [
+            e for e in self.events if e.path_in_datasite != event.path_in_datasite
+        ]
+        self.events.append(event)
+        self.last_event_timestamp = event.timestamp
+        self.timestamp = create_event_timestamp()
+
+    def clear(self, new_base_checkpoint_timestamp: float) -> None:
+        """Drop every event, after they went into the checkpoint of
+        ``new_base_checkpoint_timestamp``. The received ids stay."""
+        self._drop_content_of(self.events)
+        self.events = []
+        self.base_checkpoint_timestamp = new_base_checkpoint_timestamp
+        self.last_event_timestamp = None
+        self.timestamp = create_event_timestamp()
+
+    def _drop_content_of(self, events: list[StoredFileChangeEvent]) -> None:
+        self._dropped_content_ids += [e.id for e in events if not e.is_deleted]
+
+    # --- In a checkpoint state folder ---
+
+    def save(self, folder: CheckpointStateFolder) -> None:
+        """Write the JSON of this rolling state to ``folder``, then delete the
+        content of the events it dropped."""
+        folder.write_json(ROLLING_STATE_JSON_NAME, self.model_dump_json().encode())
+        for content_id in self._dropped_content_ids:
+            folder.delete_content(content_id)
+        self._dropped_content_ids = []
+
+    @classmethod
+    def load(cls, folder: CheckpointStateFolder) -> "StoredRollingStateV1":
+        """The rolling state saved in ``folder``.
+
+        Raises:
+            ValueError: if its JSON is damaged, or a later client saved it.
+        """
+        return cls.from_json(folder.read_json(ROLLING_STATE_JSON_NAME), folder)
+
+    @classmethod
+    def from_json(
+        cls, data: bytes, folder: CheckpointStateFolder
+    ) -> "StoredRollingStateV1":
+        """The rolling state of the JSON ``data``, its events pointing to their
+        content in ``folder``.
+
+        Raises:
+            ValueError: if ``data`` is not a rolling state, or a later client
+                saved it.
+        """
+        return load_own_state(
+            data, STORED_ROLLING_STATE_CANONICAL_NAME, folder.validation_context()
+        )
+
+    # --- As one archive ---
+
+    def write_archive(self, target: BinaryIO, folder: CheckpointStateFolder) -> None:
+        """Write a tar.gz of the JSON and the content of the events in
+        ``folder`` to ``target``, one file at a time."""
+        write_content_archive(
+            target,
+            ROLLING_STATE_JSON_NAME,
+            self.model_dump_json().encode(),
+            folder,
+            self.content_ids(),
+        )
+
+    @classmethod
+    def read_archive(
+        cls, source: BinaryIO, folder: CheckpointStateFolder
+    ) -> "StoredRollingStateV1":
+        """The rolling state in the tar.gz ``source``, with the content of its
+        events written to ``folder`` one file at a time.
+
+        Raises:
+            ValueError: if ``source`` is not a stored rolling state, or a later
+                client saved it.
+            tarfile.TarError: if ``source`` is not a tar.gz.
+        """
+        # A DS rolling state with its content inside the JSON is not read: only
+        # dev builds saved one, no release did.
+        json_files = read_content_archive(source, {ROLLING_STATE_JSON_NAME}, folder)
+        return cls.from_json(json_files[ROLLING_STATE_JSON_NAME], folder)
+
+
+# Current-version aliases: callers always work with the latest version.
 RollingState = RollingStateV2
+StoredRollingState = StoredRollingStateV1

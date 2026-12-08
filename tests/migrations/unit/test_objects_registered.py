@@ -20,7 +20,13 @@ OBJECTS = {
     "ProposedFileChangesMessage",
 }
 # State that only the client that saved it reads, kept out of what peers see.
-OWN_STATE_OBJECTS = {"Checkpoint", "IncrementalCheckpoint", "RollingState"}
+OWN_STATE_OBJECTS = {
+    "Checkpoint",
+    "IncrementalCheckpoint",
+    "RollingState",
+    "StoredCheckpoint",
+    "StoredRollingState",
+}
 
 
 def test_versioned_objects_registered_and_aliased():

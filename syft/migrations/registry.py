@@ -1,4 +1,5 @@
 import json
+from typing import Any
 
 from syft_migration import (
     MigratableObject,
@@ -73,9 +74,12 @@ own_state_registry = MigrationRegistry(
 own_state_migration_service = MigrationService(registry=own_state_registry)
 
 
-def load_own_state(data: bytes, canonical_name: str) -> MigratableObject:
+def load_own_state(
+    data: bytes, canonical_name: str, context: dict[str, Any] | None = None
+) -> MigratableObject:
     """Load the JSON ``data`` as a ``canonical_name`` and migrate it to the
     latest version. JSON saved before the object was versioned loads too.
+    ``context`` is the pydantic validation context, such as a checkpoint state folder.
 
     Raises:
         ValueError: when ``data`` is not a ``canonical_name``, or has a version
@@ -95,7 +99,7 @@ def load_own_state(data: bytes, canonical_name: str) -> MigratableObject:
     _raise_for_unknown_own_state_version(canonical_name, fields["version"])
     saved_class = own_state_registry.get_class(canonical_name, fields["version"])
     # From the JSON, not a dict: only JSON validation decodes base64 bytes.
-    saved_state = saved_class.model_validate_json(data)
+    saved_state = saved_class.model_validate_json(data, context=context)
     return own_state_migration_service.migrate(
         saved_state, own_state_registry.latest_version(canonical_name)
     )

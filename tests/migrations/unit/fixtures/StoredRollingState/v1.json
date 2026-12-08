@@ -1,0 +1,46 @@
+{
+  "canonical_name": "StoredRollingState",
+  "version": "1",
+  "timestamp": 1796000400.0,
+  "email": "owner@example.org",
+  "base_checkpoint_timestamp": 1796000300.0,
+  "last_event_timestamp": 1796000006.5,
+  "events": [
+    {
+      "id": "00000000-0000-0000-0000-000000000004",
+      "path_in_datasite": "public/syft_datasets/census/mock.csv",
+      "datasite_email": "owner@example.org",
+      "old_hash": null,
+      "new_hash": "c68f23a401c4f5b6ddd693d85b1f2db1b843c4cba54bacfcac6fcb97b6c0c6ab",
+      "is_deleted": false,
+      "submitted_timestamp": 1796000004.0,
+      "timestamp": 1796000004.5,
+      "content_type": "text"
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000005",
+      "path_in_datasite": "public/syft_datasets/census/logo.png",
+      "datasite_email": "owner@example.org",
+      "old_hash": null,
+      "new_hash": "02a3e298f1533f62558c58e4c70edcab9af5a50d62d925fd5390942020fb0fb8",
+      "is_deleted": false,
+      "submitted_timestamp": 1796000005.0,
+      "timestamp": 1796000005.5,
+      "content_type": "binary"
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000006",
+      "path_in_datasite": "public/old.txt",
+      "datasite_email": "owner@example.org",
+      "old_hash": null,
+      "new_hash": null,
+      "is_deleted": true,
+      "submitted_timestamp": 1796000006.0,
+      "timestamp": 1796000006.5,
+      "content_type": null
+    }
+  ],
+  "received_msg_ids": [
+    "syfteventsmessagev3_1796000100.0_00000000-0000-0000-0000-000000000009.tar.gz"
+  ]
+}
