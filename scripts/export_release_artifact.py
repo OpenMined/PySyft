@@ -1,11 +1,11 @@
 """Export the release artifacts for the current syft version.
 
-Run on EVERY release (uv run python scripts/export_release_artifact.py):
-always writes the package release info; additionally writes the protocol
-artifact when this release introduces a new protocol version.
+Run by `just post-release` on the release tag (docs/release.md): always
+writes the package release info; additionally writes the protocol artifact
+when this release introduces a new protocol version.
 
 Artifacts are frozen once written. Running this again for the same version
-writes nothing and succeeds, so a release can re-run it safely.
+writes nothing and succeeds, so it can run again safely.
 """
 
 import sys

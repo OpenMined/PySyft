@@ -2,10 +2,12 @@
 
 ## Unreleased
 
-- **Releases freeze their protocols again.** Each release writes its release
-  artifacts and fixtures, and the code in dev is tested against those of the
-  latest release, starting with 0.10.2 (syft-job 0.1.42, syft-dataset 0.1.23).
-  A test fails when no artifacts or fixtures exist.
+- **Releases are frozen again, after the release.** `just post-release` writes
+  the release artifacts and fixtures of the newest release, and the example
+  files of syft's own state, from each package's release tag. The code in dev
+  is tested against them, starting with 0.10.2 (syft-job 0.1.42, syft-dataset
+  0.1.23). `test_post_release_ran.py` fails until the script ran for the newest
+  release.
 - **Migration versions reset.** Every protocol (`syft`, `syft-job`,
   `syft-dataset`) and every versioned object is back at version `0`, and the
   code for older protocols is gone: the old object versions and migrations, the

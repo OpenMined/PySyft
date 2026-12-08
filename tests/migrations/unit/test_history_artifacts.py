@@ -10,11 +10,7 @@ import syft  # noqa: F401 -- imports models and registers history
 from syft_migration import MigrationError, MigrationRegistry, ReleasedProtocol
 
 from syft.migrations import client_registry
-from syft.migrations.history import (
-    PACKAGE_ARTIFACTS_DIR,
-    PROTOCOLS_DIR,
-    register_historic_schemas,
-)
+from syft.migrations.history import PROTOCOLS_DIR, register_historic_schemas
 
 
 def _fresh_registry(protocol_version: str) -> MigrationRegistry:
@@ -101,9 +97,3 @@ def test_unknown_object_version_in_artifact_raises():
     empty.register_object_version(client_registry.get_class("VersionInfo", current))
     with pytest.raises(MigrationError):
         empty.register_historic_protocol_schema(schema, raise_for_unknown_objects=True)
-
-
-def test_release_artifacts_exist():
-    # Without artifacts the drift checks compare nothing and pass.
-    assert list(PACKAGE_ARTIFACTS_DIR.glob("*.json")), "No package artifacts."
-    assert list(PROTOCOLS_DIR.glob("*.json")), "No protocol artifacts."

@@ -1,13 +1,8 @@
 """Generate a p2p backward-compatibility fixture for the current syft release.
 
-Run on EVERY release, at the released commit:
-
-    git checkout v<released version>
-    uv run python scripts/generate_release_fixture.py
-
-The fixture name comes from SYFT_VERSION in the tree. The release job
-publishes the version on the branch, tags it, then bumps. A run after the bump
-therefore names the fixture after the next version, which is not published yet.
+Run by `just post-release` on the `v<version>` release tag (docs/release.md).
+The fixture name comes from SYFT_VERSION at that tag. A run after the bump
+would name the fixture after the next version, which is not published yet.
 
 Writes the serialized artifacts exactly as this release produces them, into
 

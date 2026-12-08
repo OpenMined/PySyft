@@ -8,7 +8,7 @@ with or without them.
 from syft_migration import ReleasedProtocol
 
 from syft_job.migrations import job_registry
-from syft_job.migrations.history import PACKAGE_ARTIFACTS_DIR, PROTOCOLS_DIR
+from syft_job.migrations.history import PROTOCOLS_DIR
 
 
 def test_all_released_protocols_load():
@@ -67,9 +67,3 @@ def test_protocol_bump_not_missing():
         "bump. Bump JOB_PROTOCOL_VERSION in syft_job/migrations/registry.py, or "
         "revert the model change."
     )
-
-
-def test_release_artifacts_exist():
-    # Without artifacts the drift checks compare nothing and pass.
-    assert list(PACKAGE_ARTIFACTS_DIR.glob("*.json")), "No package artifacts."
-    assert list(PROTOCOLS_DIR.glob("*.json")), "No protocol artifacts."

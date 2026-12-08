@@ -54,14 +54,8 @@ jobs:
           echo "VERSION=$VERSION" >> $GITHUB_ENV
           echo "Releasing syft-dataset $VERSION"
 
-      # Artifacts live inside the package, so they must be committed before the
-      # build. Re-running the export writes nothing when they already exist.
-      - name: Freeze release artifacts
-        run: |
-          uv run python packages/syft-datasets/scripts/export_release_artifact.py
-          git add packages/syft-datasets/src/syft_datasets/migrations/history
-          git diff --cached --quiet || \
-            git commit -m "Freeze syft-dataset v${{ env.VERSION }} release artifacts"
+      # The release artifacts and fixtures are frozen after the release, with
+      # `just post-release` (docs/release.md).
 
       - name: Build package
         working-directory: packages/syft-datasets

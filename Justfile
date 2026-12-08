@@ -153,10 +153,10 @@ publish: build
     uvx twine upload dist/*
     @echo "{{ _green }}Publish complete!{{ _nc }}"
 
-# Export the frozen release artifacts for the current version
+# After a release: freeze what the newest release wrote (docs/release.md)
 [group('publish')]
-export-release-artifacts:
-    uv run python scripts/export_release_artifact.py
+post-release:
+    uv run python scripts/post_release.py
 
 # Launch Jupyter Lab
 jupyter:
