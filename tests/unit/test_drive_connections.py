@@ -5,9 +5,11 @@ the suite uses.
 """
 
 import inspect
+import io
 import threading
 import time
 import uuid
+import warnings
 from collections import Counter
 from unittest.mock import Mock
 
@@ -16,19 +18,21 @@ from googleapiclient.errors import HttpError
 
 import syft.sync.connections.connection_router as connection_router_module
 from syft.sync.connections.connection_router import ConnectionRouter
-from syft.sync.connections.drive import mock_drive_service
+from syft.sync.connections.drive import drive_p2p, mock_drive_service
 from syft.sync.connections.drive.drive_cached_client import DriveCachedClient
 from syft.sync.connections.drive.drive_collections import (
     CollectionFolder,
     DriveCollectionsConnection,
 )
-from syft.sync.connections.drive.drive_connections import DriveWatcherStoreConnection
 from syft.sync.connections.drive.drive_owner_store import DriveOwnerStoreConnection
 from syft.sync.connections.drive.drive_p2p import (
     OUTBOX_LOOKBACK_SECONDS,
     DriveP2PConnection,
 )
 from syft.sync.connections.drive.drive_peering import DrivePeeringConnection
+from syft.sync.connections.drive.drive_watcher_store import (
+    DriveWatcherStoreConnection,
+)
 from syft.sync.connections.drive.gdrive_client import GDriveClient
 from syft.sync.connections.drive.mock_drive_service import (
     MockDeleteRequest,
@@ -256,7 +260,7 @@ def test_move_that_fails_in_batch_warns_and_rest_are_archived(pair):
     first, second = p2p.receive(DS, MessageKind.PROPOSED_CHANGES)
     gone = first.model_copy(update={"handle": "no-such-file"})
 
-    with pytest.warns(UserWarning, match="Could not archive inbox file no-such-file"):
+    with pytest.warns(UserWarning, match="Could not archive message file no-such-file"):
         p2p.mark_all_processed([gone, second])
 
     assert [m.msg_id for m in p2p.receive(DS, MessageKind.PROPOSED_CHANGES)] == [
@@ -326,6 +330,21 @@ def test_file_events_sent_through_p2p_reach_the_scientist_outbox(pair):
         MessageKind.FILE_EVENTS,
         b"results",
     )
+
+
+def test_outbox_messages_download_to_files_in_given_folder(pair, tmp_path):
+    do_cached_client, ds_cached_client = pair
+    name = _events_name(1.0)
+    DriveP2PConnection(do_cached_client).send(
+        DS, name, b"results", MessageKind.FILE_EVENTS
+    )
+
+    [message] = DriveP2PConnection(ds_cached_client).receive(
+        DO, MessageKind.FILE_EVENTS, download_folder=tmp_path
+    )
+
+    assert (tmp_path / name).read_bytes() == b"results"
+    assert message.data == b"results"
 
 
 def test_outbox_messages_after_given_one_are_received_oldest_first(pair):
@@ -404,17 +423,57 @@ def test_outbox_receive_stops_at_message_that_fails_to_download(pair, monkeypatc
     assert [m.msg_id for m in received] == [names[0]]
 
 
-def test_processed_outbox_message_stays_in_outbox(pair):
-    do_cached_client, ds_cached_client = pair
-    DriveP2PConnection(do_cached_client).send(
-        DS, _events_name(1.0), b"results", MessageKind.FILE_EVENTS
-    )
-    p2p = DriveP2PConnection(ds_cached_client)
+def _send_events(do_cached_client, count: int) -> list[str]:
+    names = [_events_name(float(i + 1)) for i in range(count)]
+    for name in names:
+        DriveP2PConnection(do_cached_client).send(
+            DS, name, name.encode(), MessageKind.FILE_EVENTS
+        )
+    return names
 
-    [message] = p2p.receive(DO, MessageKind.FILE_EVENTS)
-    p2p.mark_processed(message)
-    p2p.mark_all_processed([message])
-    assert p2p.receive(DO, MessageKind.FILE_EVENTS) == [message]
+
+def test_processed_outbox_messages_archived_in_one_batch_request(pair, monkeypatch):
+    do_cached_client, ds_cached_client = pair
+    names = _send_events(do_cached_client, 4)
+    p2p = DriveP2PConnection(ds_cached_client)
+    first, *rest = p2p.receive(DO, MessageKind.FILE_EVENTS)
+    p2p.mark_processed(first)  # finds or creates the archive folder once
+
+    calls = _count_drive_calls(monkeypatch)
+    p2p.mark_all_processed(rest)
+
+    assert calls == Counter(batch=1, update=3)  # one request holding three moves
+    assert p2p.receive(DO, MessageKind.FILE_EVENTS) == []
+    archive_folder_id = ds_cached_client.get_archive_folder_id(DO)
+    archived = ds_cached_client.get_file_metadatas_from_folder(archive_folder_id)
+    assert sorted(f["name"] for f in archived) == sorted(names)
+
+
+def test_move_that_fails_transiently_is_tried_again(pair, monkeypatch):
+    do_cached_client, ds_cached_client = pair
+    _send_events(do_cached_client, 2)
+    p2p = DriveP2PConnection(ds_cached_client)
+    first, second = p2p.receive(DO, MessageKind.FILE_EVENTS)
+    original_execute = mock_drive_service.MockUpdateRequest.execute
+    failed_file_ids = set()
+
+    def fail_first_move_once(self):
+        if self._file_id == first.handle and self._file_id not in failed_file_ids:
+            failed_file_ids.add(self._file_id)
+            raise http_error(503, "backendError", "Backend Error")
+        return original_execute(self)
+
+    monkeypatch.setattr(
+        mock_drive_service.MockUpdateRequest, "execute", fail_first_move_once
+    )
+    monkeypatch.setattr(drive_p2p.time, "sleep", lambda seconds: None)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        p2p.mark_all_processed([first, second])
+
+    assert failed_file_ids == {first.handle}
+    assert not [w for w in caught if "Could not archive" in str(w.message)]
+    assert p2p.receive(DO, MessageKind.FILE_EVENTS) == []
 
 
 def test_receiving_from_peer_without_outbox_returns_nothing(pair):
@@ -527,6 +586,36 @@ def test_owner_store_overwrites_and_deletes_the_rolling_state(pair):
     assert store.get_rolling_state() is None
 
 
+def test_rolling_state_put_after_restart_replaces_latest_file(pair):
+    do_cached_client, _ = pair
+    store = DriveOwnerStoreConnection(do_cached_client)
+    store.put_rolling_state("rolling_state_1.0.tar.gz", b"state 1")
+    do_cached_client.reset_caches()
+    assert store.get_rolling_state() == b"state 1"
+
+    store.put_rolling_state("rolling_state_2.0.tar.gz", b"state 2")
+
+    rolling_state_names = [
+        f.name
+        for f in do_cached_client.client.drive_service._backing_store.files.values()
+        if f.name.startswith("rolling_state_")
+    ]
+    assert rolling_state_names == ["rolling_state_1.0.tar.gz"]
+    assert store.get_rolling_state() == b"state 2"
+
+
+def test_checkpoint_read_does_not_search_folder_again(pair, monkeypatch):
+    do_cached_client, _ = pair
+    store = DriveOwnerStoreConnection(do_cached_client)
+    store.put_checkpoint("checkpoint_1.0.tar.gz", b"full")
+    calls = _count_drive_calls(monkeypatch)
+
+    assert store.latest_checkpoint() == b"full"
+
+    # One list of the checkpoint files; the folder id comes from the cache.
+    assert calls["list"] == 1
+
+
 def test_owner_store_files_carry_the_syft_tag(pair):
     do_cached_client, _ = pair
     store = DriveOwnerStoreConnection(do_cached_client)
@@ -547,10 +636,67 @@ def test_owner_store_files_carry_the_syft_tag(pair):
 # -- WatcherStoreConnection -------------------------------------------------------
 
 
-def test_watcher_storage_on_drive_is_not_built_yet(pair):
+def _read(get, peer: str) -> bytes | None:
+    """What ``get`` writes for ``peer``, or None when it has nothing."""
+    target = io.BytesIO()
+    return target.getvalue() if get(peer, target) else None
+
+
+def test_watcher_state_save_replaces_previous(pair):
     _, ds_cached_client = pair
-    with pytest.raises(NotImplementedError):
-        DriveWatcherStoreConnection().latest_checkpoint(DO)
+    store = DriveWatcherStoreConnection(ds_cached_client)
+    assert _read(store.get_checkpoint, DO) is None
+
+    store.put_checkpoint(DO, io.BytesIO(b"checkpoint 1"))
+    store.put_rolling_state(DO, io.BytesIO(b"rolling state"))
+    store.put_checkpoint(DO, io.BytesIO(b"checkpoint 2"))
+
+    assert _read(store.get_checkpoint, DO) == b"checkpoint 2"
+    assert _read(store.get_rolling_state, DO) == b"rolling state"
+
+
+def test_watcher_state_save_and_load_after_first_save_make_no_lookup(pair, monkeypatch):
+    _, ds_cached_client = pair
+    store = DriveWatcherStoreConnection(ds_cached_client)
+    store.put_rolling_state(DO, io.BytesIO(b"first"))
+    calls = _count_drive_calls(monkeypatch)
+
+    store.put_rolling_state(DO, io.BytesIO(b"second"))
+
+    assert _read(store.get_rolling_state, DO) == b"second"
+    assert calls["list"] == 0
+
+
+def test_watcher_state_two_folders_of_one_peer_refused(pair):
+    _, ds_cached_client = pair
+    DriveWatcherStoreConnection(ds_cached_client).put_rolling_state(
+        DO, io.BytesIO(b"state")
+    )
+    first = DriveWatcherStoreConnection(ds_cached_client)
+    watcher_folder_id = first._watcher_folder_id()
+    assert watcher_folder_id is not None
+    ds_cached_client.client.create_folder(DO, watcher_folder_id)
+    store = DriveWatcherStoreConnection(ds_cached_client)
+
+    store.peers_with_saved_state()
+
+    with pytest.raises(RuntimeError, match="Exactly one is expected"):
+        _read(store.get_rolling_state, DO)
+
+
+def test_watcher_state_reset_keeps_other_peers(pair):
+    _, ds_cached_client = pair
+    store = DriveWatcherStoreConnection(ds_cached_client)
+    other_do = "other-do@example.com"
+    store.put_rolling_state(DO, io.BytesIO(b"from do"))
+    store.put_rolling_state(other_do, io.BytesIO(b"from other do"))
+    assert set(store.peers_with_saved_state()) == {DO, other_do}
+
+    store.reset(DO)
+
+    assert _read(store.get_rolling_state, DO) is None
+    assert _read(store.get_rolling_state, other_do) == b"from other do"
+    assert store.peers_with_saved_state() == [other_do]
 
 
 # -- CollectionsConnection --------------------------------------------------------
@@ -606,7 +752,7 @@ def test_peering_finds_the_peer_that_opened_channels(pair):
     do_cached_client, _ = pair
     peering = DrivePeeringConnection(do_cached_client)
     assert peering.whoami() == DO
-    assert DS in peering.incoming_requests()
+    assert DS in peering.incoming_peer_requests()
 
 
 def test_peering_keeps_the_peer_registry(pair):
@@ -753,12 +899,16 @@ def test_the_router_marks_handled_messages_processed_through_p2p():
 def test_the_router_reads_the_outbox_through_p2p():
     router, p2p = _router_with_mock_p2p()
     p2p.receive.return_value = []
-    assert (
-        router.watcher_receive_events_messages(DO, after="m", already_received={"m"})
-        == []
+    received = router.watcher_receive_events_messages(
+        DO, after="m", already_received={"m"}
     )
+    assert list(received) == []
     p2p.receive.assert_called_once_with(
-        DO, MessageKind.FILE_EVENTS, after="m", already_received={"m"}
+        DO,
+        MessageKind.FILE_EVENTS,
+        after="m",
+        already_received={"m"},
+        download_folder=None,
     )
 
 
@@ -777,7 +927,7 @@ def test_router_reads_unreadable_events_message_as_none():
     p2p.receive.return_value = [unreadable, readable]
 
     with pytest.warns(UserWarning, match="Skipped unreadable outbox message bad"):
-        pairs = router.watcher_receive_events_messages(DS)
+        pairs = list(router.watcher_receive_events_messages(DS))
 
     assert [(raw.msg_id, message) for raw, message in pairs] == [
         ("bad", None),
@@ -801,7 +951,7 @@ def test_router_stops_at_events_message_not_readable_yet():
     ]
 
     with pytest.warns(UserWarning, match="Outbox messages of ds@example.com wait"):
-        pairs = router.watcher_receive_events_messages(DS)
+        pairs = list(router.watcher_receive_events_messages(DS))
 
     assert [raw.msg_id for raw, _ in pairs] == ["first"]
 

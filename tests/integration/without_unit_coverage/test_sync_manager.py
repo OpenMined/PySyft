@@ -30,8 +30,8 @@ EMAIL_DS = os.environ["AI_AUDIT_EMAIL_DS"]
 token_path_do = CREDENTIALS_DIR / FILE_DO
 token_path_ds = CREDENTIALS_DIR / FILE_DS
 
-# Drive lists a new file some time after the write.
-POLL_TIMEOUT = 60
+# The changes feed shows a file a peer shared within seconds.
+POLL_TIMEOUT = 30
 POLL_INTERVAL = 1
 
 
@@ -72,15 +72,17 @@ def test_peer_request_blocks_sync_until_approved():
     # Step 1: DS makes peer request by adding DO
     ds_manager.add_peer(do_manager.email)
 
-    # Verify: DO sees this as a pending request
+    # Verify: DO sees this as a pending request. A real account can also hold
+    # requests from other accounts.
+    def request_emails() -> list[str]:
+        return [p.email for p in do_manager.peer_manager.requested_by_peer_peers]
+
     def request_seen():
         do_manager.load_peers()
-        return do_manager.peer_manager.requested_by_peer_peers or None
+        return True if ds_manager.email in request_emails() else None
 
     _poll(request_seen, "the peer request")
-    assert len(do_manager.peer_manager.requested_by_peer_peers) == 1
     assert len(do_manager.peer_manager.approved_peers) == 0
-    assert do_manager.peer_manager.requested_by_peer_peers[0].email == ds_manager.email
 
     # Step 2: DS submits a simple job
     job_file_path = f"{do_manager.email}/test.job"
@@ -99,9 +101,9 @@ def test_peer_request_blocks_sync_until_approved():
     do_manager.approve_peer_request(ds_manager.email)
 
     # Verify: Peer moved from requests to approved
-    assert len(do_manager.peer_manager.requested_by_peer_peers) == 0
-    assert len(do_manager.peer_manager.approved_peers) == 1
-    assert do_manager.peer_manager.approved_peers[0].email == ds_manager.email
+    assert ds_manager.email not in request_emails()
+    approved_emails = [p.email for p in do_manager.peer_manager.approved_peers]
+    assert approved_emails == [ds_manager.email]
 
     # Step 5: DS syncs, which reads the DO policy, and submits again. DO syncs
     # again - now it should work

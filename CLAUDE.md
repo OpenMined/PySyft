@@ -72,6 +72,13 @@ writes the analysis that brings their data together. The enclave runs the job, n
 once every DO has approved it, so no party sees another party's data. The code is in
 `packages/syft-enclave`; start with its `docs/flow.md`.
 
+### State on disk
+
+Unless `persist_watcher_state` is off, a DS saves the state it needs after a restart, such as its
+checkpoints and rolling states, to its Drive and to local disk, and restores it from Drive, or from
+local disk when Drive has none or cannot be reached. Keep state that can grow large on disk, not in
+memory: the goal is that every message sent and received is stored only on disk.
+
 ### Workspace packages
 
 The packages in `packages/` are uv workspace members:
@@ -100,3 +107,6 @@ Read the file that matches your task before you start. They are in `dev-guidelin
   datasets.
 - `jobs.md`: how a job is submitted, approved, run, and its results returned. Read it when you
   work on jobs.
+- `migrations.md`: how syft versions what it sends to peers and saves to disk, and how two
+  releases work together. Read it when you add or change a field of such an object, or add state
+  that is saved.

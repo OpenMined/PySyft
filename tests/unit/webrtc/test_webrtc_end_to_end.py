@@ -16,7 +16,7 @@ def drive_message_files(do_manager: SyftboxManager, ds_email: str) -> list[dict]
     client = drive_cached_client_of(do_manager._connection_router.connections)
     folder_ids = [
         client.get_own_datasite_inbox_id(ds_email),
-        client.get_archive_folder_id_from_drive(ds_email),
+        client.find_archive_folder_id(ds_email),
         client.get_own_datasite_outbox_id(ds_email),
     ]
     return [

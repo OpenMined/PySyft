@@ -153,6 +153,11 @@ publish: build
     uvx twine upload dist/*
     @echo "{{ _green }}Publish complete!{{ _nc }}"
 
+# After a release: freeze what the newest release wrote (docs/release.md)
+[group('publish')]
+post-release:
+    uv run python scripts/post_release.py
+
 # Launch Jupyter Lab
 jupyter:
     uv run jupyter lab --notebook-dir={{ justfile_dir }}

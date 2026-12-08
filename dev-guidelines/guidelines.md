@@ -140,6 +140,12 @@ change a stored format, increase its version and read the old version.
 - Keep stored formats plain: bytes, not a union of types, and a path, not a copy of the file.
 - Normalize input, such as emails, once where it enters the system.
 
+Put the paths of the folders where state is saved on disk in the config class. Usually that is a
+field with a default. When the path depends on other fields, such as `syftbox_folder`, use a
+property. Do not build the paths in the code that creates the object from the config. Then one
+place says where each piece of state is saved. For example,
+`DataSiteWatcherCacheConfig.message_download_folder` gives `<syftbox>/.cache/watcher_messages/`.
+
 ### Tests
 
 - Tests cover the use cases we care about, and the amount of tests fits: do not add many tests for
@@ -203,6 +209,9 @@ Integration tests need OAuth tokens in the `credentials/` folder, and the env va
   `review_folder`, not `folder`.
 - A name says what the thing is. Do not name a variable after a state alone, such as
   `missing`, `pending` or `new`: name it `missing_files`, `pending_paths` or `new_hash`.
+- A class name says what it holds. A generic word such as `Content`, `Data` or `Manager` on its
+  own is too vague: name it `CheckpointStateFolder`, not `ContentFolder`, because it holds the
+  checkpoint state.
 - A mapping has its outer key in its name, such as `files_by_peer`. A method that returns a local
   copy of stored data says so, such as `_rolling_state_local()`.
 - Drop articles and padding words from every name. Length is fine when every word earns it.

@@ -54,8 +54,8 @@ jobs:
           echo "VERSION=$VERSION" >> $GITHUB_ENV
           echo "Releasing syft-job $VERSION"
 
-      # No release artifacts before 1.0.0: protocol 0 stays open. See
-      # "Release artifacts" in docs/release.md.
+      # The release artifacts and fixtures are frozen after the release, with
+      # `just post-release` (docs/release.md).
 
       - name: Build package
         working-directory: packages/syft-job
