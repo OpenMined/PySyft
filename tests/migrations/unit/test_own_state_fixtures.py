@@ -1,10 +1,11 @@
 """Every version of own state that a release saved still loads.
 
 fixtures/<canonical_name>/v<version>.json is a file as a release saved it;
-`just post-release` writes one for each new version. The version 1 files were
-written by v0.10.2, before these objects were versioned. Once a release has saved
-a version, its class must not change, or the files users saved no longer load. A
-version that no release saved yet has no file, and may still change.
+`just post-release` writes one for each new version. The version 1 files of
+Checkpoint, IncrementalCheckpoint and RollingState were written by v0.10.2,
+before these objects were versioned. Once a release has saved a version, its
+class must not change, or the files users saved no longer load. A version that no
+release saved yet has no file, and may still change.
 """
 
 import json

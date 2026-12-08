@@ -21,19 +21,24 @@ from syft.migrations import own_state_registry
 from syft.sync.checkpoints.checkpoint import (
     CHECKPOINT_CANONICAL_NAME,
     INCREMENTAL_CHECKPOINT_CANONICAL_NAME,
+    STORED_CHECKPOINT_CANONICAL_NAME,
     Checkpoint,
     CheckpointFile,
     IncrementalCheckpoint,
+    StoredCheckpoint,
+    StoredCheckpointFile,
 )
 from syft.sync.checkpoints.rolling_state import (
     ROLLING_STATE_CANONICAL_NAME,
+    STORED_ROLLING_STATE_CANONICAL_NAME,
     RollingState,
+    StoredRollingState,
 )
 from syft.sync.events.file_change_event import (
     FileChangeEvent,
     FileChangeEventsMessageFileName,
+    StoredFileChangeEvent,
 )
-from syft.sync.utils.syftbox_utils import uncompress_data
 
 FIXTURES_DIR = (
     Path(__file__).resolve().parents[1] / "tests" / "migrations" / "unit" / "fixtures"
@@ -43,6 +48,7 @@ CSV_PATH = "public/syft_datasets/census/mock.csv"
 CSV_TEXT = "age,income\n34,52000\n"
 PNG_PATH = "public/syft_datasets/census/logo.png"
 PNG_BYTES = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+DELETED_PATH = "public/old.txt"
 SAVED_AT = 1796000000.0
 
 
@@ -67,6 +73,20 @@ def _file_change_event(
         submitted_timestamp=SAVED_AT + event_number,
         timestamp=SAVED_AT + event_number + 0.5,
     )
+
+
+def _stored_file_change_event(
+    event_number: int, path: str, content: str | bytes | None
+) -> StoredFileChangeEvent:
+    """A change of the file at path as a DS stores it: its content is not in the JSON."""
+    event = _file_change_event(event_number, path, content)
+    return StoredFileChangeEvent.model_validate(event.model_dump(exclude={"content"}))
+
+
+def _received_msg_id(timestamp: float) -> str:
+    return FileChangeEventsMessageFileName(
+        id=UUID(int=9), timestamp=timestamp
+    ).as_string()
 
 
 def _checkpoint() -> Checkpoint:
@@ -97,17 +117,45 @@ def _incremental_checkpoint() -> IncrementalCheckpoint:
     )
 
 
+def _stored_checkpoint() -> StoredCheckpoint:
+    return StoredCheckpoint(
+        timestamp=SAVED_AT + 300,
+        email=EMAIL,
+        last_event_timestamp=SAVED_AT + 2.5,
+        files=[
+            StoredCheckpointFile(
+                path=CSV_PATH, hash=_sha256(CSV_TEXT.encode()), content_id=UUID(int=11)
+            ),
+            StoredCheckpointFile(
+                path=PNG_PATH, hash=_sha256(PNG_BYTES), content_id=UUID(int=12)
+            ),
+        ],
+    )
+
+
 def _rolling_state() -> RollingState:
-    received_msg_id = FileChangeEventsMessageFileName(
-        id=UUID(int=9), timestamp=SAVED_AT + 3
-    ).as_string()
     return RollingState(
         timestamp=SAVED_AT + 10,
         email=EMAIL,
         base_checkpoint_timestamp=SAVED_AT,
         last_event_timestamp=SAVED_AT + 3.5,
         events=[_file_change_event(3, PNG_PATH, PNG_BYTES)],
-        received_msg_ids=[received_msg_id],
+        received_msg_ids=[_received_msg_id(SAVED_AT + 3)],
+    )
+
+
+def _stored_rolling_state() -> StoredRollingState:
+    return StoredRollingState(
+        timestamp=SAVED_AT + 400,
+        email=EMAIL,
+        base_checkpoint_timestamp=SAVED_AT + 300,
+        last_event_timestamp=SAVED_AT + 6.5,
+        events=[
+            _stored_file_change_event(4, CSV_PATH, CSV_TEXT),
+            _stored_file_change_event(5, PNG_PATH, PNG_BYTES),
+            _stored_file_change_event(6, DELETED_PATH, None),
+        ],
+        received_msg_ids=[_received_msg_id(SAVED_AT + 100)],
     )
 
 
@@ -115,6 +163,8 @@ EXAMPLE_BUILDERS: dict[str, Callable[[], MigratableObject]] = {
     CHECKPOINT_CANONICAL_NAME: _checkpoint,
     INCREMENTAL_CHECKPOINT_CANONICAL_NAME: _incremental_checkpoint,
     ROLLING_STATE_CANONICAL_NAME: _rolling_state,
+    STORED_CHECKPOINT_CANONICAL_NAME: _stored_checkpoint,
+    STORED_ROLLING_STATE_CANONICAL_NAME: _stored_rolling_state,
 }
 
 
@@ -131,8 +181,8 @@ def main() -> None:
         if path.exists():
             print(f"Example already present: {path}")
             continue
-        # Exactly what the client saves, without the compression.
-        saved_fields = json.loads(uncompress_data(example.as_compressed_data()))
+        # Exactly the JSON the client saves, before any compression.
+        saved_fields = json.loads(example.model_dump_json())
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(saved_fields, indent=2) + "\n")
         print(f"Wrote {path}")
