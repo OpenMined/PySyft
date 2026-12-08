@@ -10,9 +10,13 @@ from unittest.mock import Mock
 import pytest
 from syft_datasets.dataset_manager import DATASET_COLLECTION_PREFIX
 
+from syft.sync.connections.drive.drive_cache import DriveFileMetadata
 from syft.sync.connections.drive.drive_collections import DriveCollectionsConnection
 from syft.sync.connections.drive.gdrive_client import GDriveClient
-from syft.sync.connections.drive.drive_cached_client import DriveCachedClient
+from syft.sync.connections.drive.drive_cached_client import (
+    SYFTBOX_FOLDER,
+    DriveCachedClient,
+)
 
 VALID = f"{DATASET_COLLECTION_PREFIX}_mytag_abc123"
 UNPARSEABLE = DATASET_COLLECTION_PREFIX
@@ -20,7 +24,14 @@ UNPARSEABLE = DATASET_COLLECTION_PREFIX
 
 def _collections(files):
     cached_client = DriveCachedClient(GDriveClient(Mock(), Mock), "alice@example.com")
-    cached_client._syftbox_folder_id = "syftbox-id"
+    syftbox_folder = DriveFileMetadata(
+        file_id="syftbox-id",
+        removed=False,
+        name=SYFTBOX_FOLDER,
+        owner_email="alice@example.com",
+        is_folder=True,
+    )
+    cached_client.cache.add(syftbox_folder)
     cached_client.client.drive_service.files().list().execute.return_value = {
         "files": files
     }

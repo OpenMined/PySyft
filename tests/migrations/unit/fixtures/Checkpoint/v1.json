@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "timestamp": 1795219300.0,
+  "email": "owner@example.org",
+  "last_event_timestamp": 1795219201.5,
+  "files": [
+    {
+      "path": "public/syft_datasets/census/mock.csv",
+      "hash": "c68f23a401c4f5b6ddd693d85b1f2db1b843c4cba54bacfcac6fcb97b6c0c6ab",
+      "content": "age,income\n34,52000\n"
+    }
+  ]
+}
