@@ -14,8 +14,10 @@ Flow:
 
 from typing import List
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import Field, field_validator
+from syft_migration import MigratableObject
 
+from syft.migrations import load_own_state, own_state_registry
 from syft.sync.utils.syftbox_utils import lowercase_email
 from syft.sync.events.file_change_event import (
     FileChangeEvent,
@@ -28,23 +30,27 @@ from syft.sync.utils.syftbox_utils import (
 )
 
 ROLLING_STATE_FILENAME_PREFIX = "rolling_state"
-ROLLING_STATE_VERSION = 1
+ROLLING_STATE_CANONICAL_NAME = "RollingState"
 
 
-def raise_for_later_version(version: int) -> None:
-    """Refuse a rolling state from a later client."""
+class RollingStateV1(MigratableObject, registry=own_state_registry):
+    """A rolling state saved before version 2. It is only read, to upgrade it."""
 
-    # A later client can change what a field holds while the object still
-    # parses. The restore would then be wrong and silent. Every caller falls
-    # back to a download of all events, so a refusal costs one slow cold start.
-    if version > ROLLING_STATE_VERSION:
-        raise ValueError(
-            f"This rolling state has version {version}, and this client reads up "
-            f"to version {ROLLING_STATE_VERSION}."
-        )
+    canonical_name: str = ROLLING_STATE_CANONICAL_NAME
+    version: str = "1"
+    timestamp: float = Field(default_factory=create_event_timestamp)
+    email: str
+    base_checkpoint_timestamp: float  # Timestamp of the checkpoint this builds on
+    last_event_timestamp: float | None = None  # Timestamp of last event included
+    events: List[FileChangeEvent] = Field(default_factory=list)
+
+    @field_validator("email")
+    @classmethod
+    def _lowercase_email(cls, email: str) -> str:
+        return lowercase_email(email)
 
 
-class RollingState(BaseModel):
+class RollingStateV2(RollingStateV1):
     """
     Rolling state keeps the latest state of each file since the last checkpoint.
 
@@ -56,21 +62,11 @@ class RollingState(BaseModel):
     checkpoint is created.
     """
 
-    version: int = ROLLING_STATE_VERSION
-    timestamp: float = Field(default_factory=create_event_timestamp)
-    email: str
-    base_checkpoint_timestamp: float  # Timestamp of the checkpoint this builds on
-    last_event_timestamp: float | None = None  # Timestamp of last event included
-    events: List[FileChangeEvent] = Field(default_factory=list)
+    version: str = "2"
     # The ids of the events messages that a DS received from this owner, from
     # ``OUTBOX_LOOKBACK_SECONDS`` before the newest on. The owner's own rolling
     # state keeps none.
     received_msg_ids: List[str] = Field(default_factory=list)
-
-    @field_validator("email")
-    @classmethod
-    def _lowercase_email(cls, email: str) -> str:
-        return lowercase_email(email)
 
     @property
     def filename(self) -> str:
@@ -132,12 +128,24 @@ class RollingState(BaseModel):
         return compress_data(self.model_dump_json().encode("utf-8"))
 
     @classmethod
-    def from_compressed_data(cls, data: bytes) -> "RollingState":
-        """Load rolling state from compressed data."""
-        uncompressed_data = uncompress_data(data)
-        state = cls.model_validate_json(uncompressed_data)
-        raise_for_later_version(state.version)
-        return state
+    def from_compressed_data(cls, data: bytes) -> "RollingStateV2":
+        """Load rolling state from compressed data.
+
+        Raises:
+            ValueError: if the data is not a rolling state, or a later client
+                saved it.
+        """
+        return cls.from_json(uncompress_data(data))
+
+    @classmethod
+    def from_json(cls, data: bytes) -> "RollingStateV2":
+        """Load rolling state from its JSON.
+
+        Raises:
+            ValueError: if the JSON is not a rolling state, or a later client
+                saved it.
+        """
+        return load_own_state(data, ROLLING_STATE_CANONICAL_NAME)
 
     @classmethod
     def filename_to_timestamp(cls, filename: str) -> float | None:
@@ -153,3 +161,19 @@ class RollingState(BaseModel):
             return None
         except (ValueError, IndexError):
             return None
+
+
+@own_state_registry.migration(ROLLING_STATE_CANONICAL_NAME, "1", "2")
+def _rolling_state_v1_to_v2(rolling_state: RollingStateV1) -> RollingStateV2:
+    # Version 1 kept no received message ids.
+    return RollingStateV2(
+        timestamp=rolling_state.timestamp,
+        email=rolling_state.email,
+        base_checkpoint_timestamp=rolling_state.base_checkpoint_timestamp,
+        last_event_timestamp=rolling_state.last_event_timestamp,
+        events=rolling_state.events,
+    )
+
+
+# Current-version alias: callers always work with the latest version.
+RollingState = RollingStateV2
