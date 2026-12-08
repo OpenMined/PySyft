@@ -70,11 +70,15 @@ def random_syftbox_folder_for_testing():
     return Path(f"/tmp/sb_folder_testing-{uuid.uuid4().hex}").resolve()
 
 
+# The one member of the tar.gz that ``compress_data`` writes.
+COMPRESSED_DATA_MEMBER_NAME = "proposed_file_changes.json"
+
+
 def compress_data(data: bytes) -> bytes:
     tar_bytes = io.BytesIO()
 
     with tarfile.open(fileobj=tar_bytes, mode="w:gz") as tar:
-        info = tarfile.TarInfo(name="proposed_file_changes.json")
+        info = tarfile.TarInfo(name=COMPRESSED_DATA_MEMBER_NAME)
         info.size = len(data)
         tar.addfile(tarinfo=info, fileobj=io.BytesIO(data))
     tar_bytes.seek(0)
@@ -85,7 +89,7 @@ def compress_data(data: bytes) -> bytes:
 def uncompress_data(data: bytes) -> bytes:
     tar_bytes = io.BytesIO(data)
     with tarfile.open(fileobj=tar_bytes, mode="r:gz") as tar:
-        info = tar.getmember("proposed_file_changes.json")
+        info = tar.getmember(COMPRESSED_DATA_MEMBER_NAME)
         data = tar.extractfile(info).read()
     return data
 
