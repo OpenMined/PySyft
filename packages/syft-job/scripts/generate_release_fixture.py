@@ -1,9 +1,7 @@
 """Generate a p2p backward-compatibility fixture for the current syft-job release.
 
-Run on EVERY release, at the released commit:
-
-    git checkout syft-job/v<released version>
-    uv run python packages/syft-job/scripts/generate_release_fixture.py
+Run by `just post-release` on the `syft-job/v<version>` release tag
+(docs/release.md).
 
 The fixture name comes from the syft-job version in the tree. The release job
 publishes the version on the branch, tags it, then bumps, and syft-job is

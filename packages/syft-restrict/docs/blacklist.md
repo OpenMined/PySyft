@@ -23,7 +23,7 @@ This document lists everything the checker rejects in the **private** region.
 | `attr-on-value`     | Attribute read/write on an unknown value, or bad `self` chain            |
 | `attr-not-allowed`  | Library attribute path or imported name not allow-listed                 |
 | `dunder-attr`       | Dunder attribute (`.__class__`, …)                                       |
-| `dunder-name`       | Bare dunder name (`__class__`)                                           |
+| `dunder-name`       | Bare dunder name, read or bound (`__class__`, `__getattr__ = f`)         |
 | `dunder-def`        | Defining a forbidden magic method                                        |
 | `class-keyword`     | e.g. `metaclass=`                                                        |
 | `class-base`        | Base class not allow-listed                                              |
@@ -154,7 +154,7 @@ y = [v for v in open(path)]  # passive positions still checked
 | Deep `self` chain                            | `self.a.b`, `self.sub.evil(...)`           | `attr-on-value`    |
 | Unsafe `self.<name>(...)`                    | stashed `open` on `self` in `setup`        | `attr-on-value`    |
 | Dunder attribute                             | `obj.__class__`, `jnp.fn.__wrapped__(x)`   | `dunder-attr`      |
-| Bare dunder name                             | `c = __class__`                            | `dunder-name`      |
+| Bare dunder name, read or bound              | `c = __class__`, `__getattr__ = f`         | `dunder-name`      |
 | Library attr not allowed                     | `np.pi` when numpy is not allowed          | `attr-not-allowed` |
 | Imported name used as a value, not allowed   | `sorted(xs, key=system)`                   | `attr-not-allowed` |
 
@@ -188,7 +188,7 @@ safe are in [verify.md](verify.md#self-and-flax-style-modules).
 | ---------------------- | ------------------------------------- | --------------- |
 | Class keywords         | `class M(nn.Module, metaclass=Meta)`  | `class-keyword` |
 | Bad base class         | `class M(SomeLib)`, `class M(object)` | `class-base`    |
-| Forbidden magic method | `def __getattr__`, `def __reduce__`   | `dunder-def`    |
+| Forbidden magic method | `def __getattr__`, `class __reduce__` | `dunder-def`    |
 
 Allowed hooks only: `setup`, `__call__`, `__post_init__`.
 

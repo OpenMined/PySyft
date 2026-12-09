@@ -766,6 +766,27 @@ def test_dunder_in_imported_path_is_not_allowed(verify_all):
     assert {v.line for v in result.violations} == {5, 6}
 
 
+# ── magic method bound without a def ─────────────────────────────────────────────────────────
+
+
+def test_magic_method_bound_without_def_bypass(verify_all):
+    # Python runs a magic method from the class namespace however the name got there, so the
+    # def ban must also cover an assignment and a nested class.
+    src = """
+    def hook(obj, name):
+        return name
+    class Leaky:
+        __getattr__ = hook
+        class __reduce__:
+            pass
+    """
+    result = verify_all(src)
+    assert {(v.line, v.code) for v in result.violations} == {
+        (4, "dunder-name"),
+        (5, "dunder-def"),
+    }
+
+
 # ── multi-segment `import a.b` must not poison path resolution / defeat the floor ────────────
 
 

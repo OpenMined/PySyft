@@ -18,10 +18,7 @@ from syft.sync.checkpoints.checkpoint import (
     Checkpoint,
     IncrementalCheckpoint,
 )
-from syft.sync.checkpoints.rolling_state import (
-    RollingState,
-    raise_for_later_version,
-)
+from syft.sync.checkpoints.rolling_state import RollingState
 from syft.sync.connections.base_connection import FileCollection
 from syft.sync.connections.connection_router import ConnectionRouter
 from syft.sync.events.file_change_event import (
@@ -253,8 +250,7 @@ class DatasiteOwnerSyncer(BaseModelCallbackMixin):
         if not path.exists():
             return
         try:
-            state = RollingState.model_validate_json(path.read_text())
-            raise_for_later_version(state.version)
+            state = RollingState.from_json(path.read_bytes())
         except (ValueError, OSError) as e:
             # A later client wrote this file, or it is damaged. The caller falls
             # back to a download of all events.

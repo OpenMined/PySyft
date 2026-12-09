@@ -14,14 +14,18 @@ import pytest
 from googleapiclient.errors import HttpError
 
 from syft.sync.connections.drive.drive_owner_store import DriveOwnerStoreConnection
+from syft.migrations import own_state_registry
 from syft.sync.checkpoints.checkpoint import (
+    CHECKPOINT_CANONICAL_NAME,
     CHECKPOINT_FILENAME_PREFIX,
-    CHECKPOINT_VERSION,
     INCREMENTAL_CHECKPOINT_PREFIX,
     Checkpoint,
     IncrementalCheckpoint,
 )
-from syft.sync.checkpoints.rolling_state import ROLLING_STATE_VERSION, RollingState
+from syft.sync.checkpoints.rolling_state import (
+    ROLLING_STATE_CANONICAL_NAME,
+    RollingState,
+)
 from syft.sync.connections.drive.gdrive_client import GDriveClient
 from syft.sync.connections.drive.mock_drive_service import (
     http_error,
@@ -834,7 +838,8 @@ def test_incremental_left_after_compaction_does_not_revert_a_file():
 
 
 def test_checkpoint_of_later_version_refused():
-    later_version = CHECKPOINT_VERSION + 1
+    latest = own_state_registry.latest_version(CHECKPOINT_CANONICAL_NAME)
+    later_version = str(int(latest) + 1)
     checkpoint = Checkpoint(email="do@example.com", version=later_version)
 
     with pytest.raises(ValueError, match=f"version {later_version}"):
@@ -842,7 +847,8 @@ def test_checkpoint_of_later_version_refused():
 
 
 def test_rolling_state_of_later_version_refused():
-    later_version = ROLLING_STATE_VERSION + 1
+    latest = own_state_registry.latest_version(ROLLING_STATE_CANONICAL_NAME)
+    later_version = str(int(latest) + 1)
     state = RollingState(
         email="do@example.com", base_checkpoint_timestamp=0.0, version=later_version
     )

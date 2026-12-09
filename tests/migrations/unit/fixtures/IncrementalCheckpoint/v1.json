@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "timestamp": 1795219300.0,
+  "email": "owner@example.org",
+  "sequence_number": 1,
+  "events": [
+    {
+      "id": "00000000-0000-0000-0000-000000000001",
+      "path_in_datasite": "public/syft_datasets/census/mock.csv",
+      "datasite_email": "owner@example.org",
+      "content": "age,income\n34,52000\n",
+      "old_hash": null,
+      "new_hash": "c68f23a401c4f5b6ddd693d85b1f2db1b843c4cba54bacfcac6fcb97b6c0c6ab",
+      "is_deleted": false,
+      "submitted_timestamp": 1795219201.0,
+      "timestamp": 1795219201.5,
+      "content_type": "text"
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000002",
+      "path_in_datasite": "public/syft_datasets/census/logo.png",
+      "datasite_email": "owner@example.org",
+      "content": null,
+      "old_hash": null,
+      "new_hash": null,
+      "is_deleted": true,
+      "submitted_timestamp": 1795219202.0,
+      "timestamp": 1795219202.5,
+      "content_type": null
+    }
+  ]
+}
