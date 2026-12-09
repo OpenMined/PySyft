@@ -6,44 +6,57 @@ high-level, mid-level and low-level sections below, and so does the `syft-pr-rev
 
 ## High level
 
-- **The right classes and functions.** Use the existing classes when you can. When you add a new
-  one, explain why the existing ones do not fit. Keep a model about one thing, and remove a layer
-  that adds nothing, such as a base class with one subclass.
-- **The right place.** Put code where its concern lives: per-peer setup where peers load, a step
-  for one role in that role's code, and permission edits in `syft-perms`. Do one-time work once,
-  at the step it belongs to, such as at peering or sign-in, not as a check at every load.
-- **PR size.** A PR can be described in one sentence. A big PR is not always a problem, but its
-  changes must belong together.
-- **Justified complexity.** When a feature adds a lot of complexity, such as extra logic in many
-  code paths, the need for the feature must justify that complexity. Do not build for cases that
-  do not happen, such as a transport that does not exist yet.
+- **The right classes and functions.** Reuse an existing class when its responsibility fits. When
+  adding a class, explain why the existing classes do not fit. Give each model a single domain
+  responsibility: for example, do not combine job approval state and transport configuration in
+  one model. Remove an abstraction that adds no behavior or useful separation, such as a base
+  class with one subclass when the base class has no independent purpose.
+- **The right place.** Put code where the responsibility is owned: per-peer setup where peers
+  load, a role-specific step in that role's code, and permission edits in `syft-perms`. Run
+  one-time setup at the relevant lifecycle step, such as peering or sign-in, rather than checking
+  for the same setup on every load.
+- **The right abstraction.** When the same problem appears in several callers or generated
+  artifacts, look for a shared owner of that behavior before fixing each occurrence separately.
+  Put the solution in that shared layer when the callers have the same requirements; keep
+  caller-specific behavior in the callers. For example, if notebook wrappers repeatedly need the
+  same sections, use a shared template with those sections pre-filled rather than repairing each
+  generated wrapper. Do not introduce a shared abstraction for cases that do not yet exist.
+- **PR size.** Describe the purpose of a PR in one sentence. A large PR is not automatically a
+  problem, but all changes in the PR must serve the same purpose.
+- **Justified complexity.** When a feature adds substantial complexity, such as logic across many
+  code paths, explain why the feature needs that complexity. Do not build for unsupported
+  hypothetical cases, such as a transport that does not exist yet.
 
 ## Mid level
 
 ### User-facing code
 
-- Make what users often do easy, and keep what they sometimes do possible. For the common case, a
-  user should not need the docs: autocomplete and the docstring should be enough. For example,
-  `share_outputs_with_submitter` is a simple boolean for the common case, and a dict can share the
-  outputs with any party. When the user gives both, raise.
-- Files and folders are a primitive here. They are storage, but also UX, because users sometimes
-  work with them directly. So keep the storage format simple in the parts of the syftbox that users
-  see. Express shares in files and emails, not in internal item classes.
-- Give parallel things parallel methods, such as `share_logs()` and `share_outputs()`. Let users
-  address an object in a fixed way, such as by email and then by name, not by position.
-- Default to what each role usually wants. A setting that is stored once defaults to `None`, which
-  reads the stored value.
-- A warning or an error names the action, the object and the reason. When the system repairs state
-  on its own, it says so.
+- Make common user actions easy without preventing less common actions. A user should be able to
+  discover the common case through autocomplete and the docstring without consulting the docs.
+  For example, `share_outputs_with_submitter` is a boolean for sharing outputs with the submitter,
+  while `share_files` is a dict for sharing files with other parties. Raise when `share_files`
+  is supplied together with a true `share_outputs_with_submitter` or
+  `share_logs_with_submitter` flag.
+- Users sometimes work directly with syftbox files and folders, so their layout and contents are
+  part of the user experience as well as storage. Keep user-visible storage formats simple.
+  Express shares in terms of files and email addresses, not internal item classes.
+- Give analogous operations parallel method names, such as `share_logs()` and `share_outputs()`.
+  Let users identify an object by stable identifiers, such as email and name, rather than by its
+  position in a list.
+- Choose defaults that match what each role usually wants. For a setting stored for later use,
+  use `None` to mean "read the stored value" instead of overwriting that value with a new default.
+- A warning or error names the attempted action, the affected object and the reason. When the
+  system repairs state automatically, report what state was repaired.
 - Document a new user-facing argument in `docs/`, not only in its docstring.
 
 ### Function and method structure
 
-- Keep the condition for doing something in the caller, not inside the function. When the function
-  really must check the condition itself, prefix its name with `maybe_`, as in `maybe_do_x()`.
+- Put the decision to perform an optional action in the caller, not in the function that performs
+  the action. When the action function must make that decision itself, prefix its name with
+  `maybe_`, as in `maybe_do_x()`.
 
-  This also covers a function that returns a value or None, where None means "skip this". Ask the
-  question with a separate function instead:
+  Apply the same rule to a function that returns either a value to use or `None` to mean "skip
+  this action". Ask whether to perform the action with a separate predicate instead:
 
   ```python
   # not this
@@ -56,19 +69,20 @@ high-level, mid-level and low-level sections below, and so does the `syft-pr-rev
       text += LOG_TRUNCATION_MESSAGE
   ```
 
-- Aim for 20 lines. A reviewer flags a function or method over 40 lines, unless it:
+- Aim for 20 lines per function or method. A reviewer flags a function or method over 40 lines,
+  unless the function or method:
 
-  - makes many calls to other functions,
-  - does a lot of printing,
-  - renders something, or
-  - sits at the edge of the codebase: it is the lowest call in the stack trace, or it is only
-    called in one specific scenario.
+  - mostly makes calls to other functions,
+  - mostly prints output,
+  - renders output, or
+  - sits at the edge of the codebase: the function is the lowest call in the stack trace, or
+    the function is called only in one specific scenario.
 
   Test functions are exempt, because a long test is normal.
 
 - Keep the cyclomatic complexity (the number of paths through a function) at 10 or below.
-- Keep high-level and low-level code apart. A high-level function calls other functions to do its
-  work. For example, a function in the connection router could be:
+- Keep orchestration and implementation details apart. A high-level function coordinates the
+  steps by calling other functions. For example, a function in the connection router could be:
 
   ```python
   recipients = get_recipients()
@@ -77,30 +91,34 @@ high-level, mid-level and low-level sections below, and so does the `syft-pr-rev
   send(signed_and_encrypted_msg)
   ```
 
-  A low-level function does the work itself, such as writing a set of files and their permissions
-  to a folder. When a high-level function needs a low-level result, keep that logic minimal or move
-  it into a helper. For example, `ab = Y.Z()` followed by logic on `ab` belongs in a helper. Let
-  helpers prepare the work, and let the top-level method decide when to save and when to send.
+  A low-level function performs a specific step, such as writing files and their permissions to a
+  folder. When an orchestration function needs to process a low-level result, keep that processing
+  minimal or move the processing into a helper. For example, put the logic that transforms the
+  result of `Y.Z()` in a helper instead of placing the transformation among orchestration steps.
+  Let helpers prepare data; let the orchestration method decide when to save and send the data.
 
-- Give a function or method one responsibility. When it clearly does two things, split it.
+- Give a function or method one responsibility. When a function performs two distinct
+  responsibilities, split the function.
 
 ### Consistency
 
-- Do not write the same code twice. When two functions do substantially the same work, keep one and
-  call it from both places. A repeated line or two is fine: the copy has to be big enough that a
-  helper is worth it.
-- Keep one source of truth for each piece of state. A cache is the exception. Keep the state on the
-  object it describes, not in a side dict keyed by its id.
-- Handle similar cases through one code path. Make an argument required, not optional with a
-  fallback.
-- Do not use old names, the names of things that are no longer used. When you rename a concept,
-  rename it everywhere, with no alias.
-- Do not give a new name to something that already has one.
-- A field, name or label means one thing, in data structures and in what users see:
-  - Not something else in another case. The "Approval" row of a job says how it was approved:
-    manual or auto. An enclave job should not use that row to say "every data owner".
-  - Not two things at once. A row that says "every data owner approved; nothing was requested"
-    mixes whether the job was approved with which files were requested.
+- Avoid duplicating substantial behavior. When two callers need the same work, put that work in
+  one function and call the function from both places. A repeated line or two is fine when
+  extracting a helper would add more indirection than value.
+- Keep one authoritative source for each piece of state. A cache may hold a copy of authoritative
+  state. Keep authoritative state on the object the state describes, not in a separate dict keyed
+  by the object's id.
+- Handle equivalent cases through one code path. When callers must provide a value, make the
+  argument required instead of adding an optional argument and a fallback path.
+- Remove obsolete names when renaming a concept. Update all uses of the concept without retaining
+  an alias.
+- Use the existing name for a concept instead of introducing a synonym.
+- Give each field, name or user-visible label one consistent meaning:
+  - Do not change the meaning between cases. A job's "Approval" row says how the job was approved:
+    manually or automatically. An enclave job should not use that row to identify "every data
+    owner" as the approver.
+  - Do not combine separate meanings in one field. A row saying "every data owner approved;
+    nothing was requested" combines the job's approval status with which files were requested.
 
 ### Drive API calls
 
@@ -110,62 +128,70 @@ When we communicate over Google Drive (and maybe Microsoft 365 later), we want t
 2. do as much as possible in parallel, and
 3. make sure the system recovers from a failed API call or a closed notebook.
 
-This keeps the system fast enough, lets us recover the state when we log back in, and means we never
-lose data. Take these three into account whenever you add an API call. In practice:
+These goals limit latency and support state recovery after a user signs back in. Consider all
+three goals whenever you add a Drive API call. In practice:
 
 - List a folder once, then download its files in parallel. Do not list the folder again for each
   file.
-- Reuse ids you already have, such as cached folder ids or a file's known parent, instead of
-  fetching them again.
-- Batch small files into one message, up to a size limit.
+- Reuse known ids, such as cached folder ids or a file's known parent id, instead of fetching the
+  ids again.
+- Batch small files into one message, subject to the limit for that message type; for example,
+  watcher messages use `MAX_MESSAGE_SIZE` in `syft/sync/sync/send_queue.py`.
 - Share a file with a read grant, not with a copy, and do not write the same data twice.
-- When you change a code path that calls Drive, count its calls before and after the change.
+- When changing a code path that calls Drive, count the Drive API calls for that path before and
+  after the change.
 
 ### Error handling
 
-When something goes wrong, be defensive and raise by default. Do not return a bool or None to say
-that something failed. A function that answers a yes/no question, such as `log_is_truncated()`,
-returns a bool, but it does not turn an error into False.
+Raise errors by default. Do not return a bool or `None` to signal that an operation failed. A
+predicate such as `log_is_truncated()` returns a bool to answer its question, but must not convert
+an error into `False`.
 
-- In a loop over peers, messages or files, log and skip a bad item, so that it does not stop the
-  others. Retry a failed send a few times, then drop it.
-- Raise on bad input from the caller. From a peer's data, keep the valid part.
+- In a loop over peers, messages or files, log the failed item and its error, then skip the item so
+  processing can continue for the remaining items. Retry a failed send up to the applicable retry
+  limit, then log the failure and drop the failed message. Use the existing send retry policy
+  where applicable rather than introducing an unrelated limit.
+- Raise on invalid input from the caller. For data received from a peer, retain the valid part
+  rather than discarding valid data along with invalid data.
 
 ### State
 
-When you add new state, check whether it needs a version, so that the state of a syftbox can be
-restored correctly. A cache does not need one: it is fine when a cache starts empty. When you
-change a stored format, increase its version and read the old version.
+When adding state, check whether the stored state needs a version so a syftbox can be restored
+correctly. A cache does not need a version when starting with an empty cache is safe. When changing
+a stored format, increase the format version and retain support for reading the old version.
 
-- Keep stored formats plain: bytes, not a union of types, and a path, not a copy of the file.
-- Normalize input, such as emails, once where it enters the system.
+- Keep stored representations simple: use bytes rather than a union of content types, and store a
+  path rather than another copy of a file.
+- Normalize input, such as email addresses, once at the system boundary.
 
-Put the paths of the folders where state is saved on disk in the config class. Usually that is a
-field with a default. When the path depends on other fields, such as `syftbox_folder`, use a
-property. Do not build the paths in the code that creates the object from the config. Then one
-place says where each piece of state is saved. For example,
+Define paths for folders that store state on disk in the relevant config class. Usually the path
+is a field with a default. When the path depends on other config fields, such as `syftbox_folder`,
+use a property. Do not construct those paths in the code that creates an object from the config.
+The config then provides one place to find where the state is saved. For example,
 `DataSiteWatcherCacheConfig.message_download_folder` gives `<syftbox>/.cache/watcher_messages/`.
 
 ### Tests
 
-- Tests cover the use cases we care about, and the amount of tests fits: do not add many tests for
-  things that never happen. Security-related code needs good coverage.
-- Write both a unit test and an integration test for a change when you can. Unit tests run in
-  memory and are fast. Integration tests run against Google Drive and are slow.
-- The in-memory client runs the same code as the real client. Build a test client from its config,
-  and do not patch it after construction.
-- Test a check in the class that holds it. Cover each mode that changes the code path, such as
-  encryption on and off.
-- A test name says what the test does, so you know it without reading the test. A name of 5 or 6
-  words is fine. Drop articles and padding words: `test_no_hint_when_do_owns_no_jobs`, not
+- Cover supported use cases and realistic failure cases. Keep test volume proportional to the
+  behavior being tested; do not add many tests for scenarios that cannot happen.
+  Security-related code needs good coverage.
+- Write both a unit test and an integration test for a change when possible. Unit tests run in
+  memory and are fast. Drive integration tests call Google Drive and are slow.
+- The in-memory client runs the same code as the real client. Construct a test client from its
+  config rather than patching the client after construction.
+- Test a validation check in the tests for the class that owns the check. Cover each configuration
+  mode that changes the code path, such as encryption on and off.
+- A test name describes the behavior being tested without requiring a reader to open the test.
+  A name of 5 or 6 words is fine. Drop articles and padding words:
+  `test_no_hint_when_do_owns_no_jobs`, not
   `test_no_hint_when_the_do_owns_none_of_the_jobs`.
-- Put tests in the right file. The tests for one component get at least their own file, and maybe
-  their own folder.
-- Integration tests call the real Drive API, so keep the number of calls low. One test may check
-  several things, as long as they all belong to a single flow.
+- Put tests for a component in a dedicated file, or in a dedicated folder when the component
+  needs multiple test files.
+- Drive integration tests call the real Drive API, so keep the number of calls low. One test may
+  check several outcomes when all outcomes belong to a single flow.
 
-Look at the existing tests for how to set up a pair of clients. Other connections have their own
-methods. Unit tests use `SyftboxManager.pair_with_in_memory_connection`:
+Use the connection-specific pairing method to set up a pair of clients. Unit tests use
+`SyftboxManager.pair_with_in_memory_connection`:
 
 ```python
 ds_manager, do_manager = SyftboxManager.pair_with_in_memory_connection(
@@ -195,25 +221,25 @@ Integration tests need OAuth tokens in the `credentials/` folder, and the env va
 - Use established terms, and the terms the code already uses. When the code says
   `read_permissions` everywhere, do not call it `disclosures` now. Prefer a plain word to jargon,
   and use the same term in the API, the helpers, the file names and the docs.
-- A function or method name says precisely what it does, so you know what it does without reading
-  it. `grant_review_folder_read()` that grants specific files in a folder, not the folder, breaks
-  this rule. A name that mentions only one of two things a function does is usually wrong too,
-  unless the second thing is very small or part of the first.
+- A function or method name states the operation and its target. For example,
+  `grant_review_folder_read()` is misleading if the function grants access to specific files
+  rather than to the folder. A name that mentions only one of two operations is usually wrong
+  unless the second operation is very small or part of the first.
 - Put the subject in a function or method name: prefer `client.submit_job()` over
-  `client.submit()`. From the caller's side, a reader should know what a function does without
-  opening it. This matters even more with agentic coding, because we often no longer read every
-  line. A user-facing API may sometimes use a shorter name, such as `client.submit()`, although
-  `create_dataset()` and `submit_job()` do not. When you change or introduce a user-facing API, call
-  it out in the PR description.
+  `client.submit()`. A caller should know the operation and its target without opening the
+  function. This matters even more with agentic coding, because we often no longer read every
+  line. A user-facing API may sometimes use a shorter name, such as `client.submit()`, when the
+  target is clear from the API context. Mention new or changed user-facing APIs in the PR
+  description.
 - Variable names are precise, but brief. When a folder is the review folder, name it
   `review_folder`, not `folder`.
-- A name says what the thing is. Do not name a variable after a state alone, such as
-  `missing`, `pending` or `new`: name it `missing_files`, `pending_paths` or `new_hash`.
+- A variable name identifies the value as well as its state. Do not use `missing`, `pending` or
+  `new` alone; use names such as `missing_files`, `pending_paths` or `new_hash`.
 - A class name says what it holds. A generic word such as `Content`, `Data` or `Manager` on its
   own is too vague: name it `CheckpointStateFolder`, not `ContentFolder`, because it holds the
   checkpoint state.
-- A mapping has its outer key in its name, such as `files_by_peer`. A method that returns a local
-  copy of stored data says so, such as `_rolling_state_local()`.
+- A mapping's name identifies its outer key, such as `files_by_peer`. A method that returns a
+  local copy of stored data identifies the copy in its name, such as `_rolling_state_local()`.
 - Drop articles and padding words from every name. Length is fine when every word earns it.
 - Functions and variables use `snake_case`, classes use `PascalCase`, and constants use
   `UPPER_SNAKE_CASE`. Private methods start with an underscore: `_helper()`.
@@ -222,8 +248,8 @@ Integration tests need OAuth tokens in the `credentials/` folder, and the env va
 
 - Prefer simple code that is easy to read. Avoid deeply nested dict and list comprehensions with
   complicated control flow.
-- When a condition combines more than two checks, give each check a variable that says what it
-  checks, then combine the variables:
+- When a condition combines more than two checks, give each check a variable that describes the
+  check, then combine those variables:
 
   ```python
   has_file = path in self.file_hashes
@@ -231,17 +257,20 @@ Integration tests need OAuth tokens in the `credentials/` folder, and the env va
   denied = self.freeze_private_datasets and has_file and in_immutable_collection
   ```
 
-- Give an inline comprehension or expression a variable before you pass it to a call.
-- Put a repeated or magic value in a module-level constant.
+- Assign an inline comprehension or expression to a named variable before passing the result to
+  a function call.
+- Put a repeated value or a magic value in a module-level constant.
 - Build strings with f-strings.
 - Keep imports at the top of the file where possible, in this order: standard library,
   third-party, local. An import inside a function is fine only to break a circular import.
 - Give every public function type hints.
 - Configure a class through its config, not through a callback set after construction.
-- Remove code that adds nothing: a method with no caller, a repeated check, or a one-line helper
-  with one caller.
-- Write docstrings in Google style. When you change a function, update its docstring and the docs.
-  For a nested dict type, say what maps to what: `# peer email -> {path: hash}`.
-- When you debug, add a print or a comment only where it is needed.
+- Remove code that adds no value, such as a method with no caller, a repeated check, or a
+  one-line helper with one caller.
+- Write docstrings in Google style. When changing a function, update the function's docstring and
+  relevant docs. For a nested dict type, describe the keys and values at each level, for example
+  `# peer email -> {path: hash}`.
+- When debugging, add a print or a comment only where the debugging work needs the print or
+  comment.
 
 `ruff format` in pre-commit handles formatting, including the 88-character line length.
