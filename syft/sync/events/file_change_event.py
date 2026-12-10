@@ -3,6 +3,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 import io
 import json
+import tarfile
 from pydantic import (
     BaseModel,
     Field,
@@ -18,8 +19,10 @@ from syft.sync.utils.syftbox_utils import lowercase_email
 from syft.migrations import client_registry, load_current
 from syft.sync.messages.proposed_filechange import ProposedFileChange
 from syft.sync.utils.syftbox_utils import create_event_timestamp
-from syft.sync.utils.syftbox_utils import compress_data
-from syft.sync.utils.syftbox_utils import uncompress_data
+from syft.sync.utils.syftbox_utils import (
+    COMPRESSED_DATA_MEMBER_NAME,
+    compress_data,
+)
 from syft.sync.utils.file_content import (
     content_bytes,
     content_to_json,
@@ -29,11 +32,18 @@ from syft.sync.utils.file_content import (
 from syft.sync.sync.caches.checkpoint_state_folder import (
     CHECKPOINT_STATE_FOLDER_CONTEXT_KEY,
     CheckpointStateFolder,
+    add_archive_member,
+    content_member_name,
+    read_content_archive,
 )
 
 
 FILE_CHANGE_FILENAME_PREFIX = "syfteventsmessagev3"
 DEFAULT_EVENT_FILENAME_EXTENSION = ".tar.gz"
+EVENTS_MESSAGE_CANONICAL_NAME = "FileChangeEventsMessage"
+# The JSON file of an events message in its content archive: the message
+# without the content of its events.
+MESSAGE_JSON_NAME = "message.json"
 
 
 class FileChangeEventsMessageFileName(BaseModel):
@@ -194,6 +204,25 @@ class StoredFileChangeEvent(BaseModel):
                 CHECKPOINT_STATE_FOLDER_CONTEXT_KEY
             )
 
+    @field_validator("datasite_email")
+    @classmethod
+    def _lowercase_email(cls, email: str) -> str:
+        return lowercase_email(email)
+
+    @model_validator(mode="after")
+    def _check_change_has_hash(self) -> "StoredFileChangeEvent":
+        """A change that is not a delete has the hash of its file.
+
+        Raises:
+            ValueError: if it has no hash.
+        """
+        if not self.is_deleted and self.new_hash is None:
+            raise ValueError(
+                f"The change of {self.path_in_datasite} in {self.datasite_email} "
+                "is not a delete and has no hash."
+            )
+        return self
+
     @classmethod
     def from_event(
         cls, event: FileChangeEventV0, checkpoint_state_folder: CheckpointStateFolder
@@ -233,11 +262,55 @@ class StoredFileChangeEvent(BaseModel):
         return self._checkpoint_state_folder.open_content(self.id)
 
 
+def _message_fields_with_content(tar: tarfile.TarFile) -> dict[str, Any]:
+    """The JSON of the events message in the content archive ``tar``, with the
+    content of each change put back in its event."""
+    message_fields = json.loads(tar.extractfile(MESSAGE_JSON_NAME).read())
+    for event in message_fields["events"]:
+        if not event["is_deleted"]:
+            member = tar.extractfile(content_member_name(event["id"]))
+            content = member.read()
+            is_text = event["content_type"] == "text"
+            event["content"] = content.decode("utf-8") if is_text else content
+    return message_fields
+
+
+def _stored_events_of(
+    message_json: bytes, folder: CheckpointStateFolder
+) -> list[StoredFileChangeEvent]:
+    """The events of the events message JSON ``message_json``, their content
+    in ``folder``.
+
+    Raises:
+        MigrationError: if ``message_json`` is not an events message of a
+            version this client reads.
+        ValueError: if an event is not valid, or ``folder`` has no content for
+            a change.
+    """
+    message_fields = json.loads(message_json)
+    # The message without its events goes through load_current, which refuses
+    # an identity or a version this client does not read.
+    fields_without_events = {**message_fields, "events": []}
+    load_current(fields_without_events, EVENTS_MESSAGE_CANONICAL_NAME)
+    context = folder.validation_context()
+    events = [
+        StoredFileChangeEvent.model_validate(event, context=context)
+        for event in message_fields["events"]
+    ]
+    change_ids = [event.id for event in events if not event.is_deleted]
+    missing_ids = folder.missing_content(change_ids)
+    if missing_ids:
+        raise ValueError(
+            f"The events message has no content for the changes {missing_ids}."
+        )
+    return events
+
+
 class FileChangeEventsMessageV0(MigratableObject, registry=client_registry):
     """The events wire envelope (DO -> watchers). The envelope is the migratable
     unit; its items are pinned to the exact version class, never a floating alias."""
 
-    canonical_name: str = "FileChangeEventsMessage"
+    canonical_name: str = EVENTS_MESSAGE_CANONICAL_NAME
     version: str = "0"
 
     events: List[FileChangeEventV0]
@@ -250,13 +323,69 @@ class FileChangeEventsMessageV0(MigratableObject, registry=client_registry):
         return self.message_filepath.timestamp
 
     def as_compressed_data(self) -> bytes:
+        """This message as syft protocol 0 sends it: a tar.gz of one JSON,
+        with the content of each event inside it."""
         return compress_data(self.model_dump_json().encode("utf-8"))
+
+    def as_content_archive(self) -> bytes:
+        """This message as syft protocol 1 sends it: a tar.gz of
+        ``message.json``, the message without the content of its events, and of
+        a ``content/<event id>`` file for each change."""
+        message_json = self.model_dump_json(
+            exclude={"events": {"__all__": {"content"}}}
+        ).encode("utf-8")
+        archive = io.BytesIO()
+        with tarfile.open(fileobj=archive, mode="w:gz") as tar:
+            add_archive_member(
+                tar, MESSAGE_JSON_NAME, len(message_json), io.BytesIO(message_json)
+            )
+            for event in self.events:
+                if not event.is_deleted:
+                    content = content_bytes(event.content)
+                    member_name = content_member_name(event.id)
+                    add_archive_member(
+                        tar, member_name, len(content), io.BytesIO(content)
+                    )
+        return archive.getvalue()
 
     @classmethod
     def from_compressed_data(cls, data: bytes) -> "FileChangeEventsMessage":
-        """Decompress and load, upgraded to the latest version."""
-        uncompressed_data = uncompress_data(data)
-        return load_current(json.loads(uncompressed_data), "FileChangeEventsMessage")
+        """Load a message as either syft protocol sends it, upgraded to the
+        latest version."""
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+            if COMPRESSED_DATA_MEMBER_NAME in tar.getnames():
+                member = tar.extractfile(COMPRESSED_DATA_MEMBER_NAME)
+                message_fields = json.loads(member.read())
+            else:
+                message_fields = _message_fields_with_content(tar)
+        return load_current(message_fields, EVENTS_MESSAGE_CANONICAL_NAME)
+
+    @classmethod
+    def store_events(
+        cls, source: BinaryIO, folder: CheckpointStateFolder
+    ) -> list[StoredFileChangeEvent]:
+        """The events of the message in the tar.gz ``source``, as either syft
+        protocol sends it. The content of each change goes to ``folder``, one
+        file at a time, and the events hold none of it.
+
+        Raises:
+            MigrationError: if ``source`` is not an events message of a version
+                this client reads.
+            ValueError: if an event is not valid, a change has no content, or
+                ``source`` holds an unknown file.
+            KeyError: if ``source`` holds no message JSON.
+            tarfile.TarError: if ``source`` is not a tar.gz.
+        """
+        json_names = {MESSAGE_JSON_NAME, COMPRESSED_DATA_MEMBER_NAME}
+        json_files = read_content_archive(source, json_names, folder)
+        if COMPRESSED_DATA_MEMBER_NAME not in json_files:
+            return _stored_events_of(json_files[MESSAGE_JSON_NAME], folder)
+        # Protocol 0 has the content inside the JSON, so it is in memory.
+        message_fields = json.loads(json_files[COMPRESSED_DATA_MEMBER_NAME])
+        message = load_current(message_fields, EVENTS_MESSAGE_CANONICAL_NAME)
+        return [
+            StoredFileChangeEvent.from_event(event, folder) for event in message.events
+        ]
 
 
 # Current-version aliases: callers always work with the latest versions.

@@ -11,7 +11,7 @@ from tests.integration.utils import (
 from syft.sync.events.file_change_event import FileChangeEventsMessageFileName
 from syft.sync.syftbox_manager import SyftboxManager
 from tests.integration.with_unit_coverage.utils import is_mock_mode
-from tests.unit.utils import grant_job_inbox_access
+from tests.unit.utils import grant_job_inbox_access, memory_checkpoint_state_folder
 
 
 @pytest.mark.skipif(is_mock_mode(), reason="Pagination test requires real GDrive")
@@ -75,13 +75,17 @@ def test_pagination_and_early_termination():
     )
 
     after = FileChangeEventsMessageFileName(timestamp=checkpoint_timestamp)
-    new_events = [
-        m
-        for _, m in connection_router.watcher_receive_events_messages(
-            EMAIL_DO, after=after.as_string()
+    folder = memory_checkpoint_state_folder(EMAIL_DO)
+    new_messages = [
+        raw
+        for raw, _ in connection_router.watcher_receive_events_messages(
+            EMAIL_DO, folder, after=after.as_string()
         )
     ]
 
-    new_event_timestamps = [e.timestamp for e in new_events]
-    assert all(t > checkpoint_timestamp for t in new_event_timestamps)
-    assert len(new_events) == 2
+    new_message_timestamps = [
+        FileChangeEventsMessageFileName.from_string(raw.msg_id).timestamp
+        for raw in new_messages
+    ]
+    assert all(t > checkpoint_timestamp for t in new_message_timestamps)
+    assert len(new_messages) == 2

@@ -16,7 +16,7 @@ from syft.sync.sync.caches.datasite_watcher_cache import (
 from syft.sync.sync.collection_spec import CollectionSyncSpec
 from syft.sync.syftbox_manager import SyftboxManager
 from syft.sync.utils.syftbox_utils import get_event_hash_from_content
-from tests.unit.utils import router_with_mock_connection
+from tests.unit.utils import apply_events_message, router_with_mock_connection
 
 DS = "ds@example.com"
 DO = "do@example.com"
@@ -56,7 +56,7 @@ def _cache(freeze: bool) -> DataSiteWatcherCache:
 
 
 def _apply(cache: DataSiteWatcherCache, *events: FileChangeEvent) -> None:
-    cache.apply_event_message(FileChangeEventsMessage(events=list(events)), DO)
+    apply_events_message(cache, FileChangeEventsMessage(events=list(events)), DO)
 
 
 def test_frozen_file_keeps_first_copy(caplog):

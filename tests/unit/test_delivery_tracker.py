@@ -24,6 +24,7 @@ from syft.sync.sync.delivery_tracker import (
 )
 from syft.sync.syftbox_manager import SyftboxManager
 from syft_perms import SyftPermContext
+from tests.unit.utils import outbox_events
 
 PEER = "ds@example.com"
 
@@ -139,26 +140,20 @@ def _received(ds_manager, do_manager, path: str):
 
 def _outbox_paths(ds_manager, do_manager) -> list[str]:
     messages = [
-        m
-        for _, m in ds_manager._connection_router.watcher_receive_events_messages(
-            do_manager.email
-        )
+        m for m in outbox_events(ds_manager._connection_router, do_manager.email)
     ]
-    return [str(e.path_in_datasite) for m in messages for e in m.events]
+    return [str(e.path_in_datasite) for m in messages for e in m]
 
 
 def _sent_events(ds_manager, do_manager, path: str) -> list[tuple[bool, object]]:
     """(is_deleted, content) of each event for ``path`` in the DS's outbox."""
     messages = [
-        m
-        for _, m in ds_manager._connection_router.watcher_receive_events_messages(
-            do_manager.email
-        )
+        m for m in outbox_events(ds_manager._connection_router, do_manager.email)
     ]
     return [
-        (e.is_deleted, e.content)
+        (e.is_deleted, None if e.is_deleted else e.content)
         for m in messages
-        for e in m.events
+        for e in m
         if str(e.path_in_datasite) == path
     ]
 
@@ -429,12 +424,9 @@ def test_large_catch_up_split_into_messages(monkeypatch):
 
     do_manager.sync(auto_checkpoint=False)
     messages = [
-        m
-        for _, m in ds_manager._connection_router.watcher_receive_events_messages(
-            do_manager.email
-        )
+        m for m in outbox_events(ds_manager._connection_router, do_manager.email)
     ]
-    assert sorted(len(m.events) for m in messages) == [1, 2]
+    assert sorted(len(m) for m in messages) == [1, 2]
 
 
 def test_outdated_proposal_archived_without_blocking_owner_changes():
@@ -526,9 +518,6 @@ def test_compaction_keeps_message_size_cap(monkeypatch):
     syncer = do_manager.datasite_owner_syncer
     assert syncer.compact_outbox_if_needed(ds_manager.email, min_messages=2) == 4
     messages = [
-        m
-        for _, m in ds_manager._connection_router.watcher_receive_events_messages(
-            do_manager.email
-        )
+        m for m in outbox_events(ds_manager._connection_router, do_manager.email)
     ]
-    assert [len(m.events) for m in messages] == [2, 2]
+    assert [len(m) for m in messages] == [2, 2]

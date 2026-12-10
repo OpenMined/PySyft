@@ -1,9 +1,10 @@
+import io
 import json
 import random
 import time
 import uuid
 from pathlib import Path
-from typing import List
+from typing import BinaryIO, List
 
 from syft.sync.connections.drive import gdrive_retry
 from syft.sync.connections.drive.mock_drive_service import MockListRequest
@@ -11,6 +12,7 @@ from syft.sync.events.file_change_event import (
     FileChangeEvent,
     FileChangeEventsMessage,
     FileChangeEventsMessageFileName,
+    StoredFileChangeEvent,
 )
 from syft.sync.messages.proposed_filechange import (
     ProposedFileChange,
@@ -20,6 +22,11 @@ from syft.sync.utils.syftbox_utils import get_event_hash_from_content
 from syft.sync.connections.connection_router import ConnectionRouter
 from syft.sync.connections.drive.mock_drive_service import pair_with_mock_service
 from syft.sync.peers.peer_store import PeerStore
+from syft.sync.sync.caches.cache_file_writer_connection import (
+    InMemoryCacheFileConnection,
+)
+from syft.sync.sync.caches.checkpoint_state_folder import CheckpointStateFolder
+from syft.sync.sync.caches.datasite_watcher_cache import DataSiteWatcherCache
 from syft.sync.syftbox_manager import SyftboxManager
 
 
@@ -274,3 +281,38 @@ def router_with_mock_connection(email: str) -> ConnectionRouter:
         connections=SyftboxManager._drive_connections(cached_client),
         peer_store=PeerStore(email=email),
     )
+
+
+def memory_checkpoint_state_folder(peer_email: str) -> CheckpointStateFolder:
+    """A checkpoint state folder of ``peer_email`` in memory."""
+    return CheckpointStateFolder(
+        connection=InMemoryCacheFileConnection[bytes](), path=peer_email
+    )
+
+
+def outbox_events(
+    router: ConnectionRouter, do_email: str
+) -> list[list[StoredFileChangeEvent]]:
+    """The events of each message that ``do_email`` put in the outbox for the
+    client of ``router``, with their content in a folder in memory."""
+    folder = memory_checkpoint_state_folder(do_email)
+    received = router.watcher_receive_events_messages(do_email, folder)
+    return [events for _, events in received]
+
+
+def apply_events_message(
+    cache: DataSiteWatcherCache, message: FileChangeEventsMessage, peer_email: str
+) -> None:
+    """Apply ``message`` from ``peer_email`` as ``cache`` receives it: the
+    content of its changes goes to the checkpoint state folder of the peer first."""
+    folder = cache._local_checkpoint_state_folder(peer_email)
+    archive = io.BytesIO(message.as_content_archive())
+    events = FileChangeEventsMessage.store_events(archive, folder)
+    cache.apply_events(events, peer_email)
+
+
+def upload_without_keeping(peer: str, source: BinaryIO) -> None:
+    """Read ``source`` in chunks, as an upload to Drive does, and keep none of
+    it. The mock Drive keeps each upload in memory."""
+    while source.read(io.DEFAULT_BUFFER_SIZE):
+        pass

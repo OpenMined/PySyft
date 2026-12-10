@@ -1,8 +1,11 @@
+import errno
 import json
+import os
 import shutil
 import tarfile
 import tempfile
 import time
+import tracemalloc
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -24,7 +27,10 @@ from syft.sync.sync.caches.cache_file_writer_connection import (
     InMemoryCacheFileConnection,
 )
 from syft.sync.sync.caches.checkpoint_state_folder import CheckpointStateFolder
-from syft.sync.sync.caches.datasite_watcher_cache import DataSiteWatcherCache
+from syft.sync.sync.caches.datasite_watcher_cache import (
+    DataSiteWatcherCache,
+    DataSiteWatcherCacheConfig,
+)
 from syft.sync.sync.constants import (
     CACHE_DIR,
     WATCHER_CHECKPOINT_STATE_DIR,
@@ -34,7 +40,14 @@ from syft.sync.utils.syftbox_utils import (
     compress_data,
     get_event_hash_from_content,
 )
-from tests.unit.utils import get_mock_event
+from tests.unit.utils import (
+    apply_events_message,
+    get_mock_event,
+    router_with_mock_connection,
+    upload_without_keeping,
+)
+
+LARGE_FILE_SIZE = 10 * 1024 * 1024
 
 
 def _pair_on_disk() -> tuple[SyftboxManager, SyftboxManager]:
@@ -350,6 +363,21 @@ def test_watcher_state_off_neither_saved_nor_restored(tmp_path):
     ).exists()
 
 
+def test_watcher_state_off_keeps_no_content():
+    ds_email, do_email = "ds@example.com", "do@example.com"
+    config = DataSiteWatcherCacheConfig(email=ds_email, persist_watcher_state=False)
+    cache = DataSiteWatcherCache.from_config(
+        config, router_with_mock_connection(ds_email)
+    )
+    event = get_mock_event(f"{do_email}/a.txt")
+
+    apply_events_message(cache, FileChangeEventsMessage(events=[event]), do_email)
+
+    assert cache.file_connection.read_file(f"{do_email}/a.txt") == event.content
+    folder = cache._local_checkpoint_state_folder(do_email)
+    assert folder.missing_content([event.id]) == [event.id]
+
+
 def test_in_memory_cache_restores_watcher_state():
     ds_manager, do_manager = SyftboxManager.pair_with_mock_drive_service_connection()
     event = get_mock_event(f"{do_manager.email}/a.txt")
@@ -583,3 +611,69 @@ def test_damaged_drive_archive_leaves_local_copy_as_it_was(tmp_path):
 
     assert (local_copy / ROLLING_STATE_JSON_NAME).read_bytes() == saved_rolling_state
     assert _content_file_names(ds_manager, do_manager.email) == {str(event.id)}
+
+
+@pytest.mark.parametrize("encryption", [False, True], ids=["plaintext", "encrypted"])
+def test_sync_parses_no_content_into_memory(encryption, monkeypatch):
+    ds_manager, do_manager = SyftboxManager.pair_with_mock_drive_service_connection(
+        use_in_memory_cache=False, encryption=encryption
+    )
+    content = os.urandom(LARGE_FILE_SIZE)
+    event = FileChangeEvent(
+        id=uuid.uuid4(),
+        path_in_datasite="large.bin",
+        datasite_email=do_manager.email,
+        content=content,
+        new_hash=get_event_hash_from_content(content),
+        submitted_timestamp=time.time(),
+        timestamp=time.time(),
+    )
+    _send_to_ds(do_manager, ds_manager, [event])
+    watcher_store = ds_manager._connection_router.connections.watcher_store_con
+    monkeypatch.setattr(watcher_store, "put_rolling_state", upload_without_keeping)
+
+    tracemalloc.start()
+    try:
+        ds_manager.sync()
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    # The message is in memory once, and once more while it is decrypted.
+    message_copies = 2 if encryption else 1
+    assert peak < (message_copies + 0.5) * LARGE_FILE_SIZE
+    received_path = ds_manager.syftbox_folder / do_manager.email / "large.bin"
+    assert received_path.read_bytes() == content
+
+
+def _full_disk(*args, **kwargs):
+    raise OSError(errno.ENOSPC, "No space left on device")
+
+
+def test_disk_error_keeps_message_for_next_sync(monkeypatch):
+    ds_manager, do_manager = _pair_on_disk()
+    event = get_mock_event(f"{do_manager.email}/a.txt")
+    _send_to_ds(do_manager, ds_manager, [event])
+    monkeypatch.setattr(CheckpointStateFolder, "write_content", _full_disk)
+
+    with pytest.raises(OSError):
+        ds_manager.sync()
+    monkeypatch.undo()
+    ds_manager.sync()
+
+    received_path = ds_manager.syftbox_folder / do_manager.email / "a.txt"
+    assert received_path.read_text() == event.content
+
+
+def test_event_received_twice_keeps_its_content():
+    ds_manager, do_manager = _pair_on_disk()
+    event = get_mock_event(f"{do_manager.email}/result.txt")
+    _send_to_ds(do_manager, ds_manager, [event])
+    ds_manager.sync()
+    _send_to_ds(do_manager, ds_manager, [event])
+
+    ds_manager.sync()
+
+    assert _content_file_names(ds_manager, do_manager.email) == {str(event.id)}
+    received_path = ds_manager.syftbox_folder / do_manager.email / "result.txt"
+    assert received_path.read_text() == event.content

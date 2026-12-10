@@ -25,6 +25,7 @@ from tests.unit.utils import (
     get_mock_events_messages,
     get_mock_proposed_events_messages,
     grant_job_inbox_access,
+    outbox_events,
 )
 from syft.sync.connections.drive.drive_connections import drive_cached_client_of
 
@@ -548,25 +549,20 @@ def test_job_files_sync_to_submitter_only():
     do_manager.datasite_owner_syncer.sync(recipients)
 
     messages_for_non_submitter = [
-        m
-        for _, m in ds_manager._connection_router.watcher_receive_events_messages(
-            do_manager.email
-        )
+        m for m in outbox_events(ds_manager._connection_router, do_manager.email)
     ]
 
     paths_for_non_submitter = [
         str(event.path_in_datasite)
         for msg in messages_for_non_submitter
-        for event in msg.events
+        for event in msg
     ]
 
     messages_for_submitter = [
-        m for _, m in submitter_router.watcher_receive_events_messages(do_manager.email)
+        m for m in outbox_events(submitter_router, do_manager.email)
     ]
     paths_for_submitter = [
-        str(event.path_in_datasite)
-        for msg in messages_for_submitter
-        for event in msg.events
+        str(event.path_in_datasite) for msg in messages_for_submitter for event in msg
     ]
     # Job output files should ONLY be in submitter's outbox
     assert any(
@@ -630,10 +626,8 @@ def test_job_file_beside_outputs_does_not_sync_to_submitter():
 
     paths = [
         str(event.path_in_datasite)
-        for _, msg in ds_manager._connection_router.watcher_receive_events_messages(
-            do_manager.email
-        )
-        for event in msg.events
+        for msg in outbox_events(ds_manager._connection_router, do_manager.email)
+        for event in msg
     ]
     assert str(review_rel / "state.yaml") in paths
     assert str(review_rel / "outputs" / "result.txt") in paths
@@ -753,21 +747,12 @@ def test_permission_change_triggers_resend():
     do_manager.datasite_owner_syncer.sync(recipients)
 
     messages_for_a = [
-        m
-        for _, m in ds_manager._connection_router.watcher_receive_events_messages(
-            do_manager.email
-        )
+        m for m in outbox_events(ds_manager._connection_router, do_manager.email)
     ]
-    paths_for_a = [
-        str(e.path_in_datasite) for msg in messages_for_a for e in msg.events
-    ]
+    paths_for_a = [str(e.path_in_datasite) for msg in messages_for_a for e in msg]
 
-    messages_for_b = [
-        m for _, m in peer_b_router.watcher_receive_events_messages(do_manager.email)
-    ]
-    paths_for_b = [
-        str(e.path_in_datasite) for msg in messages_for_b for e in msg.events
-    ]
+    messages_for_b = [m for m in outbox_events(peer_b_router, do_manager.email)]
+    paths_for_b = [str(e.path_in_datasite) for msg in messages_for_b for e in msg]
 
     assert any("data.txt" in p for p in paths_for_a), "Peer A should receive data.txt"
     assert not any("data.txt" in p for p in paths_for_b), (
@@ -780,11 +765,9 @@ def test_permission_change_triggers_resend():
     # Second sync: peer B should receive data.txt via resend
     do_manager.datasite_owner_syncer.sync(recipients)
 
-    messages_for_b_after = [
-        m for _, m in peer_b_router.watcher_receive_events_messages(do_manager.email)
-    ]
+    messages_for_b_after = [m for m in outbox_events(peer_b_router, do_manager.email)]
     paths_for_b_after = [
-        str(e.path_in_datasite) for msg in messages_for_b_after for e in msg.events
+        str(e.path_in_datasite) for msg in messages_for_b_after for e in msg
     ]
 
     assert any("data.txt" in p for p in paths_for_b_after), (
@@ -796,8 +779,8 @@ def _events_for(router: ConnectionRouter, do_manager) -> list[tuple[str, bool]]:
     """(path, is_deleted) of each event in the DO's outbox for ``router``'s peer."""
     return [
         (str(e.path_in_datasite), e.is_deleted)
-        for _, m in router.watcher_receive_events_messages(do_manager.email)
-        for e in m.events
+        for m in outbox_events(router, do_manager.email)
+        for e in m
     ]
 
 

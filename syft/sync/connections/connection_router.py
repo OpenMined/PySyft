@@ -1,3 +1,4 @@
+import io
 import logging
 import tempfile
 import warnings
@@ -9,6 +10,7 @@ from pydantic import BaseModel
 from syft_migration import MigratableObject, protocol_version_at_least
 
 from syft.migrations import (
+    EVENTS_CONTENT_FILES_PROTOCOL_VERSION,
     PROTOCOL_NAME,
     SYFT_CLIENT_PROTOCOL_VERSION,
     client_migration_service,
@@ -22,11 +24,13 @@ from syft.sync.connections.protocols import Connections
 from syft.sync.connections.types import MessageKind, RawMessage, SendStatus
 from syft.sync.events.file_change_event import (
     FileChangeEventsMessage,
+    StoredFileChangeEvent,
 )
 from syft.sync.messages.proposed_filechange import ProposedFileChangesMessage
 from syft.sync.peers.exceptions import SyftPeerNotReadyError
 from syft.sync.peers.peer import Peer, PeerState
 from syft.sync.peers.peer_store import PeerStore
+from syft.sync.sync.caches.checkpoint_state_folder import CheckpointStateFolder
 from syft.sync.utils.print_utils import (
     print_peer_added_to_platform,
     print_peer_adding_to_platform,
@@ -186,28 +190,43 @@ class ConnectionRouter(BaseModel):
         self, recipient_email: str, events_message: FileChangeEventsMessage
     ) -> SendStatus:
         events_message = self._downgrade_for_peer(events_message, recipient_email)
-        data = events_message.as_compressed_data()
+        data = self._events_message_data(events_message, recipient_email)
         data = self.peer_store.encrypt_if_needed(recipient_email, data)
         fname = events_message.message_filepath.as_string()
         return self.connections.p2p_con.send(
             recipient_email, fname, data, MessageKind.FILE_EVENTS
         )
 
+    def _events_message_data(
+        self, events_message: FileChangeEventsMessage, recipient_email: str
+    ) -> bytes:
+        """``events_message`` as the protocol of the pair sends it. A peer
+        whose protocol is not known yet gets the protocol 0 layout, which
+        every release reads."""
+        if self.pair_speaks_protocol(
+            recipient_email, EVENTS_CONTENT_FILES_PROTOCOL_VERSION
+        ):
+            return events_message.as_content_archive()
+        return events_message.as_compressed_data()
+
     def watcher_receive_events_messages(
         self,
         sender_email: str,
+        checkpoint_state_folder: CheckpointStateFolder,
         after: str | None = None,
         already_received: Container[str] = frozenset(),
         download_folder: Path | None = None,
-    ) -> Iterator[tuple[RawMessage, FileChangeEventsMessage | None]]:
+    ) -> Iterator[tuple[RawMessage, list[StoredFileChangeEvent] | None]]:
         """The events messages from ``sender_email`` after the message
         ``after``, and any that landed after it, without those in
-        ``already_received``, oldest first, as received and as read. Pass the
-        received ones to ``mark_all_processed`` once they are applied.
+        ``already_received``, oldest first, as received and with their events.
+        Pass the received ones to ``mark_all_processed`` once they are applied.
 
         They all download first: to files in ``download_folder`` when it is
         given, otherwise into memory. Each is read only when the iteration
-        reaches it, so one read message is in memory at a time.
+        reaches it, so one message is in memory at a time. The content of its
+        changes goes to ``checkpoint_state_folder``, and its events hold none
+        of it.
 
         A message that can never be read (wrong format for the pair, bad
         signature, cannot be decrypted or decoded) comes with None and a
@@ -224,23 +243,30 @@ class ConnectionRouter(BaseModel):
         )
         for raw in received:
             try:
-                message = self._read_events_message(raw)
+                events = self._read_events_message(raw, checkpoint_state_folder)
             except SyftPeerNotReadyError as e:
                 warnings.warn(f"Outbox messages of {sender_email} wait: {e}")
                 return
-            yield raw, message
+            yield raw, events
 
-    def _read_events_message(self, raw: RawMessage) -> FileChangeEventsMessage | None:
-        """``raw`` verified, decrypted and decoded, or None with a warning when
-        it can never be read.
+    def _read_events_message(
+        self, raw: RawMessage, checkpoint_state_folder: CheckpointStateFolder
+    ) -> list[StoredFileChangeEvent] | None:
+        """The events of ``raw``, verified, decrypted and decoded, with their
+        content in ``checkpoint_state_folder``; or None with a warning when
+        ``raw`` can never be read.
 
         Raises:
             SyftPeerNotReadyError: when the peer is not set up yet.
+            OSError: when this client cannot read or write its own files, such
+                as on a full disk. The message stays for the next receive.
         """
         try:
             data = self.peer_store.decrypt_and_verify_if_needed(raw.sender, raw.data)
-            return FileChangeEventsMessage.from_compressed_data(data)
-        except SyftPeerNotReadyError:
+            return FileChangeEventsMessage.store_events(
+                io.BytesIO(data), checkpoint_state_folder
+            )
+        except (SyftPeerNotReadyError, OSError):
             raise
         except Exception as e:
             warnings.warn(f"Skipped unreadable outbox message {raw.msg_id}: {e!r}")
