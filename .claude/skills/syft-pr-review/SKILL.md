@@ -73,10 +73,12 @@ Flows come first, because they are why the reader opened the document.
 
 <2-4 plain sentences: what this PR does and why.>
 
-**Guidelines, high level:** 🟢 Split · 🟠 Size — <why, e.g. two unrelated changes; split X from Y>
+**Guidelines, high level:** 🟢 The right classes and functions · 🟢 The right place · 🟢 The right
+abstraction · 🟢 Split · 🟠 Size — <why, e.g. two unrelated changes; split X from Y> · 🟢 Justified
+complexity
 
-**Guidelines, mid level:** 🟢 User-facing code · 🔴 Error handling — <why> (5.1) · 🟢 State versioning ·
-🟢 Function structure · 🟢 Tests
+**Guidelines, mid level:** 🟢 User-facing code · 🔴 Error handling — <why> (5.1) · 🟢 State ·
+🟢 Function structure · 🟢 Consistency · 🟢 Drive API calls · 🟢 Tests
 
 **Guidelines, low level:** 🟢 Naming · 🟢 Code style
 
@@ -145,8 +147,8 @@ test_no_hint_when_do_owns_no_jobs()`
 Under the summary sentences, rate the PR against `dev-guidelines/guidelines.md` in three short
 paragraphs, one per level. They are plain text, not checkboxes. Give each guideline 🟢 when the
 PR follows it, 🟠 when it partly does, and 🔴 when it breaks it. After a 🟠 or 🔴, say why in a few
-words and point to its bullet in the Code standards section by number, when it has one. Rate Split and Size against the High level
-section, and the others against the Mid level and Low level sections of the same names.
+words and point to its bullet in the Code standards section by number, when it has one. Rate Split and Size against the PR size rule of the High level
+section, and each other guideline against the rule or section of the same name.
 
 ## Rules
 

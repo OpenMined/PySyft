@@ -19,15 +19,21 @@ Keep it short.
 
 **High level**
 
+- 🟢 🟠 🔴 The right classes and functions
+- 🟢 🟠 🔴 The right place
+- 🟢 🟠 🔴 The right abstraction
 - 🟢 🟠 🔴 Split: <how confident you are that this PR should be split>
 - 🟢 🟠 🔴 Size: <this PR in one sentence; if it is too big, the split you suggest>
+- 🟢 🟠 🔴 Justified complexity
 
 **Mid level**
 
 - 🟢 🟠 🔴 User-facing code
 - 🟢 🟠 🔴 Error handling
-- 🟢 🟠 🔴 State versioning
+- 🟢 🟠 🔴 State
 - 🟢 🟠 🔴 Function structure
+- 🟢 🟠 🔴 Consistency
+- 🟢 🟠 🔴 Drive API calls
 - 🟢 🟠 🔴 Tests
 
 **Low level**

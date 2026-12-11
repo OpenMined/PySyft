@@ -23,8 +23,7 @@ high-level, mid-level and low-level sections below, and so does the `syft-pr-rev
 - **PR size.** Describe the purpose of a PR in one sentence. A large PR is not automatically a
   problem, but all changes in the PR must serve the same purpose.
 - **Justified complexity.** When a feature adds substantial complexity, such as logic across many
-  code paths, explain why the feature needs that complexity. Do not build for unsupported
-  hypothetical cases, such as a transport that does not exist yet.
+  code paths, explain why the feature needs that complexity.
 
 ## Mid level
 
@@ -37,7 +36,7 @@ high-level, mid-level and low-level sections below, and so does the `syft-pr-rev
   is supplied together with a true `share_outputs_with_submitter` or
   `share_logs_with_submitter` flag.
 - Users sometimes work directly with syftbox files and folders, so their layout and contents are
-  part of the user experience as well as storage. Keep user-visible storage formats simple.
+  part of the user experience as well as storage. Keep user-visible stored formats simple.
   Express shares in terms of files and email addresses, not internal item classes.
 - When the same action applies to several kinds of object, give each kind a method with the same
   verb and the same arguments, such as `share_logs()` and `share_outputs()`. Let users identify an
@@ -92,9 +91,8 @@ high-level, mid-level and low-level sections below, and so does the `syft-pr-rev
 
   A function for one step does the work itself, such as writing files and their permissions to a
   folder. When a function that lists calls needs to process the result of one call, keep that
-  processing short, or move that processing into a helper, such as the logic that transforms the
-  result of `Y.Z()`. Ideally, helpers prepare data, and the function that lists the calls decides
-  when to save and send the data.
+  processing short, or move that processing into a helper. Ideally, helpers prepare data, and the
+  function that lists the calls decides when to save and send the data.
 
 - Give a function or method one responsibility. When a function performs two distinct
   responsibilities, split the function.
@@ -111,7 +109,6 @@ high-level, mid-level and low-level sections below, and so does the `syft-pr-rev
   of adding an optional argument and a fallback path.
 - When you rename a concept, change every use of the old name, including file names and docs, and
   keep no alias.
-- Use the existing name for a concept instead of introducing a synonym.
 - Give each field, name or user-visible label one consistent meaning:
   - Do not change the meaning between cases. A job's "Approval" row says how the job was approved:
     manually or automatically. An enclave job should not use that row to identify "every data
@@ -163,7 +160,7 @@ a stored format, increase the format version and keep reading the old version.
 `dev-guidelines/architecture/migrations.md` explains which state needs a version and how to add
 one.
 
-- Keep stored representations simple: use bytes rather than a union of content types, and store a
+- Keep stored formats simple: use bytes rather than a union of content types, and store a
   path rather than another copy of a file. For example, `CheckpointFileV2.content` is bytes, with
   text saved as UTF-8.
 - Normalize input, such as email addresses, once where syft reads the input: `lowercase_email()`
@@ -231,16 +228,14 @@ Integration tests need OAuth tokens in the `credentials/` folder, and the env va
   `read_permissions` everywhere, do not call it `disclosures` now. Prefer a plain word to jargon,
   such as `SendQueue`, not `Spool`, and use the same term in the API, the helpers, the file names
   and the docs.
-- A function or method name states the operation and its target. For example,
-  `grant_review_folder_read()` is misleading if the function grants access to specific files
-  rather than to the folder. A name that mentions only one of two operations is usually wrong
-  unless the second operation is very small or part of the first.
-- Put the target in a function or method name: prefer `client.submit_job()` over
-  `client.submit()`. A caller should know the operation and its target without opening the
-  function. This matters even more with agentic coding, because we often no longer read every
-  line. A user-facing API may sometimes use a shorter name, such as `client.submit()`, when the
-  target is clear from the API context. Mention new or changed user-facing APIs in the PR
-  description.
+- A function or method name states the operation and its target: prefer
+  `client.submit_python_job()` over `client.submit()`. A caller should know the operation and its
+  target without opening the function. This matters even more with agentic coding, because we
+  often no longer read every line. For example, `grant_review_folder_read()` is misleading if the
+  function grants access to specific files rather than to the folder. A name that mentions only one
+  of two operations is usually wrong unless the second operation is very small or part of the
+  first. A user-facing API may sometimes use a shorter name when the target is clear from the API
+  context. Mention new or changed user-facing APIs in the PR description.
 - Variable names are precise, but brief. When a folder is the review folder, name it
   `review_folder`, not `folder`.
 - A variable name identifies the value as well as its state. Do not use `missing`, `pending` or
