@@ -19,11 +19,16 @@ from .migrations.registry import JOB_PROTOCOL_VERSION, job_registry
 from .models import JobState, JobSubmissionMetadata, RequestMetadata
 from .protocolcodecs import CODECS, ProtocolCodec
 from .submission import (
+    ASSIGNMENT_FILENAME,
     OWNER_RECORD_FILENAME,
     REQUEST_FILE_NAME,
+    JobAssignment,
     OwnerJobRecord,
     claim_owner_record,
+    create_assignment,
+    read_assignment,
     read_owner_record,
+    write_assignment,
     write_owner_record,
 )
 
@@ -172,6 +177,22 @@ class JobStorage:
 
     def write_owner_record(self, ref: JobRef, record: OwnerJobRecord) -> None:
         write_owner_record(self.owner_record_path(ref), record)
+
+    # -- assignment (owner side, in review/ with no grant) -------------------------
+    def assignment_path(self, ref: JobRef) -> Path:
+        return self.review_dir(ref) / ASSIGNMENT_FILENAME
+
+    def read_assignment(self, ref: JobRef) -> Optional[JobAssignment]:
+        return read_assignment(self.assignment_path(ref))
+
+    def create_assignment(self, ref: JobRef, assignment: JobAssignment) -> bool:
+        return create_assignment(self.assignment_path(ref), assignment)
+
+    def write_assignment(self, ref: JobRef, assignment: JobAssignment) -> None:
+        write_assignment(self.assignment_path(ref), assignment)
+
+    def delete_assignment(self, ref: JobRef) -> None:
+        self.assignment_path(ref).unlink(missing_ok=True)
 
     def new_submission_ref(self, do_email: str, job_name: str) -> JobRef:
         """A ref for submitting a new job to ``do_email``."""

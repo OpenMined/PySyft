@@ -38,7 +38,9 @@ from .read_permissions import (
     validate_read_permissions,
 )
 from .submission import (
+    INLINE_WORKER_ID,
     InvalidSubmissionError,
+    JobAssignment,
     copy_submission,
     submission_hash,
 )
@@ -918,6 +920,11 @@ class SyftJobRunner:
         print(f" Found {len(approved_jobs)} job(s) in approved status")
 
         for ref in approved_jobs:
+            if not self._claim_for_inline_run(
+                ref, share_outputs_with_submitter, share_logs_with_submitter
+            ):
+                # Another data owner process already owns this job.
+                continue
             self._run_full_job_lifecycle(
                 ref,
                 stream_output,
@@ -930,6 +937,25 @@ class SyftJobRunner:
 
         if approved_jobs:
             print(f"\n Processed {len(approved_jobs)} job(s)")
+
+    def _claim_for_inline_run(
+        self, ref: JobRef, share_outputs: bool, share_logs: bool
+    ) -> bool:
+        """Claim ``ref`` for an in-line run; False when another process owns it.
+
+        The claim is a one-owner assignment file: the create is atomic, so two
+        data owner processes, such as the approve and email_approve daemons,
+        never run the same approved job twice. The share flags are recorded on
+        the assignment for a later workerized run to reuse.
+        """
+        assignment = JobAssignment(
+            worker_id=INLINE_WORKER_ID,
+            assigned_by="inline",
+            assigned_at=datetime.now(timezone.utc),
+            share_outputs=share_outputs,
+            share_logs=share_logs,
+        )
+        return self.manager.create_assignment(ref, assignment)
 
     def run_job(
         self,
