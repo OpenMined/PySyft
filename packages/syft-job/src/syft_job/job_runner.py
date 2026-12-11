@@ -6,7 +6,7 @@ import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Set
+from typing import List, Protocol, Set
 
 import psutil
 from syft_permissions.spec.ruleset import PERMISSION_FILE_NAME
@@ -161,6 +161,16 @@ def _kill_process_tree(pid: int, timeout: float = 2.0) -> None:
     psutil.wait_procs(procs, timeout=timeout)
 
 
+class Dispatcher(Protocol):
+    """What SyftJobRunner hands its approved jobs to when workers are on.
+
+    The concrete dispatcher lives in the syft-workers package, which syft-job
+    does not import. In claim mode it runs no jobs; it reaps dead workers.
+    """
+
+    def dispatch(self, approved_jobs: list[JobRef]) -> None: ...
+
+
 class SyftJobRunner:
     """Job runner that monitors and executes approved jobs.
 
@@ -189,6 +199,9 @@ class SyftJobRunner:
         self.policy_runner = PolicyRunner()
         self.manager = JobStorage(config=config)
         self.known_jobs: Set[JobRef] = set()
+        # A syft-workers dispatcher runs jobs in workers instead of in-line.
+        # None (default) runs each approved job in this process.
+        self.dispatcher: Dispatcher | None = None
 
         # Ensure directory structure exists for the root user
         self._ensure_root_user_directories()
@@ -905,14 +918,17 @@ class SyftJobRunner:
         """
         approved_jobs = self._get_jobs_in_approved()
 
-        if not approved_jobs:
-            return
-
         skip_set = {(name, ds_email) for name, ds_email in skip_jobs or []}
         if skip_set:
             approved_jobs = [
                 j for j in approved_jobs if (j.job_name, j.ds_email) not in skip_set
             ]
+
+        if self.dispatcher is not None:
+            # Workers run the jobs. The dispatcher also reaps dead workers, so
+            # it runs on every call, even when no job is approved.
+            self.dispatcher.dispatch(approved_jobs)
+            return
 
         if not approved_jobs:
             return
