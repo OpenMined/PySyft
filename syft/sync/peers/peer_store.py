@@ -435,7 +435,7 @@ class PeerStore(BaseModel):
         parsed = syc.parse_envelope(envelope)
         return syc.decrypt_message(self.email, keys, sender_bundle, parsed)
 
-    # ========== Self-encryption (DO at-rest) ==========
+    # ========== Self-encryption (at rest) ==========
 
     def encrypt_for_self(self, plaintext: bytes) -> bytes:
         """Encrypt data using own keys with self as recipient."""
@@ -463,6 +463,24 @@ class PeerStore(BaseModel):
             self.verify_message_from_self(data)
             return self.decrypt_for_self(data)
         return data
+
+    def encrypt_file_for_self(self, source: Path, target: Path) -> None:
+        """Encrypt the file ``source`` with own keys, self as recipient, into
+        the file ``target``, one segment at a time."""
+        keys = self._ensure_private_keys()
+        recipient = syc.EncryptionRecipient(self.email, keys.to_public_bundle())
+        syc.encrypt_file(self.email, keys, [recipient], source, target)
+
+    def decrypt_and_verify_file_for_self(self, source: Path, target: Path) -> None:
+        """Verify and decrypt the file ``source``, encrypted for self, into the
+        file ``target``, one segment at a time.
+
+        Raises:
+            ValueError: if the signature or the decryption fails. ``target`` is
+                then deleted.
+        """
+        keys = self._ensure_private_keys()
+        syc.decrypt_file(self.email, keys, keys.to_public_bundle(), source, target)
 
     # ========== Persistence ==========
 
