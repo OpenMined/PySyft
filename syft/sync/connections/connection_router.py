@@ -263,7 +263,7 @@ class ConnectionRouter(BaseModel):
         """
         try:
             data = self.peer_store.decrypt_and_verify_if_needed(raw.sender, raw.data)
-            return FileChangeEventsMessage.store_events(
+            return FileChangeEventsMessage.read_stored_events(
                 io.BytesIO(data), checkpoint_state_folder
             )
         except (SyftPeerNotReadyError, OSError):

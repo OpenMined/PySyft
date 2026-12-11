@@ -665,7 +665,7 @@ def test_disk_error_keeps_message_for_next_sync(monkeypatch):
     assert received_path.read_text() == event.content
 
 
-def test_event_received_twice_keeps_its_content():
+def test_event_received_twice_keeps_content():
     ds_manager, do_manager = _pair_on_disk()
     event = get_mock_event(f"{do_manager.email}/result.txt")
     _send_to_ds(do_manager, ds_manager, [event])

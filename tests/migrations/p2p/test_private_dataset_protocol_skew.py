@@ -24,12 +24,9 @@ def pair():
 
 def _shipped_private_paths(ds_manager, do_manager) -> list[str]:
     """The private-file paths of the events the DO put in our outbox."""
-    messages = [
-        m
-        for m in outbox_events(
-            ds_manager.sync_engine._connection_router, do_manager.email
-        )
-    ]
+    messages = outbox_events(
+        ds_manager.sync_engine._connection_router, do_manager.email
+    )
     return [
         str(event.path_in_datasite)
         for message in messages

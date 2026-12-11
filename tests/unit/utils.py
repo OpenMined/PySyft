@@ -307,7 +307,7 @@ def apply_events_message(
     content of its changes goes to the checkpoint state folder of the peer first."""
     folder = cache._local_checkpoint_state_folder(peer_email)
     archive = io.BytesIO(message.as_content_archive())
-    events = FileChangeEventsMessage.store_events(archive, folder)
+    events = FileChangeEventsMessage.read_stored_events(archive, folder)
     cache.apply_events(events, peer_email)
 
 

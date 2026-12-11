@@ -115,7 +115,7 @@ def test_events_message_stores_content_in_folder(fixture: Path):
     blob = _single(fixture, "syfteventsmessagev3_*.tar.gz").read_bytes()
     folder = memory_checkpoint_state_folder("do@test.org")
 
-    stored = FileChangeEventsMessage.store_events(io.BytesIO(blob), folder)
+    stored = FileChangeEventsMessage.read_stored_events(io.BytesIO(blob), folder)
 
     events = {e.path_in_datasite.name: e for e in stored}
     assert events["notes.txt"].content == "hello from the release fixture"

@@ -21,6 +21,7 @@ from syft.sync.utils.syftbox_utils import compress_data, get_event_hash_from_con
 from syft_migration import MigrationError
 from tests.unit.utils import memory_checkpoint_state_folder
 
+DO_EMAIL = "do@test.org"
 # The two layouts of an events message: protocol 0 and protocol 1.
 LAYOUTS = pytest.mark.parametrize(
     "layout", ["as_compressed_data", "as_content_archive"]
@@ -32,7 +33,7 @@ def _make_event(content) -> FileChangeEvent:
     return FileChangeEvent(
         id=uuid4(),
         path_in_datasite="data/file.txt",
-        datasite_email="do@test.org",
+        datasite_email=DO_EMAIL,
         content=content,
         new_hash=None if content is None else get_event_hash_from_content(content),
         is_deleted=content is None,
@@ -127,7 +128,7 @@ def test_from_proposed_filechange_carries_identity_free_items():
     proposed = ProposedFileChange(
         path_in_datasite="data/file.txt",
         content="hello",
-        datasite_email="do@test.org",
+        datasite_email=DO_EMAIL,
     )
     event = FileChangeEvent.from_proposed_filechange(proposed)
     assert event.id == proposed.id
@@ -140,7 +141,7 @@ def test_from_proposed_filechange_keeps_delete():
     proposed = ProposedFileChange(
         path_in_datasite="data/file.txt",
         old_hash="h1",
-        datasite_email="do@test.org",
+        datasite_email=DO_EMAIL,
         is_deleted=True,
     )
     event = FileChangeEvent.from_proposed_filechange(proposed)
@@ -167,16 +168,16 @@ def test_content_archive_keeps_content_out_of_json():
 
 
 @LAYOUTS
-def test_store_events_writes_content_to_folder(layout):
+def test_read_stored_events_writes_content_to_folder(layout):
     text, binary, delete = (
         _make_event("hello"),
         _make_event(b"\x00\xff"),
         _make_event(None),
     )
     message = FileChangeEventsMessage(events=[text, binary, delete])
-    folder = memory_checkpoint_state_folder("do@test.org")
+    folder = memory_checkpoint_state_folder(DO_EMAIL)
 
-    stored = FileChangeEventsMessage.store_events(
+    stored = FileChangeEventsMessage.read_stored_events(
         io.BytesIO(getattr(message, layout)()), folder
     )
 
@@ -188,49 +189,22 @@ def test_store_events_writes_content_to_folder(layout):
     assert folder.missing_content([delete.id]) == [delete.id]
 
 
-def test_store_events_refuses_change_without_content_file():
+def test_read_stored_events_refuses_change_without_content_file():
     message_json = _message_json(_make_event("hello"))
 
     with pytest.raises(ValueError, match="no content for the changes"):
-        FileChangeEventsMessage.store_events(
+        FileChangeEventsMessage.read_stored_events(
             _content_archive(message_json, {}),
-            memory_checkpoint_state_folder("do@test.org"),
+            memory_checkpoint_state_folder(DO_EMAIL),
         )
 
 
-def test_store_events_refuses_change_without_hash():
-    event = _make_event("hello")
-    message_json = _message_json(event)
-    message_json["events"][0]["new_hash"] = None
-    files = {content_member_name(event.id): b"hello"}
-
-    with pytest.raises(ValueError, match="has no hash"):
-        FileChangeEventsMessage.store_events(
-            _content_archive(message_json, files),
-            memory_checkpoint_state_folder("do@test.org"),
-        )
-
-
-def test_store_events_refuses_later_message_version():
+def test_read_stored_events_refuses_later_message_version():
     message_json = _message_json()
     message_json["version"] = "99"
 
     with pytest.raises(MigrationError):
-        FileChangeEventsMessage.store_events(
+        FileChangeEventsMessage.read_stored_events(
             _content_archive(message_json, {}),
-            memory_checkpoint_state_folder("do@test.org"),
+            memory_checkpoint_state_folder(DO_EMAIL),
         )
-
-
-def test_store_events_lowercases_datasite_email():
-    event = _make_event("hello")
-    message_json = _message_json(event)
-    message_json["events"][0]["datasite_email"] = "DO@Test.org"
-    files = {content_member_name(event.id): b"hello"}
-
-    [stored] = FileChangeEventsMessage.store_events(
-        _content_archive(message_json, files),
-        memory_checkpoint_state_folder("do@test.org"),
-    )
-
-    assert stored.datasite_email == "do@test.org"

@@ -361,7 +361,7 @@ class FileChangeEventsMessageV0(MigratableObject, registry=client_registry):
         return load_current(message_fields, EVENTS_MESSAGE_CANONICAL_NAME)
 
     @classmethod
-    def store_events(
+    def read_stored_events(
         cls, source: BinaryIO, folder: CheckpointStateFolder
     ) -> list[StoredFileChangeEvent]:
         """The events of the message in the tar.gz ``source``, as either syft

@@ -548,9 +548,9 @@ def test_job_files_sync_to_submitter_only():
     submitter_router = _peer_router(ds_manager, do_manager, submitter_email)
     do_manager.datasite_owner_syncer.sync(recipients)
 
-    messages_for_non_submitter = [
-        m for m in outbox_events(ds_manager._connection_router, do_manager.email)
-    ]
+    messages_for_non_submitter = outbox_events(
+        ds_manager._connection_router, do_manager.email
+    )
 
     paths_for_non_submitter = [
         str(event.path_in_datasite)
@@ -558,9 +558,7 @@ def test_job_files_sync_to_submitter_only():
         for event in msg
     ]
 
-    messages_for_submitter = [
-        m for m in outbox_events(submitter_router, do_manager.email)
-    ]
+    messages_for_submitter = outbox_events(submitter_router, do_manager.email)
     paths_for_submitter = [
         str(event.path_in_datasite) for msg in messages_for_submitter for event in msg
     ]
@@ -746,12 +744,10 @@ def test_permission_change_triggers_resend():
     recipients = [peer_a_email, peer_b_email]
     do_manager.datasite_owner_syncer.sync(recipients)
 
-    messages_for_a = [
-        m for m in outbox_events(ds_manager._connection_router, do_manager.email)
-    ]
+    messages_for_a = outbox_events(ds_manager._connection_router, do_manager.email)
     paths_for_a = [str(e.path_in_datasite) for msg in messages_for_a for e in msg]
 
-    messages_for_b = [m for m in outbox_events(peer_b_router, do_manager.email)]
+    messages_for_b = outbox_events(peer_b_router, do_manager.email)
     paths_for_b = [str(e.path_in_datasite) for msg in messages_for_b for e in msg]
 
     assert any("data.txt" in p for p in paths_for_a), "Peer A should receive data.txt"
@@ -765,7 +761,7 @@ def test_permission_change_triggers_resend():
     # Second sync: peer B should receive data.txt via resend
     do_manager.datasite_owner_syncer.sync(recipients)
 
-    messages_for_b_after = [m for m in outbox_events(peer_b_router, do_manager.email)]
+    messages_for_b_after = outbox_events(peer_b_router, do_manager.email)
     paths_for_b_after = [
         str(e.path_in_datasite) for msg in messages_for_b_after for e in msg
     ]

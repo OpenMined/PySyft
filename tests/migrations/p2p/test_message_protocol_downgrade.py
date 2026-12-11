@@ -26,6 +26,7 @@ from syft.migrations import SYFT_CLIENT_PROTOCOL_VERSION, client_registry
 from syft.sync.events.file_change_event import (
     MESSAGE_JSON_NAME,
     FileChangeEventsMessageV0,
+    FileChangeEventV0,
 )
 from syft.sync.messages.proposed_filechange import ProposedFileChangesMessageV0
 from syft.sync.syftbox_manager import SyftboxManager
@@ -232,12 +233,14 @@ def _raw_outbox_file_names(ds_manager, do_email: str) -> list[list[str]]:
     return file_names
 
 
-def _send_one_event(ds_manager, do_manager) -> FileChangeEventsMessageV0:
+def _send_one_event(ds_manager, do_manager) -> FileChangeEventV0:
+    """Send one change from the DO to the DS, and return it."""
     [message] = get_mock_events_messages(1, datasite_email=do_manager.email)
     do_manager._connection_router.owner_write_event_messages_to_outbox(
         ds_manager.email, message
     )
-    return message
+    [event] = message.events
+    return event
 
 
 def test_events_message_to_protocol0_ds_holds_content_in_json(pair, pin_syft_protocol):
@@ -245,23 +248,22 @@ def test_events_message_to_protocol0_ds_holds_content_in_json(pair, pin_syft_pro
     pin_syft_protocol(ds_manager, "0")
     do_manager.load_peers()
 
-    _send_one_event(ds_manager, do_manager)
+    event = _send_one_event(ds_manager, do_manager)
     file_names = _raw_outbox_file_names(ds_manager, do_manager.email)
     ds_manager.sync()
 
     assert file_names == [[COMPRESSED_DATA_MEMBER_NAME]]
-    received_path = ds_manager.syftbox_folder / do_manager.email / "test0.job"
-    assert received_path.read_text() == "Hello, world!"
+    received_path = ds_manager.syftbox_folder / event.path_in_syftbox
+    assert received_path.read_text() == event.content
 
 
 def test_events_message_to_protocol1_ds_carries_content_files(pair):
     ds_manager, do_manager = pair
 
-    message = _send_one_event(ds_manager, do_manager)
+    event = _send_one_event(ds_manager, do_manager)
     file_names = _raw_outbox_file_names(ds_manager, do_manager.email)
     ds_manager.sync()
 
-    [event] = message.events
     assert file_names == [[MESSAGE_JSON_NAME, content_member_name(event.id)]]
-    received_path = ds_manager.syftbox_folder / do_manager.email / "test0.job"
-    assert received_path.read_text() == "Hello, world!"
+    received_path = ds_manager.syftbox_folder / event.path_in_syftbox
+    assert received_path.read_text() == event.content
