@@ -68,7 +68,8 @@ and uploaded from it in chunks. When the DS requires encryption, it encrypts tha
 key into a second temporary file, one segment at a time, and decrypts a download the same way, so
 no archive is in memory as a whole. When a sync pass reads an outbox, the DS downloads each message to
 a file in `<syftbox>/.cache/watcher_messages/<do_email>/`, reads one message at a time into memory,
-and deletes the folder at the end of the pass.
+and deletes the folder at the end of the pass. It writes the content of each change in the message
+straight to the `content/` folder of the DO's local copy, and its events hold none of it.
 
 ## Events and messages
 
@@ -78,16 +79,21 @@ Each event contains:
 - `id`: UUID for the change
 - `path_in_datasite`: file path relative to the datasite
 - `datasite_email`: the datasite the file belongs to
-- `content`: file content (text or binary, base64-encoded for transport)
+- `content`: file content, text or binary
 - `old_hash`/`new_hash`: for change detection and conflict resolution. `new_hash` is None for a
   deletion.
 - `is_deleted`: flag for deletion events
 - `submitted_timestamp`/`timestamp`: when the change was submitted, and when the event was created
 
-An events message is compressed as a `.tar.gz` file named
-`syfteventsmessagev3_{timestamp}_{uuid}.tar.gz`. A proposal file name starts with `msgv2`. Before
-a message is sent to a peer, it is converted to the protocol version the peer speaks, and encrypted
-when the pair uses encryption.
+An events message is a `.tar.gz` file named `syfteventsmessagev3_{timestamp}_{uuid}.tar.gz`. A
+proposal file name starts with `msgv2`. Before a message is sent to a peer, it is converted to the
+protocol version the peer speaks, and encrypted when the pair uses encryption.
+
+The layout of an events message depends on the syft protocol of the pair. From protocol 1, it holds
+`message.json`, the message without the content of its events, and a `content/<event id>` file for
+each change, the same layout as the local copy of the DS. In protocol 0, it holds one JSON with the
+content of each event inside it, binary content in base64. A client reads both layouts. The DO sends
+the protocol 0 layout to a peer whose protocol it does not know yet.
 
 ## Finding folders and files on Drive
 

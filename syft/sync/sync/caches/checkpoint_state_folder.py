@@ -100,12 +100,12 @@ def write_content_archive(
     each content file of ``content_ids`` in ``folder`` as ``content/<id>``,
     one file at a time."""
     with tarfile.open(fileobj=target, mode="w|gz") as tar:
-        _add_member(tar, json_name, len(json_data), io.BytesIO(json_data))
+        add_archive_member(tar, json_name, len(json_data), io.BytesIO(json_data))
         for content_id in content_ids:
             with folder.open_content(content_id) as content:
-                _add_member(
+                add_archive_member(
                     tar,
-                    f"{CONTENT_FOLDER_NAME}/{content_id}",
+                    content_member_name(content_id),
                     folder.content_size(content_id),
                     content,
                 )
@@ -136,7 +136,15 @@ def read_content_archive(
     return json_files
 
 
-def _add_member(tar: tarfile.TarFile, name: str, size: int, data: BinaryIO) -> None:
+def content_member_name(content_id: UUID) -> str:
+    """The name of the archive member that holds the content file ``content_id``."""
+    return f"{CONTENT_FOLDER_NAME}/{content_id}"
+
+
+def add_archive_member(
+    tar: tarfile.TarFile, name: str, size: int, data: BinaryIO
+) -> None:
+    """Add the ``size`` bytes of ``data`` to ``tar`` as the file ``name``."""
     info = tarfile.TarInfo(name=name)
     info.size = size
     tar.addfile(info, data)

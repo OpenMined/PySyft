@@ -58,6 +58,23 @@ def test_stored_event_reads_content_from_file_not_json(tmp_path):
     assert (tmp_path / DO / "content" / str(event.id)).read_text() == event.content
 
 
+def test_stored_event_lowercases_datasite_email():
+    event = get_mock_event(f"{DO}/a.txt")
+    fields = {**event.model_dump(exclude={"content"}), "datasite_email": DO.upper()}
+
+    stored = StoredFileChangeEvent.model_validate(fields)
+
+    assert stored.datasite_email == DO
+
+
+def test_stored_change_without_hash_refused():
+    event = get_mock_event(f"{DO}/a.txt")
+    fields = {**event.model_dump(exclude={"content"}), "new_hash": None}
+
+    with pytest.raises(ValueError, match="has no hash"):
+        StoredFileChangeEvent.model_validate(fields)
+
+
 def test_rolling_state_archive_round_trip_keeps_content(tmp_path):
     event = get_mock_event(f"{DO}/a.txt")
     saved_folder = _folder(tmp_path / "saved")

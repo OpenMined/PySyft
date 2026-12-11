@@ -60,6 +60,7 @@ from syft.sync.connections.types import MessageKind, RawMessage, SendStatus
 from syft.sync.version.peer_info import PeerInfo
 from syft.sync.version.version_info import VersionInfo
 from tests.unit.test_sync_manager import _store_knowing
+from tests.unit.utils import memory_checkpoint_state_folder
 
 DO = "do@example.com"
 DS = "ds@example.com"
@@ -900,7 +901,7 @@ def test_the_router_reads_the_outbox_through_p2p():
     router, p2p = _router_with_mock_p2p()
     p2p.receive.return_value = []
     received = router.watcher_receive_events_messages(
-        DO, after="m", already_received={"m"}
+        DO, memory_checkpoint_state_folder(DO), after="m", already_received={"m"}
     )
     assert list(received) == []
     p2p.receive.assert_called_once_with(
@@ -927,11 +928,15 @@ def test_router_reads_unreadable_events_message_as_none():
     p2p.receive.return_value = [unreadable, readable]
 
     with pytest.warns(UserWarning, match="Skipped unreadable outbox message bad"):
-        pairs = list(router.watcher_receive_events_messages(DS))
+        pairs = list(
+            router.watcher_receive_events_messages(
+                DS, memory_checkpoint_state_folder(DS)
+            )
+        )
 
-    assert [(raw.msg_id, message) for raw, message in pairs] == [
+    assert [(raw.msg_id, read_events) for raw, read_events in pairs] == [
         ("bad", None),
-        ("good", events),
+        ("good", []),
     ]
 
 
@@ -951,7 +956,11 @@ def test_router_stops_at_events_message_not_readable_yet():
     ]
 
     with pytest.warns(UserWarning, match="Outbox messages of ds@example.com wait"):
-        pairs = list(router.watcher_receive_events_messages(DS))
+        pairs = list(
+            router.watcher_receive_events_messages(
+                DS, memory_checkpoint_state_folder(DS)
+            )
+        )
 
     assert [raw.msg_id for raw, _ in pairs] == ["first"]
 

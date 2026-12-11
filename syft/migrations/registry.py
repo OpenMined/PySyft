@@ -18,7 +18,11 @@ PACKAGE_NAME = "syft"
 PROTOCOL_NAME = "syft"
 
 # Incrementing version of the syft protocol.
-SYFT_CLIENT_PROTOCOL_VERSION = "0"
+SYFT_CLIENT_PROTOCOL_VERSION = "1"
+
+# The first syft protocol whose events messages carry the content of each change
+# as its own file (``FileChangeEventsMessage.as_content_archive()``).
+EVENTS_CONTENT_FILES_PROTOCOL_VERSION = "1"
 
 # Oldest syft protocol this release still reads. "0" refuses no peer.
 # Raise it only when the code drops support for a released protocol, because a

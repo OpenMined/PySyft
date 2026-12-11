@@ -25,8 +25,6 @@ from syft.sync.connections.connection_router import ConnectionRouter
 from syft.sync.connections.exceptions import ConnectionUnavailableError
 from syft.sync.connections.protocols import OUTBOX_LOOKBACK_SECONDS
 from syft.sync.events.file_change_event import (
-    FileChangeEvent,
-    FileChangeEventsMessage,
     FileChangeEventsMessageFileName,
     StoredFileChangeEvent,
 )
@@ -68,7 +66,7 @@ def _read_archive_file(
         return state_class.read_archive(archive, folder)
 
 
-def _is_within_peer_datasite(event: FileChangeEvent, peer_email: str) -> bool:
+def _is_within_peer_datasite(event: StoredFileChangeEvent, peer_email: str) -> bool:
     """Whether ``event`` targets a file under ``<syftbox>/<peer_email>/``.
 
     Both emails are lowercase from the moment they are parsed, so they compare
@@ -88,8 +86,8 @@ def _sent_at(msg_id: str) -> float:
 
 
 def _events_within_peer_datasite(
-    events: List[FileChangeEvent], peer_email: str
-) -> List[FileChangeEvent]:
+    events: List[StoredFileChangeEvent], peer_email: str
+) -> List[StoredFileChangeEvent]:
     """The events of ``events`` that target ``peer_email``'s datasite; log the rest."""
     accepted = []
     for event in events:
@@ -282,21 +280,23 @@ class DataSiteWatcherCache(BaseModel):
         it marks the messages processed.
 
         The messages are read and applied one at a time, so one is in memory
-        at a time when they download to files."""
+        at a time when they download to files. The content of their changes
+        goes straight to the checkpoint state folder of ``peer_email``."""
         received_msg_ids = self._rolling_state_local(peer_email).received_msg_ids
         received = []
         event_count = 0
         with self._message_download_folder(peer_email) as download_folder:
             messages = self.connection_router.watcher_receive_events_messages(
                 peer_email,
+                self._local_checkpoint_state_folder(peer_email),
                 after=max(received_msg_ids, key=_sent_at, default=None),
                 already_received=set(received_msg_ids),
                 download_folder=download_folder,
             )
-            for raw, event_message in messages:
-                if event_message is not None:
-                    self.apply_event_message(event_message, peer_email)
-                    event_count += len(event_message.events)
+            for raw, events in messages:
+                if events is not None:
+                    self.apply_events(events, peer_email)
+                    event_count += len(events)
                 self._record_received(peer_email, raw.msg_id)
                 received.append(raw)
         if received and self.persist_watcher_state:
@@ -341,10 +341,12 @@ class DataSiteWatcherCache(BaseModel):
             key=_sent_at,
         )
 
-    def apply_event_message(
-        self, event_message: FileChangeEventsMessage, peer_email: str
+    def apply_events(
+        self, events: List[StoredFileChangeEvent], peer_email: str
     ) -> None:
-        """Apply the events ``peer_email`` published in its outbox.
+        """Apply the ``events`` of a message that ``peer_email`` published in
+        its outbox. Their content is in the checkpoint state folder of
+        ``peer_email``.
 
         Every event names its own target (``datasite_email`` and
         ``path_in_datasite``), and both fields come from the peer. A peer may
@@ -352,26 +354,23 @@ class DataSiteWatcherCache(BaseModel):
         ``<syftbox>/<peer_email>/``, so an event aimed anywhere else is dropped
         before it reaches the local file connection.
 
-        The checkpoint state of ``peer_email`` holds only the accepted events,
-        so a restore never writes a dropped event. A cache that saves its state
-        stores the content of each accepted event in the local copy first, and
-        applies it from there; the rolling state holds the event without it.
+        The rolling state of ``peer_email`` holds only the accepted events, so
+        a restore never writes a dropped event. The next start deletes the
+        content of a dropped event. A cache that saves no state keeps no
+        content: it deletes the content of every event at the end.
         """
         # Trusted: this DS owns the outbox folder and only peer_email can write to it.
-        accepted = _events_within_peer_datasite(event_message.events, peer_email)
+        accepted = _events_within_peer_datasite(events, peer_email)
         for event in accepted:
             if self._write_denied(event):
                 continue
+            self._apply_event(event)
             if self.persist_watcher_state:
-                stored_event = StoredFileChangeEvent.from_event(
-                    event, self._local_checkpoint_state_folder(peer_email)
-                )
-                self._apply_event(stored_event)
-                self._rolling_state_local(peer_email).add_event(stored_event)
-            else:
-                self._apply_event(event)
+                self._rolling_state_local(peer_email).add_event(event)
+        if not self.persist_watcher_state:
+            self._local_checkpoint_state_folder(peer_email).delete_content_except(())
 
-    def _write_denied(self, event: FileChangeEvent) -> bool:
+    def _write_denied(self, event: StoredFileChangeEvent) -> bool:
         """Whether ``event`` changes or deletes a file that this cache already
         has in an immutable collection, with ``freeze_private_datasets`` on.
 
@@ -398,9 +397,9 @@ class DataSiteWatcherCache(BaseModel):
             )
         return denied
 
-    def _apply_event(self, event: FileChangeEvent | StoredFileChangeEvent) -> None:
+    def _apply_event(self, event: StoredFileChangeEvent) -> None:
         """Write or delete the file of ``event``. Its content is copied in
-        chunks, so a stored event's content is never in memory as a whole."""
+        chunks, so it is never in memory as a whole."""
         path = str(event.path_in_syftbox)
         # Normalize path to Path object for consistency in file_hashes dict
         path_key = Path(event.path_in_syftbox)
