@@ -305,8 +305,8 @@ def test_skipping_one_job_spares_its_same_named_sibling(tmp_path: Path):
     assert final[DS2_EMAIL] == "done", "its same-named sibling must still run"
 
 
-def test_run_job_runs_only_that_job(tmp_path: Path):
-    """run_job runs the named job; another approved job stays approved."""
+def test_run_job_by_name_runs_only_that_job(tmp_path: Path):
+    """run_job_by_name runs the named job; another approved job stays approved."""
     syftbox = tmp_path / "SyftBox"
     syftbox.mkdir()
     code_file = tmp_path / "main.py"
@@ -325,7 +325,7 @@ def test_run_job_runs_only_that_job(tmp_path: Path):
     do_client.jobs["run.job"].approve()
     do_client.jobs["wait.job"].approve()
 
-    do_runner.run_job("run.job", DS_EMAIL, stream_output=False, timeout=60)
+    do_runner.run_job_by_name("run.job", DS_EMAIL, stream_output=False, timeout=60)
 
     final = {job.name: job.status for job in do_client.jobs}
     assert final == {
@@ -334,7 +334,7 @@ def test_run_job_runs_only_that_job(tmp_path: Path):
         "pending.job": "pending",
     }
     with pytest.raises(ValueError, match="is pending, not approved"):
-        do_runner.run_job("pending.job", DS_EMAIL)
+        do_runner.run_job_by_name("pending.job", DS_EMAIL)
 
 
 def test_runner_ignores_approved_jobs_on_another_datasite(tmp_path: Path):

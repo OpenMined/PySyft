@@ -925,7 +925,7 @@ class SyftJobRunner:
             ):
                 # Another data owner process already owns this job.
                 continue
-            self._run_full_job_lifecycle(
+            self.run_job(
                 ref,
                 stream_output,
                 timeout,
@@ -957,7 +957,7 @@ class SyftJobRunner:
         )
         return self.manager.create_assignment(ref, assignment)
 
-    def run_job(
+    def run_job_by_name(
         self,
         job_name: str,
         ds_email: str,
@@ -968,10 +968,10 @@ class SyftJobRunner:
         approved_peers: list[str] | None = None,
         share_requested_files: bool = False,
     ) -> None:
-        """Run one approved job, and share what its state approves.
+        """Run one approved job, found by name; raises if it is not approved.
 
-        Takes the same options as ``process_approved_jobs``. Raises if the job
-        is not approved.
+        Resolves the job's ref from its name and submitter, then runs it with
+        run_job(). Takes the same options as ``process_approved_jobs``.
         """
         ref = self._find_jobref_from_name(job_name, ds_email)
         status = self._get_job_state(ref).status
@@ -979,7 +979,7 @@ class SyftJobRunner:
             raise ValueError(
                 f"Job '{job_name}' from {ds_email} is {status.value}, not approved"
             )
-        self._run_full_job_lifecycle(
+        self.run_job(
             ref,
             stream_output,
             timeout,
@@ -989,18 +989,22 @@ class SyftJobRunner:
             share_requested_files,
         )
 
-    def _run_full_job_lifecycle(
+    def run_job(
         self,
         ref: JobRef,
-        stream_output: bool,
-        timeout: int | None,
-        share_logs_with_submitter: bool,
-        share_outputs_with_submitter: bool,
-        approved_peers: list[str] | None,
-        share_requested_files: bool,
-    ) -> None:
-        """Add the share flags to the approved read permissions, execute the
-        job, then share what its state approves if it ran."""
+        stream_output: bool = True,
+        timeout: int | None = None,
+        share_logs_with_submitter: bool = False,
+        share_outputs_with_submitter: bool = False,
+        approved_peers: list[str] | None = None,
+        share_requested_files: bool = False,
+    ) -> bool:
+        """Run one approved job's full lifecycle; True when it ran.
+
+        Adds the share flags to the approved read permissions, executes the
+        job, then shares what its state approves if it ran. Both the in-line
+        loop in process_approved_jobs and a JobWorker call this.
+        """
         print(f"\n{'=' * 50}")
         run_permissions = self._run_flag_permissions(
             ref,
@@ -1014,6 +1018,7 @@ class SyftJobRunner:
         if ran and not self._is_failed_api_call(ref):
             self._share_job_results(ref)
         print(f"{'=' * 50}")
+        return ran
 
     def _is_failed_api_call(self, ref: JobRef) -> bool:
         """An api call that failed shares nothing: its output policy never ran."""
