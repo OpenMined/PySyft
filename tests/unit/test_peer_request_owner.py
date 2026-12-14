@@ -100,13 +100,13 @@ def test_folder_with_no_owner_gives_no_request():
     assert CLAIMED not in request_emails(do_manager)
 
 
-def test_request_listed_when_name_case_differs_from_owner():
+def test_request_listed_lowercase_when_owner_case_differs():
     do_manager = make_do()
     share_request_folder(do_manager, owner_email=CLAIMED, claimed_email=CLAIMED.upper())
 
     do_manager.load_peers()
 
-    assert request_emails(do_manager) == [CLAIMED.upper()]
+    assert request_emails(do_manager) == [CLAIMED.lower()]
 
 
 @pytest.mark.parametrize(
@@ -137,7 +137,7 @@ def test_from_name_rejects_bad_datasite_email():
 @pytest.mark.parametrize(
     "peer_email", ["Alice.Smith+syft@sub.partner.co.uk", "a_b-c@x.io"]
 )
-def test_from_name_accepts_email(peer_email):
+def test_from_name_accepts_email_in_lowercase(peer_email):
     assert GdriveP2PFolder.from_name(p2p_name(DO_EMAIL, peer_email)).peer_email == (
-        peer_email
+        peer_email.lower()
     )

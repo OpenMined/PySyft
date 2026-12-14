@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "timestamp": 1795219400.0,
+  "email": "owner@example.org",
+  "base_checkpoint_timestamp": 1795219300.0,
+  "last_event_timestamp": 1795219203.5,
+  "events": [
+    {
+      "id": "00000000-0000-0000-0000-000000000003",
+      "path_in_datasite": "public/syft_datasets/census/logo.png",
+      "datasite_email": "owner@example.org",
+      "content": "iVBORw0KGgoAAAANSUhEUg==",
+      "old_hash": null,
+      "new_hash": "02a3e298f1533f62558c58e4c70edcab9af5a50d62d925fd5390942020fb0fb8",
+      "is_deleted": false,
+      "submitted_timestamp": 1795219203.0,
+      "timestamp": 1795219203.5,
+      "content_type": "binary"
+    }
+  ]
+}

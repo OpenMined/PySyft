@@ -336,8 +336,8 @@ class SyftRDSClient(BaseModel):
     def load_peers(self, *args: Any, **kwargs: Any) -> Any:
         return self.sync_engine.load_peers(*args, **kwargs)
 
-    def validate_peer(self, *args: Any, **kwargs: Any) -> Any:
-        return self.sync_engine.validate_peer(*args, **kwargs)
+    def validate_peer_ready(self, *args: Any, **kwargs: Any) -> Any:
+        return self.sync_engine.validate_peer_ready(*args, **kwargs)
 
     def delete_syftbox(self, *args: Any, **kwargs: Any) -> Any:
         return self.sync_engine.delete_syftbox(*args, **kwargs)
@@ -596,7 +596,7 @@ class SyftRDSClient(BaseModel):
         timeout: float = DEFAULT_WAIT_TIMEOUT,
         poll_interval: float = DEFAULT_POLL_INTERVAL,
     ) -> Peer:
-        """Wait until ``peer_email`` is a live connection, as ``validate_peer`` checks.
+        """Wait until ``peer_email`` is a live connection, as ``validate_peer_ready`` checks.
 
         Raises:
             TimeoutError: the peer did not approve within ``timeout`` seconds.

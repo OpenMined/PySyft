@@ -17,13 +17,13 @@ from syft.sync.utils.print_utils import (
     print_client_connected,
     print_client_connecting,
 )
-from syft.sync.utils.syftbox_utils import check_env, get_email_colab
+from syft.sync.utils.syftbox_utils import check_env, get_email_colab, lowercase_email
 
 
 def _verify_token_matches_email(client: SyftboxManager) -> None:
     """Raise if the email login was called with doesn't match the token's account."""
     actual = client._connection_router.get_authenticated_email()
-    if actual.lower() != client.email.lower():
+    if lowercase_email(actual) != client.email:
         raise ValueError(
             f"Token/email mismatch: login was called with email={client.email!r} "
             f"but the provided token authenticates as {actual!r}. "
@@ -98,7 +98,7 @@ def _resolve_login_params(
     else:
         raise ValueError(f"Environment {env} not supported")
 
-    return email, token_path
+    return lowercase_email(email), token_path
 
 
 @dataclass(frozen=True)
@@ -130,7 +130,7 @@ def _resolve_login_target(
     if token_path is not None:
         raise ValueError(f"A WebRTC login takes no token_path, got {token_path!r}")
     webrtc_config = _webrtc_config_from_settings() if webrtc is True else webrtc
-    return LoginTarget(email, None, False, webrtc_config)
+    return LoginTarget(lowercase_email(email), None, False, webrtc_config)
 
 
 def _webrtc_config_from_settings() -> WebRTCConfig:

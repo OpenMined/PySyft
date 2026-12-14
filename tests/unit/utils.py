@@ -87,7 +87,11 @@ def get_mock_events_messages(
     ]
 
 
-def mock_message(path: str = "email@email.com/test.job") -> ProposedFileChangesMessage:
+def mock_message(
+    path: str = "email@email.com/test.job", datasite_email: str | None = None
+) -> ProposedFileChangesMessage:
+    """A proposal of ``path`` from the email ``path`` starts with, to
+    ``datasite_email``: by default that same email."""
     email = path.split("/")[0]
     return ProposedFileChangesMessage(
         sender_email=email,
@@ -96,16 +100,20 @@ def mock_message(path: str = "email@email.com/test.job") -> ProposedFileChangesM
                 old_hash=None,
                 path_in_datasite=path,
                 content="Hello, world!",
-                datasite_email=email,
+                datasite_email=datasite_email or email,
             ),
         ],
     )
 
 
 def get_mock_proposed_events_messages(
-    n_events: int = 2, email: str = "email@email.com"
+    n_events: int = 2,
+    email: str = "email@email.com",
+    datasite_email: str | None = None,
 ) -> List[ProposedFileChangesMessage]:
-    return [mock_message(f"{email}/test{i}.job") for i in range(n_events)]
+    return [
+        mock_message(f"{email}/test{i}.job", datasite_email) for i in range(n_events)
+    ]
 
 
 def create_tmp_dataset_files():

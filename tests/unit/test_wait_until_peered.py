@@ -1,10 +1,9 @@
 import pytest
 
 import syft.sync.syftbox_manager as syftbox_manager_module
-from syft.sync.connections.drive import mock_drive_service
 from syft.sync.peers.peer import PeerSetupError
 from syft.sync.syftbox_manager import SyftboxManager
-from tests.unit.test_validate_peer import _pair, _start_both_then_request
+from tests.unit.test_validate_peer_ready import _pair, _start_both_then_request
 
 
 def _no_sleep(_seconds):
@@ -40,33 +39,6 @@ def test_wait_until_peered_fails_at_once_when_waiting_cannot_help(monkeypatch):
         do_manager.wait_until_peered(ds_manager.email, timeout=60)
 
 
-def _count_drive_requests(monkeypatch) -> list[int]:
-    """Count mock Drive requests; the returned one-item list holds the count."""
-    count = [0]
-    for request_class in (
-        mock_drive_service.MockListRequest,
-        mock_drive_service.MockGetRequest,
-    ):
-        original = request_class.execute
-
-        def counted(self, *args, _original=original, **kwargs):
-            count[0] += 1
-            return _original(self, *args, **kwargs)
-
-        monkeypatch.setattr(request_class, "execute", counted)
-    # Downloads go through get_media(), not execute().
-    original_get_media = mock_drive_service.MockFilesResource.get_media
-
-    def counted_get_media(self, *args, **kwargs):
-        count[0] += 1
-        return original_get_media(self, *args, **kwargs)
-
-    monkeypatch.setattr(
-        mock_drive_service.MockFilesResource, "get_media", counted_get_media
-    )
-    return count
-
-
 def _count_load_peers(monkeypatch) -> list[int]:
     count = [0]
     original = SyftboxManager.load_peers
@@ -79,27 +51,21 @@ def _count_load_peers(monkeypatch) -> list[int]:
     return count
 
 
-def test_wait_until_peered_polls_with_one_drive_request(monkeypatch):
+def test_wait_until_peered_reloads_peers_each_poll(monkeypatch, capsys):
     ds_manager, do_manager = _pair(add_peers=False)
     ds_manager.add_peer(do_manager.email)
-    drive_requests = _count_drive_requests(monkeypatch)
     loads = _count_load_peers(monkeypatch)
     clock = [0.0]
-    per_poll = []
 
-    def record_poll(seconds):
+    def advance_clock(seconds):
         clock[0] += seconds
-        per_poll.append(drive_requests[0])
-        drive_requests[0] = 0
 
-    monkeypatch.setattr(syftbox_manager_module.time, "sleep", record_poll)
+    monkeypatch.setattr(syftbox_manager_module.time, "sleep", advance_clock)
     monkeypatch.setattr(syftbox_manager_module.time, "monotonic", lambda: clock[0])
 
     with pytest.raises(TimeoutError, match="not approved"):
         ds_manager.wait_until_peered(do_manager.email, timeout=4, poll_interval=1)
-    # Four polls in four seconds. Before the first sleep: the initial full
-    # load. After it: one Drive request per poll, and no other load.
-    assert len(per_poll) == 4
-    assert per_poll[1:] == [1, 1, 1]
-    assert drive_requests[0] == 1
-    assert loads[0] == 1
+    # A load at the start and after each of the four polls; the reason stays
+    # the same, so it is printed once.
+    assert loads[0] == 5
+    assert capsys.readouterr().out.count("Waiting for") == 1

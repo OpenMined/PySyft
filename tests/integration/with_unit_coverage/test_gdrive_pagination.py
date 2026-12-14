@@ -11,6 +11,7 @@ from tests.integration.utils import (
 from syft.sync.events.file_change_event import FileChangeEventsMessageFileName
 from syft.sync.syftbox_manager import SyftboxManager
 from tests.integration.with_unit_coverage.utils import is_mock_mode
+from tests.unit.utils import grant_job_inbox_access
 
 
 @pytest.mark.skipif(is_mock_mode(), reason="Pagination test requires real GDrive")
@@ -26,6 +27,7 @@ def test_pagination_and_early_termination():
         do_token_path=token_path_do,
         ds_token_path=token_path_ds,
     )
+    grant_job_inbox_access(manager_do, EMAIL_DS)
 
     # Send 2 initial file changes
     for i in range(2):

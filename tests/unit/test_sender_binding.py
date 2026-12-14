@@ -16,9 +16,14 @@ from syft.sync.connections.drive.drive_connections import drive_cached_client_of
 
 
 def send_spoofed_message(
-    ds_manager: SyftboxManager, do_email: str, claimed_email: str, path: str
+    ds_manager: SyftboxManager,
+    do_email: str,
+    claimed_email: str,
+    path: str,
+    datasite_email: str | None = None,
 ) -> None:
-    """Put a message in the DO's inbox that claims another sender."""
+    """Put a message in the DO's inbox that claims ``claimed_email`` as sender,
+    with a change to ``datasite_email``: by default the DO's datasite."""
     message = ProposedFileChangesMessage(
         sender_email=claimed_email,
         proposed_file_changes=[
@@ -26,7 +31,7 @@ def send_spoofed_message(
                 old_hash=None,
                 path_in_datasite=path,
                 content="written by the DS",
-                datasite_email=do_email,
+                datasite_email=datasite_email or do_email,
             )
         ],
     )
@@ -92,10 +97,11 @@ def test_spoofed_sender_does_not_name_an_archive_folder():
 
 
 def test_sender_email_case_does_not_refuse_an_honest_message():
-    """The two emails are compared without case, as email addresses are.
+    """The sender email is lowercased when the message is parsed, so an
+    uppercase copy of the DS's own email still matches its inbox.
 
-    An exact compare refuses the message, and the DS loses the write it has a
-    grant for.
+    Without that, the DO refuses the message, and the DS loses the write it has
+    a grant for.
     """
     ds_manager, do_manager = SyftboxManager.pair_with_mock_drive_service_connection()
     ds_email = ds_manager.email
@@ -108,3 +114,24 @@ def test_sender_email_case_does_not_refuse_an_honest_message():
     sync_do(do_manager)
 
     assert path in written_paths(do_manager)
+
+
+def test_change_to_other_datasite_dropped():
+    """A DS may only propose changes to the datasite whose inbox it writes to.
+
+    The DS holds a write grant on the whole datasite, so only the datasite check
+    stops this change.
+    """
+    ds_manager, do_manager = SyftboxManager.pair_with_mock_drive_service_connection()
+    ds_email = ds_manager.email
+    do_email = do_manager.email
+    path = "other_datasite.txt"
+
+    do_manager.datasite_owner_syncer.perm_context.open(".").grant_write_access(ds_email)
+
+    send_spoofed_message(
+        ds_manager, do_email, ds_email, path, datasite_email="victim@openmined.org"
+    )
+    sync_do(do_manager)
+
+    assert path not in written_paths(do_manager)

@@ -18,13 +18,18 @@ PEERS_META_KEY = "_meta"
 SYFT_PEERS_VERSION = 1
 
 
+def is_message_file_name(name: str) -> bool:
+    """Whether ``name`` is the name of an events or a proposals message file."""
+    return name.startswith((EVENTS_MESSAGE_PREFIX, PROPOSALS_MESSAGE_PREFIX))
+
+
 def timestamp_from_message_name(name: str) -> float | None:
     """The send time a message file carries in its name, or None.
 
     Both message formats put the time second: ``syfteventsmessagev3_<ts>_<id>``
     for events and ``msgv2_<ts>_<id>`` for proposals.
     """
-    if not name.startswith((EVENTS_MESSAGE_PREFIX, PROPOSALS_MESSAGE_PREFIX)):
+    if not is_message_file_name(name):
         return None
     parts = name.split("_")
     if len(parts) < 2:

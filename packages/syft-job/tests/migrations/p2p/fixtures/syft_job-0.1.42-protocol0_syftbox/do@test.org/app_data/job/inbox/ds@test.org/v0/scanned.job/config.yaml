@@ -1,0 +1,20 @@
+canonical_name: JobSubmissionMetadata
+code_path: /tmp/main.py
+datasets: null
+dependencies:
+  - syft
+  - pandas
+entrypoint: main.py
+files:
+  - main.py
+headers:
+  requested_read_permissions:
+    outputs:
+      - ds@test.org
+  submission_hash: e671007cd6652e6e87f53645ce5feaeeedaf937395f1f61e88616093adcd0808
+is_folder_submission: false
+job_type: local
+name: scanned.job
+submitted_at: '2026-12-08T10:54:42.458137Z'
+type: python
+version: '0'

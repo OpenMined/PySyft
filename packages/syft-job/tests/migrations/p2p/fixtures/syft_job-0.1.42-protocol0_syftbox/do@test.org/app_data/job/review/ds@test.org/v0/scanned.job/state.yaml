@@ -1,0 +1,16 @@
+approval_method: null
+approved_at: null
+approved_by: null
+approved_read_permissions: {}
+canonical_name: JobState
+completed_at: null
+received_at: '2026-12-08T10:54:42.471277Z'
+rejected_at: null
+rejected_by: null
+requested_read_permissions:
+  outputs:
+  - ds@test.org
+return_code: null
+review_reason: null
+status: pending
+version: '0'

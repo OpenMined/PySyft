@@ -77,13 +77,13 @@ def test_new_peer_info_reaches_accepted_peer(tmp_path):
     assert ds.read_peer_info(DO) == new_info
 
 
-def test_incoming_requests_skip_decided_peers(tmp_path):
+def test_incoming_peer_requests_skip_decided_peers(tmp_path):
     do = database_peering(DO, tmp_path / "do")
     database_peering(DS, tmp_path / "ds").open_channels(DO)
-    assert do.incoming_requests() == [DS]
+    assert do.incoming_peer_requests() == [DS]
 
     do.update_peer_registry(DS, PeerState.REJECTED.value)
-    assert do.incoming_requests() == []
+    assert do.incoming_peer_requests() == []
 
 
 def test_unreachable_database_raises_connection_unavailable(tmp_path):
@@ -95,7 +95,7 @@ def test_unreachable_database_raises_connection_unavailable(tmp_path):
     peering = DatabasePeeringConnection(DatabasePeeringConfig(DO, tmp_path), database)
 
     with pytest.raises(ConnectionUnavailableError):
-        peering.incoming_requests()
+        peering.incoming_peer_requests()
 
 
 def test_incoming_request_keeps_peer_list_spelling(tmp_path):
@@ -104,7 +104,7 @@ def test_incoming_request_keeps_peer_list_spelling(tmp_path):
 
     database_peering(DO, tmp_path / "do").open_channels(DS)
 
-    assert ds.incoming_requests() == [DO.upper()]
+    assert ds.incoming_peer_requests() == [DO.upper()]
 
 
 def test_unreadable_peer_info_raises_unreadable_error(tmp_path):

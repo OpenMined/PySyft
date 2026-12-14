@@ -10,11 +10,16 @@ Every path in this document is relative to the root of the repository.
 
 Three packages hold versioned objects. Each package has its own registry.
 
-| Package        | Registry           | Import from                |
-| -------------- | ------------------ | -------------------------- |
-| `syft`         | `client_registry`  | `syft.migrations.registry` |
-| `syft-job`     | `job_registry`     | `syft_job.migrations`      |
-| `syft-dataset` | `dataset_registry` | `syft_datasets.migrations` |
+| Package        | Registry             | Import from                |
+| -------------- | -------------------- | -------------------------- |
+| `syft`         | `client_registry`    | `syft.migrations.registry` |
+| `syft`         | `own_state_registry` | `syft.migrations.registry` |
+| `syft-job`     | `job_registry`       | `syft_job.migrations`      |
+| `syft-dataset` | `dataset_registry`   | `syft_datasets.migrations` |
+
+`own_state_registry` holds state that only the client that saved it reads back, such as a checkpoint
+or a rolling state. No peer reads it, so peers are not told about it, and its objects need upgrade
+migrations only, no downgrades. Load one with `load_own_state()`.
 
 An object version is an incrementing integer held as a string: `"0"`, `"1"`, `"2"`. It is not a semver. It has no relation to the package version.
 
@@ -64,7 +69,7 @@ The `syft` package keeps `VersionInfo` in one file, `syft/sync/version/version_i
 1. **Add the class.** Subclass the previous version, then pin the new `version` as a field default. The new class inherits the registry of the previous version. Do not pass `registry=` again.
 2. **Register a migration in both directions.** Use `@registry.migration(canonical_name, from_version, to_version)`.
 3. **Set the current-version alias to the new class.** Callers then always hold the latest version.
-4. **Add a test fixture for the new version.** `syft-job` and `syft-dataset` need `packages/<package>/tests/migrations/unit/fixtures/<CanonicalName>/v<n>.yaml`.
+4. **Add a test fixture for the new version.** `syft-job` and `syft-dataset` need `packages/<package>/tests/migrations/unit/fixtures/<CanonicalName>/v<n>.yaml`. An object in `own_state_registry` gets `tests/migrations/unit/fixtures/<CanonicalName>/v<n>.json` from `just post-release`, once a release saved the new version. When the new version needs other fields, update its example in `scripts/generate_own_state_fixtures.py`.
 5. **Check the protocol version constant.** The section below gives the rule.
 6. **Run the test suite of the package that holds the object.** Then run the other three suites.
 
@@ -132,7 +137,7 @@ Two checks find a mistake:
 - `protocol_bump_missing()` — the protocol changed after the newest released protocol, but the constant is the same.
 - `protocol_changed_without_bump()` — the protocol changed against the released artifact for the current constant.
 
-Before 1.0.0 neither check can fail: no protocol is released, so there is no artifact to compare against ("Release artifacts" in `docs/release.md`). From 1.0.0 on, each package's export script runs both checks before the release, and stops the release on a mistake.
+Each package runs both checks in `test_history_artifacts.py`, so a mistake fails the tests before the release. The export script that `just post-release` runs after the release refuses on a mistake too.
 
 Both checks compare object versions only. A change to the layout that adds no object version is invisible to both checks. Therefore bump the constant by hand for a path change or a folder rename.
 
@@ -145,8 +150,11 @@ Each package runs the same checks against its own registry.
 - `test_objects_registered.py` — every versioned object of the package is in the registry of that package. This check finds a class that is in the registry of a different package.
 - `test_upgrade_paths.py` — every registered version reaches the latest version and every lower version. A migration edge that is absent fails here, and not in production.
 - `test_history_artifacts.py` — no released object version drifted from its frozen schema.
+- `test_post_release_ran.py` — `just post-release` froze the artifacts and fixtures of the newest release.
 
 `syft-job` and `syft-dataset` also run `test_migrations.py`. It loads the fixture of every registered version and upgrades it to the latest version. It also downgrades the latest version to every registered version. A new version with no fixture fails this test.
+
+`syft` runs `test_own_state_fixtures.py` for `own_state_registry`. It reads the fixture of every version that a release saved with the class of that version, and fails when that class changed in any way, also by a field added with a default. A version that no release saved yet has no fixture, and may still change. It also upgrades each fixture to the latest version.
 
 ```bash
 just test-unit-migration      # syft-migration
@@ -161,7 +169,7 @@ just test-unit-datasets       # syft-dataset
 - [ ] A migration exists in both directions.
 - [ ] The upgrade migration sets every new field, and the downgrade migration removes it.
 - [ ] The current-version alias refers to the new class.
-- [ ] A fixture exists for the new version, for `syft-job` and `syft-dataset`.
+- [ ] A fixture exists for the new version, for `syft-job` and `syft-dataset`. For `own_state_registry`, `scripts/generate_own_state_fixtures.py` builds an example of it.
 - [ ] The protocol version constant is above the newest released protocol.
 - [ ] No released class changed. A class docstring and a field `description` are part of the schema.
 - [ ] All four test suites pass.

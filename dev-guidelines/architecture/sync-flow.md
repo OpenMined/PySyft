@@ -46,8 +46,27 @@ checkpoint once 50 or more events have built up.
 
 `DatasiteWatcherSyncer.sync_down()` reads each DO's outbox, starting after the last message it
 received, plus any message that landed late. It applies only events under that DO's own folder,
-`<syftbox>/<do_email>/`, and drops the rest. Then it downloads the shared collections, such as
-datasets, in parallel.
+`<syftbox>/<do_email>/`, and drops the rest. After it applies the messages, and saves its state
+when it saves one, it archives them, as the DO does with its inbox. The DS keeps its own state,
+so the outbox holds only the messages it has not read yet. Then it downloads the shared
+collections, such as datasets, in parallel.
+
+The checkpoint state of each DO is a checkpoint and a rolling state. The DS saves both on its
+Drive and in a local copy, `<syftbox>/.cache/watcher_checkpoint_state/<do_email>/`, unless
+`persist_watcher_state` is off. When it starts, it restores them from Drive, which keeps them
+through a Colab runtime reset, and makes the local copy match. It uses the local copy when Drive
+has no checkpoint state for that DO, or cannot be reached. When Drive cannot be reached and a DO
+has no local copy that can be read, the start raises: a DO started with no checkpoint state would
+overwrite its checkpoint state on Drive at the next save.
+
+The DS keeps the content of the files on disk, not in memory. The local copy of a DO holds
+`checkpoint.json` and `rolling_state.json`, which hold no file content, and a `content/` folder with
+one file per content, named by an id. In memory, a `StoredCheckpointFile` or a `StoredFileChangeEvent`
+holds only that id, and reads its file when the content is used. On Drive, the checkpoint and the
+rolling state are each a `.tar.gz` of the JSON and its content files, written to a temporary file
+and uploaded from it in chunks. When a sync pass reads an outbox, the DS downloads each message to
+a file in `<syftbox>/.cache/watcher_messages/<do_email>/`, reads one message at a time into memory,
+and deletes the folder at the end of the pass.
 
 ## Events and messages
 
@@ -67,3 +86,12 @@ An events message is compressed as a `.tar.gz` file named
 `syfteventsmessagev3_{timestamp}_{uuid}.tar.gz`. A proposal file name starts with `msgv2`. Before
 a message is sent to a peer, it is converted to the protocol version the peer speaks, and encrypted
 when the pair uses encryption.
+
+## Finding folders and files on Drive
+
+Every Drive connection looks a folder or file up through `DriveCachedClient`, which keeps the
+metadata of what it found, created or saw in Drive's changes feed in one `DriveCache`. A lookup by
+name asks the cache first and searches Drive only when the cache has no match. A listing, such as
+the datasets peers shared, always asks Drive. Each `sync()` reads the changes feed into the cache,
+so a file a peer just shared is found within seconds, and a deleted one is dropped. Message files
+stay out of the cache: they are found by listing their folder.

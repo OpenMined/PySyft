@@ -9,7 +9,7 @@ import json
 import logging
 import pickle
 from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from typing import Any, BinaryIO, Callable, Optional
 
 from google.oauth2.credentials import Credentials as GoogleCredentials
 from google_auth_httplib2 import AuthorizedHttp
@@ -23,8 +23,11 @@ from syft.sync.connections.drive.gdrive_retry import (
     next_chunk_with_retries,
 )
 from syft.sync.environments.environment import Environment
+from syft.sync.utils.syftbox_utils import lowercase_email
 
 GOOGLE_FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
+# Bytes per request when a file downloads.
+DOWNLOAD_CHUNK_SIZE = 10 * 1024 * 1024
 # Every file and folder that syft creates carries this property.
 SYFT_FILE_PROPERTY_KEY = "syft"
 SYFT_FILE_PROPERTY_VALUE = "true"
@@ -83,19 +86,24 @@ class GDriveClient:
         return GDriveClient(self.new_service(), self.new_service)
 
     def download_file(self, file_id: str) -> bytes:
-        request = self.drive_service.files().get_media(fileId=file_id)
-
         file_buffer = io.BytesIO()
-        downloader = MediaIoBaseDownload(
-            file_buffer, request, chunksize=1024 * 1024 * 10
-        )
+        self.download_file_to(file_id, file_buffer)
+        return file_buffer.getvalue()
 
+    def download_file_to(self, file_id: str, target: BinaryIO) -> None:
+        """Write the content of ``file_id`` to ``target``, in chunks."""
+        request = self.drive_service.files().get_media(fileId=file_id)
+        downloader = MediaIoBaseDownload(target, request, chunksize=DOWNLOAD_CHUNK_SIZE)
         done = False
         while not done:
             _, done = next_chunk_with_retries(downloader)
 
-        message_data = file_buffer.getvalue()
-        return message_data
+    @staticmethod
+    def create_stream_payload(source: BinaryIO) -> MediaIoBaseUpload:
+        """A payload that uploads all of ``source``, in chunks."""
+        return MediaIoBaseUpload(
+            source, mimetype="application/octet-stream", resumable=True
+        )
 
     def create_file_payload(self, data: Any) -> tuple[MediaIoBaseUpload, str]:
         """Create a file payload for the GDrive"""
@@ -188,7 +196,7 @@ class GDriveClient:
             )
         )
         for p in perms.get("permissions", []):
-            if p.get("emailAddress", "").lower() == email.lower():
+            if lowercase_email(p.get("emailAddress", "")) == email:
                 return True
         return False
 

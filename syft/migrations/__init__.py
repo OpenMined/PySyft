@@ -4,6 +4,8 @@ from .registry import (
     client_migration_service,
     client_registry,
     load_current,
+    load_own_state,
+    own_state_registry,
 )
 
 __all__ = [
@@ -12,4 +14,6 @@ __all__ = [
     "client_migration_service",
     "client_registry",
     "load_current",
+    "load_own_state",
+    "own_state_registry",
 ]

@@ -8,22 +8,25 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, List, Optional, cast
 
-from pydantic import BaseModel, ConfigDict, PrivateAttr
+from pydantic import BaseModel, ConfigDict, PrivateAttr, field_validator
 
+from syft.sync.utils.syftbox_utils import lowercase_email
 from syft.sync.callback_mixin import BaseModelCallbackMixin
+from syft.sync.checkpoints.checkpoint import DEFAULT_CHECKPOINT_EVENT_THRESHOLD
 from syft.sync.connections.config import ConnectionRouterConfig
 from syft.sync.connections.connection_router import ConnectionRouter
 from syft.sync.connections.drive import mock_drive_service
 from syft.sync.connections.drive.drive_cached_client import DriveCachedClient
 from syft.sync.connections.drive.drive_collections import DriveCollectionsConnection
-from syft.sync.connections.drive.drive_connections import (
-    DriveWatcherStoreConnection,
-    drive_cached_client_of,
-)
+from syft.sync.connections.drive.drive_connections import drive_cached_client_of
 from syft.sync.connections.drive.drive_owner_store import DriveOwnerStoreConnection
 from syft.sync.connections.drive.drive_p2p import DriveP2PConnection
 from syft.sync.connections.drive.drive_peering import DrivePeeringConnection
+from syft.sync.connections.drive.drive_watcher_store import (
+    DriveWatcherStoreConnection,
+)
 from syft.sync.connections.drive.grdrive_config import GdriveConnectionConfig
+from syft.sync.connections.noop_watcher_store import NOOPWatcherStoreConnection
 from syft.sync.connections.protocols import Connections
 from syft.sync.connections.webrtc.firebase.auth import (
     FirebaseSession,
@@ -91,7 +94,6 @@ from syft.sync.utils.syftbox_utils import (
 from syft.sync.utils.waiting import (
     DEFAULT_POLL_INTERVAL,
     DEFAULT_WAIT_TIMEOUT,
-    poll_until,
 )
 from syft.sync.version.peer_manager import (
     PeerManager,
@@ -103,6 +105,8 @@ logger = logging.getLogger(__name__)
 
 COLAB_DEFAULT_SYFTBOX_FOLDER = Path("/")
 JUPYTER_DEFAULT_SYFTBOX_FOLDER = Path.home() / "SyftBox"
+# Seconds between polls while a Drive test pair waits for the peering.
+TEST_PAIR_POLL_INTERVAL = 1
 
 # ANSI codes for highlighting important warnings in terminals / notebooks.
 _ANSI_RED = "\033[1;91m"
@@ -175,10 +179,16 @@ def router_config_for_login(
     return ConnectionRouterConfig.one_connection(webrtc)
 
 
+def _peer_email_of(email_or_peer: str | Peer) -> str:
+    """The email of ``email_or_peer``, in lowercase as a typed email may not be."""
+    if isinstance(email_or_peer, Peer):
+        return email_or_peer.email
+    return lowercase_email(email_or_peer)
+
+
 class SyftboxManagerConfig(BaseModel):
     email: str
     syftbox_folder: Path
-    write_files: bool = True
     has_ds_role: bool = False
     has_do_role: bool = False
     use_in_memory_cache: bool = True
@@ -197,6 +207,11 @@ class SyftboxManagerConfig(BaseModel):
 
     datasite_watcher_syncer_config: DatasiteWatcherSyncerConfig
 
+    @field_validator("email")
+    @classmethod
+    def _lowercase_email(cls, email: str) -> str:
+        return lowercase_email(email)
+
     @classmethod
     def for_colab(
         cls,
@@ -205,6 +220,8 @@ class SyftboxManagerConfig(BaseModel):
         has_do_role: bool = False,
         encryption: bool | None = None,
         persist_owner_state: bool = True,
+        persist_watcher_state: bool = True,
+        freeze_private_datasets: bool = True,
         skip_peer_on_patch_version_diff: Optional[
             bool
         ] = None,  # None: value is determined by the role
@@ -220,6 +237,8 @@ class SyftboxManagerConfig(BaseModel):
         # about custom collections (eg: datasets or jobs).
         if collection_specs is None:
             collection_specs = []
+
+        email = lowercase_email(email)
         syftbox_folder = get_colab_default_syftbox_folder(email)
         use_in_memory_cache = False
         collections_folder = default_collections_folder(
@@ -248,6 +267,8 @@ class SyftboxManagerConfig(BaseModel):
             email=email,
             datasite_watcher_cache_config=DataSiteWatcherCacheConfig(
                 email=email,
+                persist_watcher_state=persist_watcher_state,
+                freeze_private_datasets=freeze_private_datasets,
                 use_in_memory_cache=use_in_memory_cache,
                 syftbox_folder=syftbox_folder,
                 collection_specs=collection_specs,
@@ -284,6 +305,8 @@ class SyftboxManagerConfig(BaseModel):
         token_path: Path | None = None,
         encryption: bool | None = None,
         persist_owner_state: bool = True,
+        persist_watcher_state: bool = True,
+        freeze_private_datasets: bool = True,
         skip_peer_on_patch_version_diff: Optional[
             bool
         ] = None,  # None: value is determined by the role
@@ -300,6 +323,8 @@ class SyftboxManagerConfig(BaseModel):
         # (see syft_rds.config.DATASET_COLLECTION_SPECS).
         if collection_specs is None:
             collection_specs = []
+
+        email = lowercase_email(email)
         syftbox_folder = get_jupyter_default_syftbox_folder(email)
         collections_folder = default_collections_folder(
             syftbox_folder, email, collection_specs
@@ -328,6 +353,8 @@ class SyftboxManagerConfig(BaseModel):
             email=email,
             datasite_watcher_cache_config=DataSiteWatcherCacheConfig(
                 email=email,
+                persist_watcher_state=persist_watcher_state,
+                freeze_private_datasets=freeze_private_datasets,
                 use_in_memory_cache=False,
                 syftbox_folder=syftbox_folder,
                 collection_specs=collection_specs,
@@ -360,11 +387,12 @@ class SyftboxManagerConfig(BaseModel):
         cls,
         email: str | None = None,
         syftbox_folder: Path | None = None,
-        write_files: bool = False,
         has_ds_role: bool = False,
         has_do_role: bool = False,
         use_in_memory_cache: bool = True,
         persist_owner_state: bool = True,
+        persist_watcher_state: bool = True,
+        freeze_private_datasets: bool = True,
         check_versions: bool = False,
         collection_specs: list["CollectionSyncSpec"] | None = None,
         encryption_policy: EncryptionPolicy = EncryptionPolicy.OPTIONAL,
@@ -376,7 +404,7 @@ class SyftboxManagerConfig(BaseModel):
             collection_specs = []
 
         syftbox_folder = syftbox_folder or random_syftbox_folder_for_testing()
-        email = email or random_email()
+        email = lowercase_email(email or random_email())
         collections_folder = default_collections_folder(
             syftbox_folder, email, collection_specs
         )
@@ -388,7 +416,6 @@ class SyftboxManagerConfig(BaseModel):
             syftbox_folder=syftbox_folder,
             collections_folder=collections_folder,
             collection_specs=collection_specs,
-            write_files=write_files,
             cache_config=DataSiteOwnerEventCacheConfig(
                 email=email,
                 use_in_memory_cache=use_in_memory_cache,
@@ -402,6 +429,8 @@ class SyftboxManagerConfig(BaseModel):
             syftbox_folder=syftbox_folder,
             datasite_watcher_cache_config=DataSiteWatcherCacheConfig(
                 email=email,
+                persist_watcher_state=persist_watcher_state,
+                freeze_private_datasets=freeze_private_datasets,
                 use_in_memory_cache=use_in_memory_cache,
                 syftbox_folder=syftbox_folder,
                 collection_specs=collection_specs,
@@ -421,7 +450,6 @@ class SyftboxManagerConfig(BaseModel):
         return cls(
             email=email,
             syftbox_folder=syftbox_folder,
-            write_files=write_files,
             has_ds_role=has_ds_role,
             has_do_role=has_do_role,
             use_in_memory_cache=use_in_memory_cache,
@@ -437,7 +465,6 @@ class SyftboxManagerConfig(BaseModel):
         email: str,
         token_path: Path,
         syftbox_folder: str | None = None,
-        write_files: bool = False,
         has_ds_role: bool = False,
         has_do_role: bool = False,
         use_in_memory_cache: bool = True,
@@ -452,7 +479,7 @@ class SyftboxManagerConfig(BaseModel):
             collection_specs = []
 
         syftbox_folder = syftbox_folder or random_syftbox_folder_for_testing()
-        email = email or random_email()
+        email = lowercase_email(email or random_email())
         collections_folder = default_collections_folder(
             syftbox_folder, email, collection_specs
         )
@@ -496,7 +523,6 @@ class SyftboxManagerConfig(BaseModel):
             email=email,
             syftbox_folder=syftbox_folder,
             connection_router_config=connection_router_config,
-            write_files=write_files,
             persist_owner_state=persist_owner_state,
             datasite_owner_syncer_config=datasite_owner_syncer_config,
             datasite_watcher_syncer_config=datasite_watcher_syncer_config,
@@ -541,7 +567,7 @@ class SyftboxManager(BaseModelCallbackMixin):
         "load_peers",
         "approve_peer_request",
         "reject_peer_request",
-        "validate_peer",
+        "validate_peer_ready",
         "wait_until_peered",
         "sync",
         "create_checkpoint",
@@ -607,9 +633,7 @@ class SyftboxManager(BaseModelCallbackMixin):
         connection_router = ConnectionRouter(
             connections=connections, peer_store=peer_store
         )
-        file_writer = FileWriter(
-            base_path=config.syftbox_folder, write_files=config.write_files
-        )
+        file_writer = FileWriter(base_path=config.syftbox_folder)
 
         datasite_owner_syncer = None
         job_file_change_handler = None
@@ -671,7 +695,7 @@ class SyftboxManager(BaseModelCallbackMixin):
         return Connections(
             p2p_con=DriveP2PConnection(cached_client),
             owner_store_con=DriveOwnerStoreConnection(cached_client),
-            watcher_store_con=DriveWatcherStoreConnection(),
+            watcher_store_con=DriveWatcherStoreConnection(cached_client),
             collections_con=DriveCollectionsConnection(cached_client),
             peering_con=DrivePeeringConnection(cached_client),
             platform=GdriveFilesPlatform(),
@@ -709,7 +733,7 @@ class SyftboxManager(BaseModelCallbackMixin):
             owner_store_con=LocalOwnerStoreConnection(
                 config.syftbox_folder / OWNER_STORE_PATH
             ),
-            watcher_store_con=DriveWatcherStoreConnection(),
+            watcher_store_con=NOOPWatcherStoreConnection(),
             collections_con=WebRTCCollectionsConnection(),
             peering_con=DatabasePeeringConnection(peering_config, database),
             platform=WebRTCPlatform(),
@@ -723,6 +747,7 @@ class SyftboxManager(BaseModelCallbackMixin):
         has_do_role: bool = False,
         encryption: bool | None = None,
         persist_owner_state: bool = True,
+        persist_watcher_state: bool = True,
         skip_peer_on_patch_version_diff: Optional[
             bool
         ] = None,  # None: value is determined by the role
@@ -735,6 +760,7 @@ class SyftboxManager(BaseModelCallbackMixin):
                 has_do_role=has_do_role,
                 encryption=encryption,
                 persist_owner_state=persist_owner_state,
+                persist_watcher_state=persist_watcher_state,
                 skip_peer_on_patch_version_diff=skip_peer_on_patch_version_diff,
                 force_ignore_peer_version=force_ignore_peer_version,
             )
@@ -750,6 +776,7 @@ class SyftboxManager(BaseModelCallbackMixin):
         token_path: Path | None = None,
         encryption: bool | None = None,
         persist_owner_state: bool = True,
+        persist_watcher_state: bool = True,
         skip_peer_on_patch_version_diff: Optional[
             bool
         ] = None,  # None: value is determined by the role
@@ -765,6 +792,7 @@ class SyftboxManager(BaseModelCallbackMixin):
                 token_path=token_path,
                 encryption=encryption,
                 persist_owner_state=persist_owner_state,
+                persist_watcher_state=persist_watcher_state,
                 skip_peer_on_patch_version_diff=skip_peer_on_patch_version_diff,
                 force_ignore_peer_version=force_ignore_peer_version,
             )
@@ -844,14 +872,22 @@ class SyftboxManager(BaseModelCallbackMixin):
             sender_manager._clear_caches()
 
         if add_peers:
+            # The pair starts from empty syftboxes, so neither side counts the
+            # other as connected at start.
+            for manager in (sender_manager, receiver_manager):
+                manager.peer_manager.forget_states_at_start()
             # DS creates peer request
             sender_manager.add_peer(receiver_manager.email, sync=False)
-            # unfortunately, we need this because of delays in gdrive
-            # DO approves the peer request automatically (for backward compatibility)
-            receiver_manager.load_peers()
-            # we are not checking if the peer exists because of delays in gdrive
+            # The changes feed of the DO may not show the request yet.
             receiver_manager.approve_peer_request(
                 sender_manager.email, peer_must_exist=False
+            )
+            # Each side needs the other's folders and policy before it sends.
+            sender_manager.wait_until_peered(
+                receiver_manager.email, poll_interval=TEST_PAIR_POLL_INTERVAL
+            )
+            receiver_manager.wait_until_peered(
+                sender_manager.email, poll_interval=TEST_PAIR_POLL_INTERVAL
             )
         if load_peers:
             receiver_manager.load_peers()
@@ -1077,10 +1113,14 @@ class SyftboxManager(BaseModelCallbackMixin):
         verbose: bool = True,
         sync: bool = True,
     ):
-        """Add a peer, and give the approved peers to the connections.
-        Delegates to PeerManager."""
+        """Add a peer. Delegates to PeerManager, then gives the approved peers to
+        the connections and sets up the watcher state of each new syncable
+        peer."""
+        peer_email = lowercase_email(peer_email)
         self.peer_manager.add_peer(peer_email, force=force, verbose=verbose)
         self._set_connection_peers()
+        if self.has_ds_role:
+            self._init_new_watcher_peer_states()
         self._emit_peers_loaded()
         if self.has_do_role:
             self._post_approve_peer_do(peer_email)
@@ -1097,15 +1137,8 @@ class SyftboxManager(BaseModelCallbackMixin):
             if not is_normal_syncable_path(datasite_rel):
                 logger.warning(f"push_job_files: pushing non-syncable path {rel}")
 
-        last_file = False
-        for i, relative_file_path in enumerate(relative_file_paths):
-            # only send a message for the last file, so we reduce the number of messages sent
-            if i == len(relative_file_paths) - 1:
-                last_file = True
-
-            self.datasite_watcher_syncer.on_file_change(
-                relative_file_path, process_now=last_file
-            )
+        # One call, so the whole job is saved as one push to its datasite.
+        self.datasite_watcher_syncer.push_file_changes(relative_file_paths)
 
     # --- collection operations (used by the product layer) ---
 
@@ -1166,7 +1199,7 @@ class SyftboxManager(BaseModelCallbackMixin):
     def sync(
         self,
         auto_checkpoint: bool = True,
-        checkpoint_threshold: int = 50,
+        checkpoint_threshold: int = DEFAULT_CHECKPOINT_EVENT_THRESHOLD,
         auto_compact: bool = True,
         compact_threshold: int = MIN_MESSAGES_COMPACT,
         force_download_peer_state: bool = False,
@@ -1219,13 +1252,21 @@ class SyftboxManager(BaseModelCallbackMixin):
             if self.has_ds_role:
                 peer_emails = [peer.email for peer in self.peer_manager.syncable_peers]
                 self.peer_manager.warn_if_all_peers_incompatible(peer_emails)
-                self.datasite_watcher_syncer.sync_down(peer_emails)
+                # Upload before the pull: the send queue holds paths, and the
+                # pull can overwrite a saved file before its upload reads it.
+                # The pull still runs when the upload raises.
+                try:
+                    self.datasite_watcher_syncer.sync_up()
+                finally:
+                    self.datasite_watcher_syncer.sync_down(peer_emails)
 
             self._connection_router.maybe_raise_background_errors()
 
     def load_peers(self, force_download: bool = False):
-        """Load peers from the connection router, and give the approved peers
-        to the connections. Delegates to PeerManager.
+        """Load peers from connection router. Delegates to PeerManager, then
+        gives the approved peers to the connections, and sets up the watcher
+        state of each new syncable peer, restoring the state it saved when the
+        DS saves its state.
 
         Args:
             force_download: If True, re-fetch SYFT_peers.json from Drive
@@ -1233,7 +1274,21 @@ class SyftboxManager(BaseModelCallbackMixin):
         """
         cast(PeerManager, self.peer_manager).load_peers(force_download=force_download)
         self._set_connection_peers()
+        if self.has_ds_role:
+            self._init_new_watcher_peer_states()
         self._emit_peers_loaded()
+
+    def _init_new_watcher_peer_states(self) -> None:
+        """Set up the watcher state of each syncable peer that has none yet,
+        restoring the state it saved when the DS saves its state."""
+        watcher_cache = self.datasite_watcher_syncer.datasite_watcher_cache
+        new_peer_emails = [
+            peer.email
+            for peer in self.peer_manager.syncable_peers
+            if not watcher_cache.has_peer_state(peer.email)
+        ]
+        if new_peer_emails:
+            watcher_cache.init_peer_states(new_peer_emails)
 
     def _check_peer_request_exists(self, email: str) -> bool:
         """Check if a peer request exists. Delegates to PeerManager."""
@@ -1247,11 +1302,12 @@ class SyftboxManager(BaseModelCallbackMixin):
     ):
         """Approve a pending peer request, and give the approved peers to the
         connections. Delegates to PeerManager."""
+        peer_email = _peer_email_of(email_or_peer)
         self.peer_manager.approve_peer_request(
-            email_or_peer, verbose=verbose, peer_must_exist=peer_must_exist
+            peer_email, verbose=verbose, peer_must_exist=peer_must_exist
         )
         self._set_connection_peers()
-        self._post_approve_peer_do(email_or_peer)
+        self._post_approve_peer_do(peer_email)
 
     def _post_approve_peer_do(self, email_or_peer: str | Peer):
         peer_email = (
@@ -1275,24 +1331,22 @@ class SyftboxManager(BaseModelCallbackMixin):
         The DO resets the peer's delivery view, so a later approval sends the
         peer every file it may read, and deletes the files it may no longer have.
         """
-        self.peer_manager.reject_peer_request(email_or_peer)
+        peer_email = _peer_email_of(email_or_peer)
+        self.peer_manager.reject_peer_request(peer_email)
         if self.has_do_role:
-            peer_email = (
-                email_or_peer if isinstance(email_or_peer, str) else email_or_peer.email
-            )
             self.datasite_owner_syncer.event_cache.delivery_tracker.reset(peer_email)
 
-    def validate_peer(self, peer_email: str) -> Peer:
+    def validate_peer_ready(self, peer_email: str) -> Peer:
         """Load the peers, then return ``peer_email`` if it is approved.
 
         Use it after peering, before the rest of a notebook runs. The rules are
-        in ``PeerManager.validate_peer``.
+        in ``PeerManager.validate_peer_ready``.
 
         Raises:
             PeerSetupError: ``peer_email`` is not approved.
         """
         self.load_peers()
-        return self.peer_manager.validate_peer(peer_email)
+        return self.peer_manager.validate_peer_ready(peer_email)
 
     def wait_until_peered(
         self,
@@ -1300,34 +1354,31 @@ class SyftboxManager(BaseModelCallbackMixin):
         timeout: float = DEFAULT_WAIT_TIMEOUT,
         poll_interval: float = DEFAULT_POLL_INTERVAL,
     ) -> Peer:
-        """Wait until ``validate_peer`` passes for ``peer_email``, and return the peer.
+        """Wait until ``validate_peer_ready`` passes for ``peer_email``, and return the peer.
 
-        Each poll, every ``poll_interval`` seconds, is one Drive request; the
-        peers load again only when that request shows a change.
+        Every ``poll_interval`` seconds it loads the peers and checks again. It
+        prints why it waits, each time that reason changes.
 
         Raises:
-            TimeoutError: the peer did not approve within ``timeout`` seconds.
+            TimeoutError: the peer is not ready within ``timeout`` seconds.
             PeerSetupError: waiting cannot help, e.g. the email is not a peer.
         """
         deadline = time.monotonic() + timeout
+        printed_reason = None
         while True:
             try:
-                return self.validate_peer(peer_email)
-            except PeerNotReadyError as e:
-                error = e
-            if deadline - time.monotonic() <= 0:
-                break
-            print(f"Waiting for {peer_email}: {error}")
-            approved = poll_until(
-                lambda: self.peer_manager.peer_may_be_valid(peer_email) or None,
-                deadline,
-                poll_interval,
-            )
-            if approved is None:
-                break
-        raise TimeoutError(
-            f"Timed out after {timeout:g}s waiting for peer {peer_email}: {error}"
-        ) from error
+                return self.validate_peer_ready(peer_email)
+            except PeerNotReadyError as error:
+                remaining_seconds = deadline - time.monotonic()
+                if remaining_seconds <= 0:
+                    raise TimeoutError(
+                        f"Timed out after {timeout:g}s waiting for peer "
+                        f"{peer_email}: {error}"
+                    ) from error
+                if str(error) != printed_reason:
+                    printed_reason = str(error)
+                    print(f"Waiting for {peer_email}: {printed_reason}")
+                time.sleep(min(poll_interval, remaining_seconds))
 
     def _send_file_change(self, path: str | Path, content: str):
         self.file_writer.write_file(path, content)
@@ -1450,7 +1501,6 @@ class SyftboxManager(BaseModelCallbackMixin):
         dirs_to_delete = [
             self.syftbox_folder,  # main syftbox folder (datasets, private, etc.)
             syftbox_parent / f"{syftbox_name}-events",  # DO event cache
-            syftbox_parent / f"{syftbox_name}-event-messages",  # DS event cache
         ]
         for d in dirs_to_delete:
             if d.exists():
@@ -1503,7 +1553,9 @@ class SyftboxManager(BaseModelCallbackMixin):
                 for peer in self.peer_manager.approved_peers
             }
 
-    def should_create_checkpoint(self, threshold: int = 50) -> bool:
+    def should_create_checkpoint(
+        self, threshold: int = DEFAULT_CHECKPOINT_EVENT_THRESHOLD
+    ) -> bool:
         """
         Check if a checkpoint should be created based on event count.
 
@@ -1517,7 +1569,9 @@ class SyftboxManager(BaseModelCallbackMixin):
             return False
         return self.datasite_owner_syncer.should_create_checkpoint(threshold)
 
-    def try_create_checkpoint(self, threshold: int = 50):
+    def try_create_checkpoint(
+        self, threshold: int = DEFAULT_CHECKPOINT_EVENT_THRESHOLD
+    ):
         """
         Try to create a checkpoint if the event count exceeds the threshold.
 

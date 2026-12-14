@@ -13,16 +13,12 @@ from syft_perms import SyftPermContext
 
 from syft.sync.callback_mixin import BaseModelCallbackMixin
 from syft.sync.checkpoints.checkpoint import (
+    DEFAULT_CHECKPOINT_EVENT_THRESHOLD,
     DEFAULT_COMPACTING_THRESHOLD,
     Checkpoint,
-    CheckpointFile,
     IncrementalCheckpoint,
-    compact_incremental_checkpoints,
 )
-from syft.sync.checkpoints.rolling_state import (
-    RollingState,
-    raise_for_later_version,
-)
+from syft.sync.checkpoints.rolling_state import RollingState
 from syft.sync.connections.base_connection import FileCollection
 from syft.sync.connections.connection_router import ConnectionRouter
 from syft.sync.events.file_change_event import (
@@ -30,7 +26,10 @@ from syft.sync.events.file_change_event import (
     FileChangeEventsMessage,
     FileChangeEventsMessageFileName,
 )
-from syft.sync.messages.proposed_filechange import ProposedFileChangesMessage
+from syft.sync.messages.proposed_filechange import (
+    ProposedFileChange,
+    ProposedFileChangesMessage,
+)
 from syft.sync.peers.exceptions import SyftPeerNotReadyError
 from syft.sync.connections.types import RawMessage
 from syft.sync.sync.caches.datasite_owner_cache import (
@@ -50,9 +49,6 @@ from syft.sync.utils.syftbox_utils import (
 
 logger = logging.getLogger(__name__)
 
-
-# Default threshold for creating incremental checkpoint from rolling state
-DEFAULT_CHECKPOINT_EVENT_THRESHOLD = 50
 
 # save_owner_state() uploads the rolling state once this many events were added
 # since the last upload. At 1 the rolling state on Drive holds every change after
@@ -136,13 +132,6 @@ def _later_timestamp(current: float | None, candidate: float | None) -> float | 
     if current is None or candidate > current:
         return candidate
     return current
-
-
-def same_email(left: str | None, right: str | None) -> bool:
-    """True if both name the same address. A mail address has no case."""
-    if left is None or right is None:
-        return False
-    return left.casefold() == right.casefold()
 
 
 class DatasiteOwnerSyncerConfig(BaseModel):
@@ -261,8 +250,7 @@ class DatasiteOwnerSyncer(BaseModelCallbackMixin):
         if not path.exists():
             return
         try:
-            state = RollingState.model_validate_json(path.read_text())
-            raise_for_later_version(state.version)
+            state = RollingState.from_json(path.read_bytes())
         except (ValueError, OSError) as e:
             # A later client wrote this file, or it is damaged. The caller falls
             # back to a download of all events.
@@ -817,7 +805,7 @@ class DatasiteOwnerSyncer(BaseModelCallbackMixin):
         # there that disagrees is a spoof attempt.
         sender_email = received.sender
         try:
-            if same_email(message.sender_email, sender_email):
+            if message.sender_email == sender_email:
                 self.handle_proposed_filechange_events_message(sender_email, message)
             else:
                 logger.warning(
@@ -832,6 +820,27 @@ class DatasiteOwnerSyncer(BaseModelCallbackMixin):
             )
             return False
 
+    def _change_allowed(
+        self,
+        sender_email: str,
+        change: ProposedFileChange,
+        collections_rel: Path | None,
+    ) -> bool:
+        """Whether ``sender_email`` may make ``change``: it changes a syncable
+        path in this datasite that the sender may write. A change to another
+        datasite is refused with a warning, because a peer may only propose
+        changes to the datasite whose inbox it writes to."""
+        if change.datasite_email != self.email:
+            logger.warning(
+                f"Dropped a proposed change from {sender_email} to "
+                f"{change.datasite_email}/{change.path_in_datasite}: it is not "
+                f"for {self.email}."
+            )
+            return False
+        path = str(change.path_in_datasite)
+        syncable = is_normal_syncable_path(path, collections_path=collections_rel)
+        return syncable and self.check_write_permission(sender_email, path)
+
     def check_write_permission(self, sender_email: str, path: str) -> bool:
         """Check if sender has write access to the given path."""
         self.perm_context._reload()
@@ -844,10 +853,7 @@ class DatasiteOwnerSyncer(BaseModelCallbackMixin):
         allowed_changes = [
             change
             for change in proposed_events_message.proposed_file_changes
-            if is_normal_syncable_path(
-                str(change.path_in_datasite), collections_path=collections_rel
-            )
-            and self.check_write_permission(sender_email, str(change.path_in_datasite))
+            if self._change_allowed(sender_email, change, collections_rel)
         ]
 
         if not allowed_changes:
@@ -1286,67 +1292,18 @@ class DatasiteOwnerSyncer(BaseModelCallbackMixin):
 
         print(f"Found {len(incremental_cps)} incremental checkpoints to compact")
 
-        # Start with existing checkpoint files (if any)
-        if existing_checkpoint:
+        incrementals_in_order = sorted(incremental_cps, key=lambda c: c.sequence_number)
+        events = [
+            event for checkpoint in incrementals_in_order for event in checkpoint.events
+        ]
+        if existing_checkpoint is None:
+            compacted = Checkpoint(email=self.email).with_events(events)
+        else:
             print(
                 f"Merging with existing full checkpoint "
                 f"({len(existing_checkpoint.files)} files)..."
             )
-            # Convert existing checkpoint files to events for merging
-            merged_events: dict[str, FileChangeEvent] = {}
-
-            # Add existing checkpoint files as events
-            for checkpoint_file in existing_checkpoint.files:
-                # Create a FileChangeEvent from CheckpointFile
-                event = FileChangeEvent(
-                    id=uuid4(),
-                    path_in_datasite=Path(checkpoint_file.path),
-                    datasite_email=self.email,
-                    content=checkpoint_file.content,
-                    old_hash=None,
-                    new_hash=checkpoint_file.hash,
-                    is_deleted=False,
-                    submitted_timestamp=existing_checkpoint.timestamp,
-                    timestamp=existing_checkpoint.timestamp,
-                )
-                merged_events[checkpoint_file.path] = event
-
-            # Merge incremental checkpoints on top (later events overwrite)
-            for inc_cp in sorted(incremental_cps, key=lambda c: c.sequence_number):
-                for event in inc_cp.events:
-                    merged_events[str(event.path_in_datasite)] = event
-
-            # Create full checkpoint from merged events
-            files = []
-            for event in merged_events.values():
-                if not event.is_deleted and event.content is not None:
-                    files.append(
-                        CheckpointFile(
-                            path=str(event.path_in_datasite),
-                            hash=str(event.new_hash),
-                            content=event.content,
-                        )
-                    )
-
-            # Find latest timestamp
-            last_event_timestamp = existing_checkpoint.last_event_timestamp
-            for inc_cp in incremental_cps:
-                for event in inc_cp.events:
-                    if event.timestamp is not None:
-                        if (
-                            last_event_timestamp is None
-                            or event.timestamp > last_event_timestamp
-                        ):
-                            last_event_timestamp = event.timestamp
-
-            compacted = Checkpoint(
-                email=self.email,
-                files=files,
-                last_event_timestamp=last_event_timestamp,
-            )
-        else:
-            # No existing checkpoint, just merge incremental checkpoints
-            compacted = compact_incremental_checkpoints(incremental_cps, self.email)
+            compacted = existing_checkpoint.with_events(events)
 
         # Upload the compacted checkpoint (this deletes old full checkpoints)
         print(f"Uploading compacted checkpoint with {len(compacted.files)} files...")
