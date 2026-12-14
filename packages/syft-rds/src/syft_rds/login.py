@@ -49,21 +49,20 @@ def _login(
     if check_env() == Environment.COLAB:
         config = SyftRDSClientConfig.for_colab(
             email=target.email,
+            connection_config=target.connection_config,
             has_do_role=has_do_role,
             has_ds_role=has_ds_role,
             skip_peer_on_patch_version_diff=skip_peer_on_patch_version_diff,
             encryption=encryption,
-            webrtc=target.webrtc,
         )
     else:
         config = SyftRDSClientConfig.for_jupyter(
             email=target.email,
+            connection_config=target.connection_config,
             has_do_role=has_do_role,
             has_ds_role=has_ds_role,
-            token_path=Path(target.token_path) if target.token_path else None,
             skip_peer_on_patch_version_diff=skip_peer_on_patch_version_diff,
             encryption=encryption,
-            webrtc=target.webrtc,
         )
 
     _import_key_file(key_file, config.sync.syftbox_folder, target.email)

@@ -10,6 +10,8 @@ from syft_enclaves import EnclaveSettings
 from syft_enclaves.client import SyftEnclaveClient
 from syft_rds.config import SyftRDSClientConfig
 
+from syft.sync.connections.drive.grdrive_config import GdriveConnectionConfig
+
 
 @pytest.fixture
 def clean_env(monkeypatch):
@@ -124,8 +126,10 @@ def test_persist_owner_state_reaches_do_syncer_config():
     rename on either side would silently give an enclave back the owner state
     it is not supposed to keep.
     """
+    drive_config = GdriveConnectionConfig(email="enclave@openmined.org")
     config = SyftRDSClientConfig.for_jupyter(
         email="enclave@openmined.org",
+        connection_config=drive_config,
         has_do_role=True,
         has_ds_role=True,
         persist_owner_state=False,
@@ -135,6 +139,7 @@ def test_persist_owner_state_reaches_do_syncer_config():
 
     default = SyftRDSClientConfig.for_jupyter(
         email="enclave@openmined.org",
+        connection_config=drive_config,
         has_do_role=True,
         has_ds_role=True,
     )

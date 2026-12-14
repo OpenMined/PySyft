@@ -28,7 +28,7 @@ def test_webrtc_login_reads_firebase_settings(monkeypatch):
 
     target = login._resolve_login_target(EMAIL, None, webrtc=True)
 
-    assert target.webrtc == WebRTCConfig(
+    assert target.connection_config == WebRTCConfig(
         firebase_project_id=PROJECT_ID, firebase_api_key=API_KEY
     )
     assert target.repair_pending is False
@@ -53,7 +53,7 @@ def test_webrtc_login_with_token_path_raises(monkeypatch):
 def test_jupyter_config_with_webrtc_uses_it_for_every_connection():
     webrtc = WebRTCConfig(firebase_project_id=PROJECT_ID, firebase_api_key=API_KEY)
 
-    config = SyftboxManagerConfig.for_jupyter(EMAIL, has_do_role=True, webrtc=webrtc)
+    config = SyftboxManagerConfig.for_jupyter(EMAIL, webrtc, has_do_role=True)
 
     expected = ConnectionRouterConfig.one_connection(webrtc)
     assert config.connection_router_config == expected
@@ -65,5 +65,5 @@ def test_webrtc_config_with_collection_specs_raises():
 
     with pytest.raises(ValueError, match="Datasets do not go over WebRTC"):
         SyftboxManagerConfig.for_jupyter(
-            EMAIL, has_ds_role=True, collection_specs=[spec], webrtc=webrtc
+            EMAIL, webrtc, has_ds_role=True, collection_specs=[spec]
         )

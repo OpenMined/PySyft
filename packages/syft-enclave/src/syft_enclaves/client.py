@@ -19,6 +19,7 @@ from syft_perms.syftperm_context import SyftPermContext
 from syft_rds import SyftRDSClient, SyftRDSClientConfig
 from syft_rds.waiting import JobCheck, JobStatusArg, wait_for_job
 
+from syft.sync.connections.drive.grdrive_config import GdriveConnectionConfig
 from syft.sync.connections.protocols import Connections
 from syft.sync.encryption_policy import EncryptionPolicy
 from syft.sync.peers.peer import Peer
@@ -862,11 +863,12 @@ class SyftEnclaveClient:
                 Off by default, because an enclave gets a new key at each boot
                 and cannot read state saved with an older key.
         """
+        drive_config = GdriveConnectionConfig(email=email, token_path=token_path)
         config = SyftRDSClientConfig.for_jupyter(
             email=email,
+            connection_config=drive_config,
             has_ds_role=True,
             has_do_role=True,
-            token_path=Path(token_path) if token_path is not None else None,
             encryption=True,
             persist_owner_state=persist_owner_state,
             persist_watcher_state=persist_watcher_state,

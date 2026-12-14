@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from syft.sync.config.config import settings
+from syft.sync.connections.drive.grdrive_config import GdriveConnectionConfig
 from syft.sync.connections.webrtc.firebase.auth import (
     firebase_session_path,
     session_is_refused,
@@ -104,12 +105,10 @@ def _resolve_login_params(
 @dataclass(frozen=True)
 class LoginTarget:
     email: str
-    # None on Colab, and in WebRTC mode.
-    token_path: str | Path | None
     # True when a version mismatch kept the data, and the state needs a repair.
     repair_pending: bool
-    # None: the client syncs over Google Drive.
-    webrtc: WebRTCConfig | None
+    # The login that every connection of the client uses.
+    connection_config: GdriveConnectionConfig | WebRTCConfig
 
 
 def _resolve_login_target(
@@ -124,13 +123,14 @@ def _resolve_login_target(
     if webrtc is False:
         email, token_path = _resolve_login_params(email, token_path)
         repair_pending = handle_potential_version_mismatches_on_login(email, token_path)
-        return LoginTarget(email, token_path, repair_pending, None)
+        drive_config = GdriveConnectionConfig(email=email, token_path=token_path)
+        return LoginTarget(email, repair_pending, drive_config)
     if email is None:
         raise ValueError("Pass your email to log in with webrtc.")
     if token_path is not None:
         raise ValueError(f"A WebRTC login takes no token_path, got {token_path!r}")
     webrtc_config = _webrtc_config_from_settings() if webrtc is True else webrtc
-    return LoginTarget(lowercase_email(email), None, False, webrtc_config)
+    return LoginTarget(lowercase_email(email), False, webrtc_config)
 
 
 def _webrtc_config_from_settings() -> WebRTCConfig:
@@ -158,9 +158,9 @@ def _webrtc_config_from_settings() -> WebRTCConfig:
 def _maybe_sign_in_to_firebase(target: LoginTarget, syftbox_folder: Path) -> None:
     """Sign in to the Firebase project of a WebRTC login with an emailed link,
     if this machine has no session for it, or Firebase refuses the saved one."""
-    if target.webrtc is None:
+    if not isinstance(target.connection_config, WebRTCConfig):
         return
-    project = FirebaseProject.from_config(target.webrtc)
+    project = FirebaseProject.from_config(target.connection_config)
     session_path = firebase_session_path(syftbox_folder, project.project_id)
     if session_path.exists() and session_is_refused(project, session_path):
         session_path.unlink()
@@ -265,9 +265,12 @@ def _manager_config(target: LoginTarget, **config_kwargs) -> SyftboxManagerConfi
     Jupyter."""
     if check_env() == Environment.COLAB:
         return SyftboxManagerConfig.for_colab(
-            email=target.email, webrtc=target.webrtc, **config_kwargs
+            email=target.email,
+            connection_config=target.connection_config,
+            **config_kwargs,
         )
-    token_path = Path(target.token_path) if target.token_path is not None else None
     return SyftboxManagerConfig.for_jupyter(
-        email=target.email, token_path=token_path, webrtc=target.webrtc, **config_kwargs
+        email=target.email,
+        connection_config=target.connection_config,
+        **config_kwargs,
     )

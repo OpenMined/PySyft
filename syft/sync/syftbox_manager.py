@@ -155,28 +155,22 @@ def default_collection_variants(
 
 
 def router_config_for_login(
-    email: str,
-    token_path: Path | None,
-    webrtc: WebRTCConfig | None,
+    connection_config: GdriveConnectionConfig | WebRTCConfig,
     collection_specs: list["CollectionSyncSpec"],
 ) -> ConnectionRouterConfig:
-    """Return the connection router config of a login: one Google Drive login,
-    or one WebRTC config.
+    """Return the connection router config of a login: every connection uses
+    ``connection_config``.
 
     Raises:
-        ValueError: ``webrtc`` comes with collection specs or a token path.
+        ValueError: ``connection_config`` is a WebRTC config, and collection
+            specs come with it.
     """
-    if webrtc is None:
-        drive_login = GdriveConnectionConfig(email=email, token_path=token_path)
-        return ConnectionRouterConfig.one_connection(drive_login)
-    if collection_specs:
+    if isinstance(connection_config, WebRTCConfig) and collection_specs:
         raise ValueError(
             "Datasets do not go over WebRTC yet: pass no collection_specs with "
             f"webrtc, got {collection_specs}"
         )
-    if token_path is not None:
-        raise ValueError(f"A WebRTC login takes no token_path, got {token_path!r}")
-    return ConnectionRouterConfig.one_connection(webrtc)
+    return ConnectionRouterConfig.one_connection(connection_config)
 
 
 def _peer_email_of(email_or_peer: str | Peer) -> str:
@@ -216,6 +210,8 @@ class SyftboxManagerConfig(BaseModel):
     def for_colab(
         cls,
         email: str,
+        # The login that every connection uses.
+        connection_config: GdriveConnectionConfig | WebRTCConfig,
         has_ds_role: bool = False,
         has_do_role: bool = False,
         encryption: bool | None = None,
@@ -227,8 +223,6 @@ class SyftboxManagerConfig(BaseModel):
         ] = None,  # None: value is determined by the role
         force_ignore_peer_version: bool = False,
         collection_specs: list["CollectionSyncSpec"] | None = None,
-        # None: the client syncs over Google Drive.
-        webrtc: WebRTCConfig | None = None,
     ):
         if not has_ds_role and not has_do_role:
             raise ValueError("At least one of has_ds_role or has_do_role must be True")
@@ -246,7 +240,7 @@ class SyftboxManagerConfig(BaseModel):
         )
         collection_variants = default_collection_variants(collection_specs)
         connection_router_config = router_config_for_login(
-            email, None, webrtc, collection_specs
+            connection_config, collection_specs
         )
         datasite_owner_syncer_config = DatasiteOwnerSyncerConfig(
             email=email,
@@ -300,9 +294,10 @@ class SyftboxManagerConfig(BaseModel):
     def for_jupyter(
         cls,
         email: str,
+        # The login that every connection uses.
+        connection_config: GdriveConnectionConfig | WebRTCConfig,
         has_ds_role: bool = False,
         has_do_role: bool = False,
-        token_path: Path | None = None,
         encryption: bool | None = None,
         persist_owner_state: bool = True,
         persist_watcher_state: bool = True,
@@ -312,8 +307,6 @@ class SyftboxManagerConfig(BaseModel):
         ] = None,  # None: value is determined by the role
         force_ignore_peer_version: bool = False,
         collection_specs: list["CollectionSyncSpec"] | None = None,
-        # None: the client syncs over Google Drive.
-        webrtc: WebRTCConfig | None = None,
     ):
         if not has_ds_role and not has_do_role:
             raise ValueError("At least one of has_ds_role or has_do_role must be True")
@@ -332,7 +325,7 @@ class SyftboxManagerConfig(BaseModel):
         collection_variants = default_collection_variants(collection_specs)
 
         connection_router_config = router_config_for_login(
-            email, token_path, webrtc, collection_specs
+            connection_config, collection_specs
         )
         datasite_owner_syncer_config = DatasiteOwnerSyncerConfig(
             email=email,
@@ -624,6 +617,11 @@ class SyftboxManager(BaseModelCallbackMixin):
 
         ``connections`` replace the ones ``config`` describes.
         Tests pass one over a mock Drive, some with a fake p2p.
+
+        Login (``syft.sync.login``) gets the credentials of the connections,
+        and may prompt for them. This method only loads saved credentials. One
+        exception: on Colab, the Google Drive service gets its credentials from
+        Colab's own login.
         """
         peer_store = PeerManager.peer_store_from_config(
             config.peer_manager_config, email=config.email
@@ -756,6 +754,7 @@ class SyftboxManager(BaseModelCallbackMixin):
         manager = cls.from_config(
             SyftboxManagerConfig.for_colab(
                 email=email,
+                connection_config=GdriveConnectionConfig(email=email),
                 has_ds_role=has_ds_role,
                 has_do_role=has_do_role,
                 encryption=encryption,
@@ -782,14 +781,13 @@ class SyftboxManager(BaseModelCallbackMixin):
         ] = None,  # None: value is determined by the role
         force_ignore_peer_version: bool = False,
     ):
-        if token_path is not None:
-            token_path = Path(token_path)
+        drive_config = GdriveConnectionConfig(email=email, token_path=token_path)
         manager = cls.from_config(
             SyftboxManagerConfig.for_jupyter(
                 email=email,
+                connection_config=drive_config,
                 has_ds_role=has_ds_role,
                 has_do_role=has_do_role,
-                token_path=token_path,
                 encryption=encryption,
                 persist_owner_state=persist_owner_state,
                 persist_watcher_state=persist_watcher_state,
