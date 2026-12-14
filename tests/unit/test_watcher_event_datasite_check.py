@@ -19,7 +19,7 @@ from syft.sync.sync.caches.datasite_watcher_cache import (
 )
 from syft.sync.syftbox_manager import SyftboxManager
 from syft.sync.utils.syftbox_utils import get_event_hash_from_content
-from tests.unit.utils import router_with_mock_connection
+from tests.unit.utils import apply_events_message, router_with_mock_connection
 
 VICTIM = "victim@example.com"
 PEER = "peer@example.com"
@@ -59,15 +59,16 @@ def _has(cache: DataSiteWatcherCache, path: str) -> bool:
 
 def test_event_for_peer_own_datasite_is_applied():
     cache = _cache()
-    cache.apply_event_message(
-        FileChangeEventsMessage(events=[_event(PEER, "data/file.txt")]), PEER
+    apply_events_message(
+        cache, FileChangeEventsMessage(events=[_event(PEER, "data/file.txt")]), PEER
     )
     assert _has(cache, f"{PEER}/data/file.txt")
 
 
 def test_event_aimed_at_victim_datasite_is_dropped(caplog):
     cache = _cache()
-    cache.apply_event_message(
+    apply_events_message(
+        cache,
         FileChangeEventsMessage(
             events=[
                 _event(
@@ -85,7 +86,8 @@ def test_event_aimed_at_victim_datasite_is_dropped(caplog):
 
 def test_event_reaching_another_datasite_through_dotdot_is_dropped():
     cache = _cache()
-    cache.apply_event_message(
+    apply_events_message(
+        cache,
         FileChangeEventsMessage(events=[_event(PEER, f"../{VICTIM}/syft.pub.yaml")]),
         PEER,
     )
@@ -96,7 +98,8 @@ def test_event_reaching_another_datasite_through_dotdot_is_dropped():
 def test_deletion_aimed_at_victim_datasite_is_dropped():
     cache = _cache()
     cache.file_connection.write_file(f"{VICTIM}/keep.txt", "mine")
-    cache.apply_event_message(
+    apply_events_message(
+        cache,
         FileChangeEventsMessage(events=[_event(VICTIM, "keep.txt", deleted=True)]),
         PEER,
     )
@@ -105,8 +108,8 @@ def test_deletion_aimed_at_victim_datasite_is_dropped():
 
 def test_event_with_uppercase_email_lands_in_lowercase_folder():
     cache = _cache()
-    cache.apply_event_message(
-        FileChangeEventsMessage(events=[_event(PEER.upper(), "file.txt")]), PEER
+    apply_events_message(
+        cache, FileChangeEventsMessage(events=[_event(PEER.upper(), "file.txt")]), PEER
     )
     assert _has(cache, f"{PEER}/file.txt")
 
@@ -117,7 +120,7 @@ def test_saved_state_holds_only_accepted_events():
     legitimate = _event(PEER, "data/file.txt")
     message = FileChangeEventsMessage(events=[forged, legitimate])
 
-    cache.apply_event_message(message, PEER)
+    apply_events_message(cache, message, PEER)
 
     saved_events = cache.rolling_state_per_peer[PEER].events
     assert [e.id for e in saved_events] == [legitimate.id]

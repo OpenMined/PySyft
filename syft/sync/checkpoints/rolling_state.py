@@ -252,9 +252,12 @@ class StoredRollingStateV1(MigratableObject, registry=own_state_registry):
 
     def save(self, folder: CheckpointStateFolder) -> None:
         """Write the JSON of this rolling state to ``folder``, then delete the
-        content of the events it dropped."""
+        content of the events it dropped that no event points to any more."""
         folder.write_json(ROLLING_STATE_JSON_NAME, self.model_dump_json().encode())
-        for content_id in self._dropped_content_ids:
+        # An event received again keeps its id, so its dropped content can
+        # still be in use.
+        unused_content_ids = set(self._dropped_content_ids) - set(self.content_ids())
+        for content_id in unused_content_ids:
             folder.delete_content(content_id)
         self._dropped_content_ids = []
 

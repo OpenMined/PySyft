@@ -1,4 +1,5 @@
 from .registry import (
+    EVENTS_CONTENT_FILES_PROTOCOL_VERSION,
     PROTOCOL_NAME,
     SYFT_CLIENT_PROTOCOL_VERSION,
     client_migration_service,
@@ -9,6 +10,7 @@ from .registry import (
 )
 
 __all__ = [
+    "EVENTS_CONTENT_FILES_PROTOCOL_VERSION",
     "PROTOCOL_NAME",
     "SYFT_CLIENT_PROTOCOL_VERSION",
     "client_migration_service",
