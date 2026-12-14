@@ -190,14 +190,14 @@ class ConnectionRouter(BaseModel):
         self, recipient_email: str, events_message: FileChangeEventsMessage
     ) -> SendStatus:
         events_message = self._downgrade_for_peer(events_message, recipient_email)
-        data = self._events_message_data(events_message, recipient_email)
+        data = self._serialize_events_message_for_peer(events_message, recipient_email)
         data = self.peer_store.encrypt_if_needed(recipient_email, data)
         fname = events_message.message_filepath.as_string()
         return self.connections.p2p_con.send(
             recipient_email, fname, data, MessageKind.FILE_EVENTS
         )
 
-    def _events_message_data(
+    def _serialize_events_message_for_peer(
         self, events_message: FileChangeEventsMessage, recipient_email: str
     ) -> bytes:
         """``events_message`` as the protocol of the pair sends it. A peer
