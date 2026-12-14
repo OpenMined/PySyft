@@ -21,7 +21,6 @@ Keep it short.
 
 - 🟢 🟠 🔴 The right classes and functions
 - 🟢 🟠 🔴 The right place
-- 🟢 🟠 🔴 The right abstraction
 - 🟢 🟠 🔴 Split: <how confident you are that this PR should be split>
 - 🟢 🟠 🔴 Size: <this PR in one sentence; if it is too big, the split you suggest>
 - 🟢 🟠 🔴 Justified complexity

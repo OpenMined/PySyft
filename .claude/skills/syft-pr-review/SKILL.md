@@ -73,9 +73,8 @@ Flows come first, because they are why the reader opened the document.
 
 <2-4 plain sentences: what this PR does and why.>
 
-**Guidelines, high level:** 🟢 The right classes and functions · 🟢 The right place · 🟢 The right
-abstraction · 🟢 Split · 🟠 Size — <why, e.g. two unrelated changes; split X from Y> · 🟢 Justified
-complexity
+**Guidelines, high level:** 🟢 The right classes and functions · 🟢 The right place · 🟢 Split ·
+🟠 Size — <why, e.g. two unrelated changes; split X from Y> · 🟢 Justified complexity
 
 **Guidelines, mid level:** 🟢 User-facing code · 🔴 Error handling — <why> (5.1) · 🟢 State ·
 🟢 Function structure · 🟢 Consistency · 🟢 Drive API calls · 🟢 Tests

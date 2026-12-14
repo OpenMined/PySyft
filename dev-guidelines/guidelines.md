@@ -6,20 +6,24 @@ high-level, mid-level and low-level sections below, and so does the `syft-pr-rev
 
 ## High level
 
+These guidelines cover choices that take a lot of work to change later. Which part of the code owns
+a responsibility is such a choice. Which file holds the code is not, because moving code to another
+file is easy.
+
 - **The right classes and functions.** Reuse an existing class when its responsibility fits. When
   adding a class, explain why the existing classes do not fit. Give each class a single domain
   responsibility: for example, do not combine job approval state and transport configuration in
   one class. Remove an abstraction that adds no behavior or useful separation, such as a base
-  class with one subclass when the base class has no independent purpose.
+  class with one subclass when the base class has no independent purpose. Fix a repeated problem
+  in the code that produces the copies, not in each copy. For example, if notebook wrappers
+  repeatedly need the same sections, use a shared template with those sections pre-filled rather
+  than repairing each generated wrapper. Do not introduce a shared abstraction for cases that do
+  not yet exist.
 - **The right place.** Put code where the responsibility is owned: per-peer setup where peers
   load, a role-specific step in that role's code, and permission edits in `syft-perms`. Do work
   that only has to happen once at the event that creates the need for it, such as peering or
   sign-in. Do not put a readiness check for that work in code that runs again and
   again, such as `load_peers()`, which runs at every `sync()`.
-- **The right abstraction.** Fix a repeated problem in the code that produces the copies, not in
-  each copy. For example, if notebook wrappers repeatedly need the same sections, use a shared
-  template with those sections pre-filled rather than repairing each generated wrapper. Do not
-  introduce a shared abstraction for cases that do not yet exist.
 - **PR size.** Describe the purpose of a PR in one sentence. A large PR is not automatically a
   problem, but all changes in the PR must serve the same purpose.
 - **Justified complexity.** When a feature adds substantial complexity, such as logic across many
@@ -31,16 +35,19 @@ high-level, mid-level and low-level sections below, and so does the `syft-pr-rev
 
 - Make common user actions easy without preventing less common actions. A user should be able to
   discover the common case through autocomplete and the docstring without consulting the docs.
-  For example, `share_outputs_with_submitter` is a boolean for sharing outputs with the submitter,
-  while `share_files` is a dict for sharing files with other parties. Raise when `share_files`
-  is supplied together with a true `share_outputs_with_submitter` or
-  `share_logs_with_submitter` flag.
+  For example, `client.submit_python_job()` has a boolean `share_outputs_with_submitter` for
+  sharing outputs with the submitter, and a dict `share_files` for sharing files with other
+  parties. Raise when `share_files` is supplied together with a true `share_outputs_with_submitter`
+  or `share_logs_with_submitter` flag. After a run, `job.share_logs()` and `job.share_outputs()`
+  cover the common shares, and `job.share()` shares any file.
 - Users sometimes work directly with syftbox files and folders, so their layout and contents are
   part of the user experience as well as storage. Keep user-visible stored formats simple.
-  Express shares in terms of files and email addresses, not internal item classes.
-- When the same action applies to several kinds of object, give each kind a method with the same
-  verb and the same arguments, such as `share_logs()` and `share_outputs()`. Let users identify an
-  object by stable identifiers, such as email and name, rather than by its position in a list.
+- Let users pass plain values, such as file names and email addresses, not objects of internal
+  classes, so that a user does not have to learn how to build those objects. For example,
+  `share_files` maps each file to the email addresses that may read it:
+  `{"stdout.txt": ["ds@example.org"]}`.
+- Let users identify an object by stable identifiers, such as email and name, rather than by its
+  position in a list.
 - A warning or error names the attempted action, the affected object and the reason. When the
   system repairs state automatically, report what state was repaired.
 - When you add an argument to a user-facing function, describe the argument in both the docstring
@@ -48,12 +55,14 @@ high-level, mid-level and low-level sections below, and so does the `syft-pr-rev
 
 ### Function and method structure
 
-- Put the decision to perform an optional action in the caller, not in the function that performs
-  the action. When the action function must make that decision itself, prefix its name with
-  `maybe_`, as in `maybe_do_x()`.
+- For functions, put the logic to decide for an optional action in the caller, not in the function
+  that performs the action. When the action function must make that decision itself, prefix its name
+  with `maybe_`, as in `maybe_do_x()`.
 
-  Do not return `None` to tell the caller to skip a step. Write a function that answers the yes/no
-  question, and let the caller check that function's answer:
+  A similar pattern is also advised against: when a function bundles both a condition to return
+  something plus an optional return object, move the condition into the caller. Do not return `None`
+  to tell the caller to skip a step. Write a function that answers the yes/no question, and let the
+  caller check that function's answer:
 
   ```python
   # not this
@@ -102,13 +111,17 @@ high-level, mid-level and low-level sections below, and so does the `syft-pr-rev
 - When two functions do the same work, keep the work in one function and call that function from
   both places. A repeated line or two is fine.
 - Keep each piece of state in one place. A cache may hold a copy. Keep the state of an object on
-  that object, not in a separate dict keyed by the object's id: `Peer.state_at_start`, not a
-  `PeerManager` dict keyed by peer email.
-- When two kinds of input follow the same rule, handle them in one code path, not with a flag that
-  sends them down two paths. When callers must provide a value, make the argument required instead
-  of adding an optional argument and a fallback path.
+  that object, such as `Peer.state_at_start`, not in a separate dict keyed by the object's id.
+- Handle two similar cases the same way, in one code path. For example, the DO once gave each
+  outgoing message a `planned` flag: a failed planned message was dropped, and any other failed
+  message went back on the queue. Now every message gets the same handling, and the flag is gone.
+- When callers must provide a value, make the argument required instead of optional with a
+  fallback. For example, `grant_peer_info_read()` requires `peer_info`: a fallback to the current
+  version would write a peer info file without the encryption policy.
 - When you rename a concept, change every use of the old name, including file names and docs, and
   keep no alias.
+- Do not give a new name to something that already has one. When the code says `read_permissions`
+  everywhere, do not call it `disclosures` now.
 - Give each field, name or user-visible label one consistent meaning:
   - Do not change the meaning between cases. A job's "Approval" row says how the job was approved:
     manually or automatically. An enclave job should not use that row to identify "every data
@@ -144,10 +157,11 @@ Raise errors by default. Do not return a bool or `None` to signal that an operat
 function that answers a yes/no question, such as `log_is_truncated()`, returns a bool, but must not
 turn an error into `False`.
 
-- In a loop over peers, messages or files, log a failed item with its error, skip the item, and go
-  on with the other items. Retry a failed send a few times, then log the failure and drop the
-  message. Reuse the DO's limit, `MAX_SEND_ATTEMPTS` in `syft/sync/sync/datasite_owner_syncer.py`,
-  instead of adding another limit.
+- Some cases need something else. For example, when one failed item must not stop the work on the
+  other items, such as a sync that sends to many peers, log the failed item with its error, skip it,
+  and go on with the others. A failed send can be retried a few times, then logged and dropped.
+  Reuse the DO's limit, `MAX_SEND_ATTEMPTS` in `syft/sync/sync/datasite_owner_syncer.py`, instead of
+  adding another limit.
 - Raise on invalid input from the caller. For data received from a peer, keep the valid part. For
   example, `validate_read_permissions()` raises on the caller's input, and
   `validate_read_permissions_as_do()` keeps the valid entries of the read permissions a DS wrote.
@@ -160,9 +174,9 @@ a stored format, increase the format version and keep reading the old version.
 `dev-guidelines/architecture/migrations.md` explains which state needs a version and how to add
 one.
 
-- Keep stored formats simple: use bytes rather than a union of content types, and store a
-  path rather than another copy of a file. For example, `CheckpointFileV2.content` is bytes, with
-  text saved as UTF-8.
+- Keep stored formats simple: store the content of a user's file as bytes rather than a union of
+  content types, and store a path rather than another copy of a file. For example,
+  `CheckpointFileV2.content` is bytes, with text saved as UTF-8.
 - Normalize input, such as email addresses, once where syft reads the input: `lowercase_email()`
   runs in the validators of the models that syft loads, such as the checkpoint and rolling state
   models. After that, compare values exactly.
@@ -185,8 +199,13 @@ For example, `DataSiteWatcherCacheConfig.message_download_folder` gives
   real Drive: do not turn a step off in mock mode, such as saving and restoring state, because then
   no unit test runs that step. Construct a test client from its config rather than patching the
   client after construction.
-- Test a validation check in the tests for the class that owns the check. Cover each configuration
-  mode that changes the code path, such as encryption on and off.
+- When a method raises on a missing file or bad input, test that by calling the method directly,
+  not by running a whole scenario that reaches it. For example,
+  `test_approve_refuses_when_approval_file_missing` calls `EnclaveJobInfo.approve()` on a job in a
+  temporary folder. It does not run an enclave job with two DOs, a DS and the enclave.
+- When a setting changes which code runs, run the tests once for each value of the setting. For
+  example, every protocol downgrade test runs once with encryption off and once with encryption on,
+  through a parametrized `pair` fixture.
 - A test name describes the behavior being tested without requiring a reader to open the test.
   A name of 5 or 6 words is fine. Drop articles and padding words:
   `test_no_hint_when_do_owns_no_jobs`, not
@@ -224,10 +243,8 @@ Integration tests need OAuth tokens in the `credentials/` folder, and the env va
 
 ### Naming
 
-- Use established terms, and the terms the code already uses. When the code says
-  `read_permissions` everywhere, do not call it `disclosures` now. Prefer a plain word to jargon,
-  such as `SendQueue`, not `Spool`, and use the same term in the API, the helpers, the file names
-  and the docs.
+- Use established terms. Prefer a plain word to jargon, such as `SendQueue`, not `Spool`, and use
+  the same term in the API, the helpers, the file names and the docs.
 - A function or method name states the operation and its target: prefer
   `client.submit_python_job()` over `client.submit()`. A caller should know the operation and its
   target without opening the function. This matters even more with agentic coding, because we
@@ -272,9 +289,6 @@ Integration tests need OAuth tokens in the `credentials/` folder, and the env va
 - Keep imports at the top of the file where possible, in this order: standard library,
   third-party, local. An import inside a function is fine only to break a circular import.
 - Give every public function type hints.
-- Configure a class through its config, not through a callback set after construction. For
-  example, `DataSiteWatcherCacheConfig.freeze_private_datasets`, not a filter callback that the
-  enclave sets on the cache.
 - Remove code that adds no value, such as a method with no caller, a check that the caller or the
   callee already does, or a one-line helper with one caller.
 - Write docstrings in Google style. When changing a function, update the function's docstring and
