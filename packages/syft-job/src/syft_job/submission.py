@@ -13,7 +13,7 @@ import os
 import shutil
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Literal, Optional, TypeVar
 from uuid import uuid4
 
 from pydantic import BaseModel
@@ -215,19 +215,23 @@ def copy_submission(source: Path, target: Path) -> None:
             shutil.copy2(path, destination)
 
 
-def read_owner_record(path: Path) -> Optional[OwnerJobRecord]:
-    """The record at ``path``, or None when absent or unreadable."""
+M = TypeVar("M", bound=BaseModel)
+
+
+def read_model_file(path: Path, model: type[M]) -> Optional[M]:
+    """The model at ``path``, or None when the file is absent or unreadable."""
     try:
-        return OwnerJobRecord.model_validate_json(path.read_text())
+        return model.model_validate_json(path.read_text())
     except (OSError, ValueError):
         return None
 
 
-def claim_owner_record(path: Path, record: OwnerJobRecord) -> bool:
-    """Create the record only if there is none; True when this call created it.
+def claim_model_file(path: Path, obj: BaseModel) -> bool:
+    """Create the file only if there is none; True when this call created it.
 
-    Two data owner processes can receive the same job at once. Only the one
-    that creates the record finishes the receipt.
+    The create is atomic (O_EXCL), so of two processes going for the same path,
+    only the one that creates the file wins. This needs a folder where only one
+    process can create a given file, which holds on a local disk.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -235,56 +239,18 @@ def claim_owner_record(path: Path, record: OwnerJobRecord) -> bool:
     except FileExistsError:
         return False
     with os.fdopen(fd, "w") as f:
-        f.write(record.model_dump_json())
+        f.write(obj.model_dump_json())
         f.flush()
         os.fsync(f.fileno())
     return True
 
 
-def write_owner_record(path: Path, record: OwnerJobRecord) -> None:
-    """Replace the record in one step, so a reader never sees half of it."""
+def replace_model_file(path: Path, obj: BaseModel) -> None:
+    """Replace the file in one step, so a reader never sees half of it."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
     try:
-        temporary.write_text(record.model_dump_json())
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
-
-
-def read_assignment(path: Path) -> Optional[JobAssignment]:
-    """The assignment at ``path``, or None when absent or unreadable."""
-    try:
-        return JobAssignment.model_validate_json(path.read_text())
-    except (OSError, ValueError):
-        return None
-
-
-def create_assignment(path: Path, assignment: JobAssignment) -> bool:
-    """Create the assignment only if there is none; True when this call created it.
-
-    The create is atomic (O_EXCL), so when two processes go for the same job,
-    only the one that creates the file runs it. This needs a folder where only
-    one process can create a given file, which holds on a local disk.
-    """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    except FileExistsError:
-        return False
-    with os.fdopen(fd, "w") as f:
-        f.write(assignment.model_dump_json())
-        f.flush()
-        os.fsync(f.fileno())
-    return True
-
-
-def write_assignment(path: Path, assignment: JobAssignment) -> None:
-    """Replace the assignment in one step, so a reader never sees half of it."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
-    try:
-        temporary.write_text(assignment.model_dump_json())
+        temporary.write_text(obj.model_dump_json())
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)

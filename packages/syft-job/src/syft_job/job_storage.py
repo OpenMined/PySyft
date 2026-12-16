@@ -24,12 +24,9 @@ from .submission import (
     REQUEST_FILE_NAME,
     JobAssignment,
     OwnerJobRecord,
-    claim_owner_record,
-    create_assignment,
-    read_assignment,
-    read_owner_record,
-    write_assignment,
-    write_owner_record,
+    claim_model_file,
+    read_model_file,
+    replace_model_file,
 )
 
 logger = logging.getLogger(__name__)
@@ -170,26 +167,26 @@ class JobStorage:
         return self.review_dir(ref) / OWNER_RECORD_FILENAME
 
     def read_owner_record(self, ref: JobRef) -> Optional[OwnerJobRecord]:
-        return read_owner_record(self.owner_record_path(ref))
+        return read_model_file(self.owner_record_path(ref), OwnerJobRecord)
 
     def claim_owner_record(self, ref: JobRef, record: OwnerJobRecord) -> bool:
-        return claim_owner_record(self.owner_record_path(ref), record)
+        return claim_model_file(self.owner_record_path(ref), record)
 
     def write_owner_record(self, ref: JobRef, record: OwnerJobRecord) -> None:
-        write_owner_record(self.owner_record_path(ref), record)
+        replace_model_file(self.owner_record_path(ref), record)
 
     # -- assignment (owner side, in review/ with no grant) -------------------------
     def assignment_path(self, ref: JobRef) -> Path:
         return self.review_dir(ref) / ASSIGNMENT_FILENAME
 
     def read_assignment(self, ref: JobRef) -> Optional[JobAssignment]:
-        return read_assignment(self.assignment_path(ref))
+        return read_model_file(self.assignment_path(ref), JobAssignment)
 
     def create_assignment(self, ref: JobRef, assignment: JobAssignment) -> bool:
-        return create_assignment(self.assignment_path(ref), assignment)
+        return claim_model_file(self.assignment_path(ref), assignment)
 
     def write_assignment(self, ref: JobRef, assignment: JobAssignment) -> None:
-        write_assignment(self.assignment_path(ref), assignment)
+        replace_model_file(self.assignment_path(ref), assignment)
 
     def delete_assignment(self, ref: JobRef) -> None:
         self.assignment_path(ref).unlink(missing_ok=True)
