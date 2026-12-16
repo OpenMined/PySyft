@@ -22,7 +22,11 @@ from syft.sync.connections.webrtc.peer_connections import (
     OnOpen,
     PeerConnections,
 )
-from syft.sync.connections.webrtc.signaling.signaling import IceServers, Signaling
+from syft.sync.connections.webrtc.signaling.signaling import (
+    IceServers,
+    SignalHandlers,
+    Signaling,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -273,14 +277,14 @@ class AiortcPeerConnections(PeerConnections):
         # A task, so that two calls at the same time share one sign-in. With
         # the shield, a cancelled caller does not cancel the shared task.
         if self._sign_in_task is None or sign_in_failed(self._sign_in_task):
+            handlers = SignalHandlers(
+                on_offer=self._answer,
+                on_hello=self._on_hello,
+                on_closed=self._on_signaling_closed,
+                on_answer_failed=self._on_answer_failed,
+            )
             self._sign_in_task = asyncio.ensure_future(
-                self.signaling.listen(
-                    self.email,
-                    self._answer,
-                    self._on_hello,
-                    self._on_signaling_closed,
-                    self._on_answer_failed,
-                )
+                self.signaling.listen_in_background(self.email, handlers)
             )
         await asyncio.shield(self._sign_in_task)
 

@@ -32,26 +32,31 @@ class IceServerSet:
 IceServerSource = Callable[[], Awaitable[IceServerSet]]
 
 
+@dataclass(frozen=True)
+class SignalHandlers:
+    """What a listening client does with the signals that reach it."""
+
+    # Answers each offer.
+    on_offer: OnOffer
+    # Gets each hello.
+    on_hello: OnHello
+    # Gets the reason when the session ends before ``close``.
+    on_closed: OnClosed
+    # Gets the reason when an answer fails for another reason than a refusal.
+    on_answer_failed: OnAnswerFailed
+
+
 class Signaling(ABC):
     """Tells peers that a client is online, and carries one peer's offer to
     another and the answer back."""
 
     @abstractmethod
-    async def listen(
-        self,
-        email: str,
-        on_offer: OnOffer,
-        on_hello: OnHello,
-        on_closed: OnClosed,
-        on_answer_failed: OnAnswerFailed,
-    ) -> None:
-        """Listen for hellos and offers to ``email``.
+    async def listen_in_background(self, email: str, handlers: SignalHandlers) -> None:
+        """Start a session that listens for hellos and offers to ``email``, and
+        return when it listens.
 
-        ``on_offer`` answers each offer. ``on_hello`` gets each hello.
-        ``on_closed`` gets the reason when the session ends before ``close``.
-        ``on_answer_failed`` gets the reason when an answer fails for another
-        reason than a refusal. The callbacks run on the loop that called
-        ``listen``.
+        From then on, the signaling gives each signal to ``handlers``, on the
+        loop that called this method.
         """
 
     @abstractmethod

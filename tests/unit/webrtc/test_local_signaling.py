@@ -4,6 +4,7 @@ import asyncio
 
 import pytest
 
+from syft.sync.connections.webrtc.signaling.signaling import SignalHandlers
 from syft.sync.connections.webrtc.signaling.local_signaling import LocalSignaling
 
 DO = "do@example.com"
@@ -30,7 +31,9 @@ def test_offer_reaches_listener_and_returns_its_answer():
         async def answer(sender: str, sdp: str) -> str:
             return f"answer from {DO} to {sender}: {sdp}"
 
-        await signaling.listen(DO, answer, ignore_hello, ignore_error, ignore_error)
+        await signaling.listen_in_background(
+            DO, SignalHandlers(answer, ignore_hello, ignore_error, ignore_error)
+        )
         return await signaling.offer(DS, DO, "offer")
 
     assert asyncio.run(exchange()) == f"answer from {DO} to {DS}: offer"
@@ -49,9 +52,11 @@ def test_hello_reaches_only_peers_that_listen():
         def on_hello(sender: str, session: str) -> None:
             hellos.append((sender, session))
 
-        await signaling.listen(DO, answer_nothing, on_hello, ignore_error, ignore_error)
-        await signaling.listen(
-            DS, answer_nothing, ignore_hello, ignore_error, ignore_error
+        await signaling.listen_in_background(
+            DO, SignalHandlers(answer_nothing, on_hello, ignore_error, ignore_error)
+        )
+        await signaling.listen_in_background(
+            DS, SignalHandlers(answer_nothing, ignore_hello, ignore_error, ignore_error)
         )
 
         await signaling.hello(DS, [DO, OTHER_DS])

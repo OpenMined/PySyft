@@ -179,4 +179,4 @@ def signalings_of_peers(
 
 def end_stream(signaling: FirebaseSignaling) -> None:
     """Cut the stream of ``signaling``, as a lost network does."""
-    signaling._stream._socket.shutdown(socket.SHUT_RDWR)
+    signaling._inbox.stream._socket.shutdown(socket.SHUT_RDWR)

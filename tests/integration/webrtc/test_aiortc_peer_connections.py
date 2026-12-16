@@ -39,9 +39,9 @@ CHANNEL_END_SECONDS = 3
 class SlowSignaling(LocalSignaling):
     """LocalSignaling whose sign-in takes a while, as a slow server does."""
 
-    async def listen(self, *args: Any) -> None:
+    async def listen_in_background(self, *args: Any) -> None:
         await asyncio.sleep(SLOW_SIGN_IN_SECONDS)
-        await super().listen(*args)
+        await super().listen_in_background(*args)
 
 
 class CountingSignaling(LocalSignaling):

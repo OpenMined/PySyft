@@ -8,6 +8,7 @@ import time
 
 import pytest
 
+from syft.sync.connections.webrtc.signaling.signaling import SignalHandlers
 from syft.sync.connections.webrtc.real.aiortc_peer_connections import (
     AiortcPeerConnections,
 )
@@ -174,8 +175,12 @@ def test_refused_offer_reaches_offerer(tmp_path):
         raise ConnectionRefusedError(f"{sender} is not a peer of {DS}")
 
     async def offer_to_refusing_peer() -> None:
-        await ds_signaling.listen(DS, refuse, ignore, ignore, ignore)
-        await do_signaling.listen(DO, refuse, ignore, ignore, ignore)
+        await ds_signaling.listen_in_background(
+            DS, SignalHandlers(refuse, ignore, ignore, ignore)
+        )
+        await do_signaling.listen_in_background(
+            DO, SignalHandlers(refuse, ignore, ignore, ignore)
+        )
         try:
             await do_signaling.offer(DO, DS, "v=0")
         finally:
@@ -195,13 +200,17 @@ def test_offer_sent_before_listen_is_not_answered(tmp_path):
         return sdp
 
     async def offer_before_and_after_do_listens() -> None:
-        await ds_signaling.listen(DS, record_offer, ignore, ignore, ignore)
+        await ds_signaling.listen_in_background(
+            DS, SignalHandlers(record_offer, ignore, ignore, ignore)
+        )
         try:
             with pytest.raises(TimeoutError):
                 await asyncio.wait_for(
                     ds_signaling.offer(DS, DO, "v=0"), OFFER_WRITE_SECONDS
                 )
-            await do_signaling.listen(DO, record_offer, ignore, ignore, ignore)
+            await do_signaling.listen_in_background(
+                DO, SignalHandlers(record_offer, ignore, ignore, ignore)
+            )
             try:
                 await asyncio.wait_for(
                     ds_signaling.offer(DS, DO, "v=0"), TIMEOUT_SECONDS
@@ -224,8 +233,12 @@ def test_failed_answer_reaches_on_answer_failed(tmp_path):
         raise ConnectionError("The TURN function is down")
 
     async def offer_to_failing_peer() -> None:
-        await ds_signaling.listen(DS, fail_to_answer, ignore, ignore, failures.append)
-        await do_signaling.listen(DO, fail_to_answer, ignore, ignore, ignore)
+        await ds_signaling.listen_in_background(
+            DS, SignalHandlers(fail_to_answer, ignore, ignore, failures.append)
+        )
+        await do_signaling.listen_in_background(
+            DO, SignalHandlers(fail_to_answer, ignore, ignore, ignore)
+        )
         try:
             with pytest.raises(TimeoutError):
                 await asyncio.wait_for(

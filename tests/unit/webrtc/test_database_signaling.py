@@ -6,6 +6,7 @@ import threading
 
 import pytest
 
+from syft.sync.connections.webrtc.signaling.signaling import SignalHandlers
 from syft.sync.connections.webrtc.firebase.database import (
     FirebaseStreamEvent,
     email_key,
@@ -93,8 +94,9 @@ def test_failed_sign_in_is_no_ended_session():
 
     async def sign_in() -> None:
         signaling = FirebaseSignaling(RefusingDatabase(), no_ice_servers)
-        await signaling.listen(
-            "ds@example.com", answer_nothing, ignore, ended.append, ignore
+        await signaling.listen_in_background(
+            "ds@example.com",
+            SignalHandlers(answer_nothing, ignore, ended.append, ignore),
         )
 
     with pytest.raises(ConnectionError, match="401"):

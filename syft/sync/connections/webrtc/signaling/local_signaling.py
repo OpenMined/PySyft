@@ -6,21 +6,17 @@ from dataclasses import dataclass
 
 from syft.sync.connections.webrtc.signaling.signaling import (
     IceServerSet,
-    OnAnswerFailed,
-    OnClosed,
-    OnHello,
-    OnOffer,
+    SignalHandlers,
     Signaling,
 )
 
 
 @dataclass(frozen=True)
 class Listener:
-    on_offer: OnOffer
-    on_hello: OnHello
-    # A new id at each listen.
+    handlers: SignalHandlers
+    # A new id at each listen_in_background.
     session: str
-    # The loop that runs both callbacks.
+    # The loop that runs the handlers.
     loop: asyncio.AbstractEventLoop
 
 
@@ -35,19 +31,12 @@ class LocalSignaling(Signaling):
         # email -> its listener
         self._listeners: dict[str, Listener] = {}
 
-    async def listen(
-        self,
-        email: str,
-        on_offer: OnOffer,
-        on_hello: OnHello,
-        on_closed: OnClosed,
-        on_answer_failed: OnAnswerFailed,
-    ) -> None:
+    async def listen_in_background(self, email: str, handlers: SignalHandlers) -> None:
         """A session in one process ends only at ``close``, so ``on_closed``
         never runs. A failed answer goes to the offerer as an error, so
         ``on_answer_failed`` never runs."""
         self._listeners[email] = Listener(
-            on_offer, on_hello, uuid.uuid4().hex, asyncio.get_running_loop()
+            handlers, uuid.uuid4().hex, asyncio.get_running_loop()
         )
 
     async def ice_servers(self, email: str) -> IceServerSet:
@@ -59,14 +48,16 @@ class LocalSignaling(Signaling):
         for peer in peers:
             if peer in self._listeners:
                 listener = self._listeners[peer]
-                listener.loop.call_soon_threadsafe(listener.on_hello, email, session)
+                listener.loop.call_soon_threadsafe(
+                    listener.handlers.on_hello, email, session
+                )
 
     async def offer(self, sender: str, receiver: str, sdp: str) -> str:
         if receiver not in self._listeners:
             raise ConnectionError(f"{receiver} is not listening for offers")
         listener = self._listeners[receiver]
         answer = asyncio.run_coroutine_threadsafe(
-            listener.on_offer(sender, sdp), listener.loop
+            listener.handlers.on_offer(sender, sdp), listener.loop
         )
         return await asyncio.wrap_future(answer)
 
