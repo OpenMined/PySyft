@@ -28,10 +28,6 @@ class IceServerSet:
     lifetime_seconds: float | None
 
 
-# Each call returns the ICE servers for one new peer connection.
-IceServerSource = Callable[[], Awaitable[IceServerSet]]
-
-
 @dataclass(frozen=True)
 class SignalHandlers:
     """What a listening client does with the signals that reach it."""
@@ -60,8 +56,19 @@ class Signaling(ABC):
         """
 
     @abstractmethod
-    async def ice_servers(self, email: str) -> IceServerSet:
-        """Return the ICE servers for a new peer connection of ``email``."""
+    async def ice_servers(self, email: str, relay: bool) -> IceServerSet:
+        """Return the ICE servers for a new peer connection of ``email``.
+
+        ICE servers help two peers find a path between them. STUN servers find
+        the public address of a peer, for a direct path. With ``relay``, the
+        set also holds TURN servers with new credentials. They relay the
+        traffic when no direct path works.
+        """
+
+    @abstractmethod
+    def has_relay(self) -> bool:
+        """Return whether ``ice_servers`` can give TURN servers, so that a
+        connect can try again through a relay."""
 
     @abstractmethod
     async def hello(self, email: str, peers: list[str]) -> None:

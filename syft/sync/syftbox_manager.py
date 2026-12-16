@@ -42,10 +42,7 @@ from syft.sync.connections.webrtc.firebase.database_signaling import (
     FirebaseSignaling,
 )
 from syft.sync.connections.webrtc.firebase.project import FirebaseProject
-from syft.sync.connections.webrtc.firebase.turn import (
-    TurnCredentialsClient,
-    no_ice_servers,
-)
+from syft.sync.connections.webrtc.firebase.turn import TurnCredentialsClient
 from syft.sync.connections.webrtc.local_owner_store import (
     OWNER_STORE_PATH,
     LocalOwnerStoreConnection,
@@ -56,7 +53,6 @@ from syft.sync.connections.webrtc.mock.fake_peer_connections import (
 )
 from syft.sync.connections.webrtc.peer_connections import PeerConnections
 from syft.sync.connections.webrtc.signaling.local_signaling import LocalSignaling
-from syft.sync.connections.webrtc.signaling.signaling import IceServerSource
 from syft.sync.connections.webrtc.webrtc_collections import WebRTCCollectionsConnection
 from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
 from syft.sync.connections.webrtc.webrtc_p2p import WebRTCP2PConnection
@@ -721,13 +717,14 @@ class SyftboxManager(BaseModelCallbackMixin):
             project, session_path, load_refresh_token(session_path)
         )
         database = FirebaseDatabaseClient(project, session)
-        if project.turn_function_url is None:
-            ice_server_source: IceServerSource = no_ice_servers
-        else:
-            ice_server_source = TurnCredentialsClient(
-                project.turn_function_url, session
-            )
-        signaling = FirebaseSignaling(database, ice_server_source)
+        stun_servers = [{"urls": url} for url in project.stun_urls]
+        has_turn_function = project.turn_function_url is not None
+        turn_client = (
+            TurnCredentialsClient(project.turn_function_url, session)
+            if has_turn_function and webrtc.turn_relay
+            else None
+        )
+        signaling = FirebaseSignaling(database, stun_servers, turn_client)
         p2p = WebRTCP2PConnection(config.email, config.syftbox_folder)
         p2p.open(AiortcPeerConnections(signaling))
         peering_config = FirebaseDatabasePeeringConfig(

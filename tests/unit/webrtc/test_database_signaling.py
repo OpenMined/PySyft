@@ -6,7 +6,10 @@ import threading
 
 import pytest
 
-from syft.sync.connections.webrtc.signaling.signaling import SignalHandlers
+from syft.sync.connections.webrtc.signaling.signaling import (
+    IceServerSet,
+    SignalHandlers,
+)
 from syft.sync.connections.webrtc.firebase.database import (
     FirebaseStreamEvent,
     email_key,
@@ -20,7 +23,6 @@ from syft.sync.connections.webrtc.firebase.database_signaling import (
     Signal,
     signals_in_firebase_event,
 )
-from syft.sync.connections.webrtc.firebase.turn import no_ice_servers
 
 SENDER_KEY = "ds@example,com"
 REFUSAL_DELAY_SECONDS = 0.1
@@ -93,7 +95,7 @@ def test_failed_sign_in_is_no_ended_session():
     ended: list[ConnectionError] = []
 
     async def sign_in() -> None:
-        signaling = FirebaseSignaling(RefusingDatabase(), no_ice_servers)
+        signaling = FirebaseSignaling(RefusingDatabase(), [], None)
         await signaling.listen_in_background(
             "ds@example.com",
             SignalHandlers(answer_nothing, ignore, ended.append, ignore),
@@ -102,3 +104,40 @@ def test_failed_sign_in_is_no_ended_session():
     with pytest.raises(ConnectionError, match="401"):
         asyncio.run(sign_in())
     assert ended == []
+
+
+STUN_SERVERS = [{"urls": "stun:stun.example.com:3478"}]
+TURN_SERVERS = IceServerSet(
+    [{"urls": "turn:turn.example.com:3478", "username": "u", "credential": "c"}],
+    14400.0,
+)
+
+
+class FakeTurnClient:
+    """A TURN client that counts its requests for credentials."""
+
+    def __init__(self):
+        self.requests = 0
+
+    async def ice_servers(self) -> IceServerSet:
+        self.requests += 1
+        return TURN_SERVERS
+
+
+def test_direct_ice_servers_hold_only_stun():
+    turn_client = FakeTurnClient()
+    signaling = FirebaseSignaling(RefusingDatabase(), STUN_SERVERS, turn_client)
+
+    ice_servers = asyncio.run(signaling.ice_servers("ds@example.com", relay=False))
+
+    assert ice_servers == IceServerSet(STUN_SERVERS, None)
+    assert turn_client.requests == 0
+
+
+def test_relay_ice_servers_add_turn_credentials():
+    signaling = FirebaseSignaling(RefusingDatabase(), STUN_SERVERS, FakeTurnClient())
+
+    ice_servers = asyncio.run(signaling.ice_servers("ds@example.com", relay=True))
+
+    expected_servers = [*STUN_SERVERS, *TURN_SERVERS.servers]
+    assert ice_servers == IceServerSet(expected_servers, TURN_SERVERS.lifetime_seconds)

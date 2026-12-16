@@ -11,6 +11,9 @@ class SyftboxSettings(BaseSettings):
     # both values to its users.
     firebase_project_id: str | None = Field(default=None)
     firebase_api_key: str | None = Field(default=None)
+    # False turns off the TURN relay of WebRTC mode, so peers connect only
+    # directly.
+    webrtc_turn_relay: bool = Field(default=True)
 
 
 settings = SyftboxSettings()

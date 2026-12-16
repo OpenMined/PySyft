@@ -39,9 +39,12 @@ class LocalSignaling(Signaling):
             handlers, uuid.uuid4().hex, asyncio.get_running_loop()
         )
 
-    async def ice_servers(self, email: str) -> IceServerSet:
+    async def ice_servers(self, email: str, relay: bool) -> IceServerSet:
         # Peers in one process reach each other with no STUN or TURN server.
         return IceServerSet([], None)
+
+    def has_relay(self) -> bool:
+        return False
 
     async def hello(self, email: str, peers: list[str]) -> None:
         session = self._listeners[email].session

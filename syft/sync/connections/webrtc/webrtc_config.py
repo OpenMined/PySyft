@@ -21,6 +21,8 @@ class WebRTCConfig(ConnectionConfig):
     # The host of the Firebase emulators that replace the project, or None for
     # the real project.
     firebase_emulator_host: str | None = None
+    # False turns the TURN relay off: peers then connect only directly.
+    turn_relay: bool = True
 
     @field_validator("firebase_project_id", "firebase_api_key")
     @classmethod

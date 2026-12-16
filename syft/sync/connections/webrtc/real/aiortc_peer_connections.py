@@ -30,8 +30,12 @@ from syft.sync.connections.webrtc.signaling.signaling import (
 
 logger = logging.getLogger(__name__)
 
-# The round trips of the signaling and the TURN request take seconds each.
-CONNECT_TIMEOUT_SECONDS = 20.0
+# The round trips of the signaling and the TURN request take seconds each, and
+# a connect can make a direct attempt and then an attempt through the relay.
+CONNECT_TIMEOUT_SECONDS = 30.0
+# How long a direct attempt, with STUN only, may take before the offering side
+# tries again through the TURN relay.
+DIRECT_CONNECT_TIMEOUT_SECONDS = 10.0
 CHANNEL_LABEL = "syft"
 # The offering side opens a new peer connection after this part of the
 # lifetime of its TURN credentials.
@@ -289,8 +293,33 @@ class AiortcPeerConnections(PeerConnections):
         await asyncio.shield(self._sign_in_task)
 
     async def _connect(self, peer: str) -> None:
+        """Connect to ``peer`` directly, with STUN only. If no channel opens in
+        time, and the signaling has a TURN relay, connect again through the
+        relay. TURN on the offering side alone is enough to relay."""
         await self._maybe_sign_in()
-        ice_servers = await self.signaling.ice_servers(self.email)
+        if not self.signaling.has_relay():
+            await self._connect_once(peer, relay=False)
+            logger.info("Connected to %s directly; the TURN relay is off", peer)
+            return
+        try:
+            await asyncio.wait_for(
+                self._connect_once(peer, relay=False), DIRECT_CONNECT_TIMEOUT_SECONDS
+            )
+        except TimeoutError:
+            logger.info(
+                "No direct channel to %s opened in %s s; trying the TURN relay",
+                peer,
+                DIRECT_CONNECT_TIMEOUT_SECONDS,
+            )
+            await self._connect_once(peer, relay=True)
+            logger.info("Connected to %s with the TURN relay", peer)
+        else:
+            logger.info("Connected to %s directly", peer)
+
+    async def _connect_once(self, peer: str, relay: bool) -> None:
+        """Offer a new peer connection to ``peer``, and wait until its channel
+        opens. With ``relay``, the connection also gets TURN servers."""
+        ice_servers = await self.signaling.ice_servers(self.email, relay)
         rtc = await self._new_rtc_connection(peer, ice_servers.servers)
         channel = rtc.createDataChannel(CHANNEL_LABEL)
         self._use_channel(peer, channel)
@@ -332,7 +361,8 @@ class AiortcPeerConnections(PeerConnections):
         if sender.lower() not in self._peers:
             raise ConnectionRefusedError(f"{sender} is not a peer of {self.email}")
         peer = self._peers[sender.lower()]
-        ice_servers = await self.signaling.ice_servers(self.email)
+        # The offering side adds the relay when a direct path fails.
+        ice_servers = await self.signaling.ice_servers(self.email, relay=False)
         rtc = await self._new_rtc_connection(peer, ice_servers.servers)
 
         # aiortc hands over the channel already open.

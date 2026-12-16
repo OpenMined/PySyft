@@ -39,6 +39,16 @@ def test_webrtc_login_runs_no_drive_version_check(monkeypatch):
     assert login._maybe_check_drive_versions(login.LoginTarget(EMAIL, webrtc)) is False
 
 
+def test_webrtc_login_reads_turn_relay_setting(monkeypatch):
+    monkeypatch.setattr(login.settings, "firebase_project_id", PROJECT_ID)
+    monkeypatch.setattr(login.settings, "firebase_api_key", API_KEY)
+    monkeypatch.setattr(login.settings, "webrtc_turn_relay", False)
+
+    target = login._resolve_login_target(EMAIL, None, webrtc=True)
+
+    assert target.connection_config.turn_relay is False
+
+
 def test_webrtc_login_without_firebase_project_raises(monkeypatch):
     monkeypatch.setattr(login.settings, "firebase_project_id", None)
     monkeypatch.setattr(login.settings, "firebase_api_key", API_KEY)

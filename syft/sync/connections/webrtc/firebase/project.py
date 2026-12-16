@@ -12,6 +12,7 @@ TURN_FUNCTION_URL = (
 )
 # The default Realtime Database of a project, in us-central1.
 DATABASE_URL = "https://{database}.firebaseio.com"
+PUBLIC_STUN_URL = "stun:stun.l.google.com:19302"
 DEFAULT_DATABASE = "{project_id}-default-rtdb"
 # The emulator ports in infra/firebase/firebase.json.
 AUTH_EMULATOR_PORT = 9099
@@ -34,6 +35,9 @@ class FirebaseProject:
     database_namespace: str | None
     # None on the emulators, because they run no Cloud Function.
     turn_function_url: str | None
+    # The STUN servers of the clients. None on the emulators, so that their
+    # tests need no internet access.
+    stun_urls: tuple[str, ...]
 
     @classmethod
     def from_config(cls, config: WebRTCConfig) -> "FirebaseProject":
@@ -54,6 +58,7 @@ class FirebaseProject:
                 turn_function_url=TURN_FUNCTION_URL.format(
                     project_id=config.firebase_project_id
                 ),
+                stun_urls=(PUBLIC_STUN_URL,),
             )
         auth_emulator = f"http://{config.firebase_emulator_host}:{AUTH_EMULATOR_PORT}"
         return cls(
@@ -68,4 +73,5 @@ class FirebaseProject:
                 project_id=config.firebase_project_id
             ),
             turn_function_url=None,
+            stun_urls=(),
         )

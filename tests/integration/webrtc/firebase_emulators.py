@@ -31,7 +31,6 @@ from syft.sync.connections.webrtc.firebase.project import (
     DATABASE_EMULATOR_PORT,
     FirebaseProject,
 )
-from syft.sync.connections.webrtc.firebase.turn import no_ice_servers
 from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
 
 # A project id that starts with "demo-" needs no real project and no login.
@@ -167,7 +166,7 @@ def signaling_of(email: str, peers: list[str], folder: Path) -> FirebaseSignalin
     database = database_of(email, folder / email)
     for peer in peers:
         database.put(f"acl/{email_key(email)}/{email_key(peer)}", True)
-    return FirebaseSignaling(database, no_ice_servers)
+    return FirebaseSignaling(database, stun_servers=[], turn_client=None)
 
 
 def signalings_of_peers(

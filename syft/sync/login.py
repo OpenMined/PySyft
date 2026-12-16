@@ -164,6 +164,7 @@ def _webrtc_config_from_settings() -> WebRTCConfig:
     return WebRTCConfig(
         firebase_project_id=settings.firebase_project_id,
         firebase_api_key=settings.firebase_api_key,
+        turn_relay=settings.webrtc_turn_relay,
     )
 
 

@@ -51,9 +51,9 @@ class CountingSignaling(LocalSignaling):
         super().__init__()
         self.ice_server_requests = 0
 
-    async def ice_servers(self, email: str) -> IceServerSet:
+    async def ice_servers(self, email: str, relay: bool) -> IceServerSet:
         self.ice_server_requests += 1
-        return await super().ice_servers(email)
+        return await super().ice_servers(email, relay)
 
 
 class FailingCloseSignaling(LocalSignaling):
@@ -85,8 +85,32 @@ class RecordingSignaling(LocalSignaling):
 class ExpiringSignaling(LocalSignaling):
     """LocalSignaling whose ICE servers expire after a moment."""
 
-    async def ice_servers(self, email: str) -> IceServerSet:
+    async def ice_servers(self, email: str, relay: bool) -> IceServerSet:
         return IceServerSet([], SHORT_LIFETIME_SECONDS)
+
+
+class RelaySignaling(LocalSignaling):
+    """LocalSignaling with a TURN relay. It never delivers the first offer, as
+    when no direct path opens, and records the relay flag of each request for
+    ICE servers."""
+
+    def __init__(self):
+        super().__init__()
+        self.relay_requests: list[tuple[str, bool]] = []
+        self.dropped_first_offer = False
+
+    def has_relay(self) -> bool:
+        return True
+
+    async def ice_servers(self, email: str, relay: bool) -> IceServerSet:
+        self.relay_requests.append((email, relay))
+        return await super().ice_servers(email, relay)
+
+    async def offer(self, sender: str, receiver: str, sdp: str) -> str:
+        if not self.dropped_first_offer:
+            self.dropped_first_offer = True
+            await asyncio.Event().wait()
+        return await super().offer(sender, receiver, sdp)
 
 
 class Network:
@@ -348,6 +372,35 @@ def test_connected_peer_gets_no_hello_on_connect_to_peers():
         connect_to_peers(ds, [DO])
 
         assert signaling.hellos == []
+    finally:
+        do.close()
+        ds.close()
+
+
+def test_connect_tries_relay_when_direct_attempt_does_not_open(monkeypatch):
+    monkeypatch.setattr(
+        "syft.sync.connections.webrtc.real.aiortc_peer_connections."
+        "DIRECT_CONNECT_TIMEOUT_SECONDS",
+        SHORT_LIFETIME_SECONDS,
+    )
+    signaling = RelaySignaling()
+    do = AiortcPeerConnections(signaling)
+    ds = AiortcPeerConnections(signaling)
+    opened_on_do: queue.Queue[str] = queue.Queue()
+    do.open(DO, opened_on_do.put, ignore)
+    ds.open(DS, ignore, ignore)
+    try:
+        do.accept_peers([DS])
+        do.maybe_connect_to_peers([])
+        ds.accept_peers([DO])
+
+        ds.connect(DO)
+
+        assert opened_on_do.get(timeout=CONNECT_SECONDS) == DS
+        relay_flags_of_ds = [
+            relay for email, relay in signaling.relay_requests if email == DS
+        ]
+        assert relay_flags_of_ds == [False, True]
     finally:
         do.close()
         ds.close()

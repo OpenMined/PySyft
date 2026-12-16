@@ -22,9 +22,10 @@ from syft.sync.connections.webrtc.firebase.database import (
     email_key,
     email_of_key,
 )
+from syft.sync.connections.webrtc.firebase.turn import TurnCredentialsClient
 from syft.sync.connections.webrtc.signaling.signaling import (
+    IceServers,
     IceServerSet,
-    IceServerSource,
     SignalHandlers,
     Signaling,
 )
@@ -143,10 +144,15 @@ class FirebaseSignaling(Signaling):
     """
 
     def __init__(
-        self, database: FirebaseDatabaseClient, ice_server_source: IceServerSource
+        self,
+        database: FirebaseDatabaseClient,
+        stun_servers: IceServers,
+        turn_client: TurnCredentialsClient | None,
     ):
+        """``turn_client`` is None when the client uses no TURN relay."""
         self._database = database
-        self._ice_server_source = ice_server_source
+        self._stun_servers = stun_servers
+        self._turn_client = turn_client
         # The current sign-in to the inbox. None before the first
         # listen_in_background.
         self._inbox: InboxSession | None = None
@@ -178,15 +184,25 @@ class FirebaseSignaling(Signaling):
         )
         await self._inbox.started
 
-    async def ice_servers(self, email: str) -> IceServerSet:
-        """Raises:
-        ConnectionError: The ICE server source refuses the user, or cannot be
-            reached.
+    async def ice_servers(self, email: str, relay: bool) -> IceServerSet:
+        """Return the STUN servers of the project. With ``relay``, add the
+        servers of the TURN client, with new credentials.
+
+        Raises:
+            ConnectionError: The TURN client is refused, or cannot reach the
+                Cloud Function.
         """
+        if not relay:
+            return IceServerSet(self._stun_servers, None)
         try:
-            return await self._ice_server_source()
+            turn_servers = await self._turn_client.ice_servers()
         except ConnectionUnavailableError as err:
             raise ConnectionError(str(err)) from err
+        servers = [*self._stun_servers, *turn_servers.servers]
+        return IceServerSet(servers, turn_servers.lifetime_seconds)
+
+    def has_relay(self) -> bool:
+        return self._turn_client is not None
 
     async def hello(self, email: str, peers: list[str]) -> None:
         """Raises:
