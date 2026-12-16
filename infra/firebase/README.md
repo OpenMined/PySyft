@@ -72,8 +72,12 @@ export SYFT_FIREBASE_API_KEY=<web-api-key>
 ```python
 import syft as sy
 
-client = sy.login_do(email, webrtc=True)
+client = sy.login_do(email, pure_webrtc=True)
 ```
+
+`pure_webrtc=True` sends messages over WebRTC and peers through this project,
+with no Google Drive. `combined_webrtc_drive=True` does the same, but keeps
+the stores and the datasets on Google Drive, so it also needs a Drive login.
 
 The first login on a machine sends a sign-in link to the email. Copy the
 link from the email, and paste it into the notebook. syft saves the session,
@@ -87,15 +91,14 @@ For development and tests, the Firebase emulators replace the project:
 npx firebase-tools@15.35.0 emulators:start --only auth,database --project demo-syft
 ```
 
-```python
-from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
+```bash
+export SYFT_FIREBASE_PROJECT_ID=demo-syft
+export SYFT_FIREBASE_API_KEY=any-key
+export SYFT_FIREBASE_EMULATOR_HOST=127.0.0.1
+```
 
-webrtc = WebRTCConfig(
-    firebase_project_id="demo-syft",
-    firebase_api_key="any-key",
-    firebase_emulator_host="127.0.0.1",
-)
-client = sy.login_do(email, webrtc=webrtc)
+```python
+client = sy.login_do(email, pure_webrtc=True)
 ```
 
 The emulators run no Cloud Function, so clients get no ICE servers. Peers on

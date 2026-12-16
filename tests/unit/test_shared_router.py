@@ -107,5 +107,5 @@ def test_connections_with_different_logins_are_not_built_yet(p2p_config):
         _drive_config(config.email)
     ).model_copy(update={"p2p_con": p2p_config})
 
-    with pytest.raises(NotImplementedError, match="one login for every connection"):
+    with pytest.raises(NotImplementedError, match="No connections are built for"):
         SyftboxManager.from_config(config)

@@ -22,7 +22,7 @@ from syft.sync.syftbox_manager import (
     SyftboxManagerConfig,
 )
 from syft.sync.sync.collection_spec import CollectionLayout, CollectionSyncSpec
-from syft.sync.connections.drive.grdrive_config import GdriveConnectionConfig
+from syft.sync.connections.config import ConnectionRouterConfig
 from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
 from syft_job import SyftJobConfig
 from syft_datasets.config import SyftBoxConfig, protocol_dir_name
@@ -151,20 +151,22 @@ class SyftRDSClientConfig(BaseModel):
     def for_jupyter(
         cls,
         email,
-        connection_config: GdriveConnectionConfig | WebRTCConfig,
+        connection_router_config: ConnectionRouterConfig,
         has_do_role=False,
         has_ds_role=False,
         **kw,
     ) -> "SyftRDSClientConfig":
-        over_webrtc = isinstance(connection_config, WebRTCConfig)
+        datasets_over_webrtc = isinstance(
+            connection_router_config.collections_con, WebRTCConfig
+        )
         sync = SyftboxManagerConfig.for_jupyter(
             email=email,
-            connection_config=connection_config,
+            connection_router_config=connection_router_config,
             has_do_role=has_do_role,
             has_ds_role=has_ds_role,
             # Datasets do not go over WebRTC yet, so a WebRTC client registers
             # no dataset specs.
-            collection_specs=[] if over_webrtc else DATASET_COLLECTION_SPECS,
+            collection_specs=[] if datasets_over_webrtc else DATASET_COLLECTION_SPECS,
             **kw,
         )
         return cls._compose(sync)
@@ -173,20 +175,22 @@ class SyftRDSClientConfig(BaseModel):
     def for_colab(
         cls,
         email,
-        connection_config: GdriveConnectionConfig | WebRTCConfig,
+        connection_router_config: ConnectionRouterConfig,
         has_do_role=False,
         has_ds_role=False,
         **kw,
     ) -> "SyftRDSClientConfig":
-        over_webrtc = isinstance(connection_config, WebRTCConfig)
+        datasets_over_webrtc = isinstance(
+            connection_router_config.collections_con, WebRTCConfig
+        )
         sync = SyftboxManagerConfig.for_colab(
             email=email,
-            connection_config=connection_config,
+            connection_router_config=connection_router_config,
             has_do_role=has_do_role,
             has_ds_role=has_ds_role,
             # Datasets do not go over WebRTC yet, so a WebRTC client registers
             # no dataset specs.
-            collection_specs=[] if over_webrtc else DATASET_COLLECTION_SPECS,
+            collection_specs=[] if datasets_over_webrtc else DATASET_COLLECTION_SPECS,
             **kw,
         )
         return cls._compose(sync)

@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from syft.sync.connections.config import ConnectionRouterConfig
 from syft.sync.connections.drive.grdrive_config import GdriveConnectionConfig
 from syft.sync.environments.environment import Environment
 from syft.sync.login import (
@@ -44,11 +45,12 @@ def _login(
     email, token_path = _resolve_login_params(email, token_path)
     repair_pending = handle_potential_version_mismatches_on_login(email, token_path)
     drive_config = GdriveConnectionConfig(email=email, token_path=token_path)
+    drive_router = ConnectionRouterConfig.one_connection(drive_config)
 
     if env == Environment.COLAB:
         config = SyftRDSClientConfig.for_colab(
             email=email,
-            connection_config=drive_config,
+            connection_router_config=drive_router,
             has_do_role=has_do_role,
             has_ds_role=has_ds_role,
             encryption=encryption,
@@ -58,7 +60,7 @@ def _login(
     else:
         config = SyftRDSClientConfig.for_jupyter(
             email=email,
-            connection_config=drive_config,
+            connection_router_config=drive_router,
             has_do_role=has_do_role,
             has_ds_role=has_ds_role,
             encryption=encryption,

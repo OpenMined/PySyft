@@ -1,7 +1,12 @@
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 
 from syft.sync.config.config import settings
+from syft.sync.connections.config import ConnectionRouterConfig
+from syft.sync.connections.drive.drive_connections import drive_cached_client_of
+from syft.sync.connections.drive.drive_owner_store import DriveOwnerStoreConnection
+from syft.sync.connections.drive.drive_peering import DrivePeeringConnection
 from syft.sync.connections.drive.grdrive_config import GdriveConnectionConfig
 from syft.sync.connections.webrtc.firebase.auth import (
     firebase_session_path,
@@ -22,14 +27,28 @@ from syft.sync.utils.syftbox_utils import check_env, get_email_colab, lowercase_
 
 
 def _verify_token_matches_email(client: SyftboxManager) -> None:
-    """Raise if the email login was called with doesn't match the token's account."""
-    actual = client._connection_router.get_authenticated_email()
-    if lowercase_email(actual) != client.email:
-        raise ValueError(
-            f"Token/email mismatch: login was called with email={client.email!r} "
-            f"but the provided token authenticates as {actual!r}. "
-            f"Check that the token file matches the email."
-        )
+    """Raise if the account of a login of ``client`` is not the email that
+    login was called with."""
+    for actual in _login_accounts(client):
+        if lowercase_email(actual) != client.email:
+            raise ValueError(
+                f"Token/email mismatch: login was called with email={client.email!r} "
+                f"but the provided token authenticates as {actual!r}. "
+                f"Check that the token file matches the email."
+            )
+
+
+def _login_accounts(client: SyftboxManager) -> list[str]:
+    """Return the account of each login of ``client``: the peering login, and
+    the Google Drive login of the stores when the peering goes through
+    Firebase."""
+    connections = client._connection_router.connections
+    accounts = [client._connection_router.get_authenticated_email()]
+    stores_on_drive = isinstance(connections.owner_store_con, DriveOwnerStoreConnection)
+    peering_on_drive = isinstance(connections.peering_con, DrivePeeringConnection)
+    if stores_on_drive and not peering_on_drive:
+        accounts.append(drive_cached_client_of(connections).authenticated_email())
+    return accounts
 
 
 def _init_client_login(
@@ -102,55 +121,99 @@ def _resolve_login_params(
     return lowercase_email(email), token_path
 
 
+class TransportMode(Enum):
+    """How a client reaches its peers. The login sets it from its flags."""
+
+    PURE_DRIVE = "pure_drive"
+    PURE_WEBRTC = "pure_webrtc"
+    COMBINED_WEBRTC_DRIVE = "combined_webrtc_drive"
+
+
+def _transport_mode(
+    pure_drive: bool, pure_webrtc: bool, combined_webrtc_drive: bool
+) -> TransportMode:
+    """Return the transport mode that the login flags select. With no flag
+    set, it is ``PURE_DRIVE``.
+
+    Raises:
+        ValueError: More than one flag is True.
+    """
+    is_set_by_mode = {
+        TransportMode.PURE_DRIVE: pure_drive,
+        TransportMode.PURE_WEBRTC: pure_webrtc,
+        TransportMode.COMBINED_WEBRTC_DRIVE: combined_webrtc_drive,
+    }
+    chosen_modes = [mode for mode, is_set in is_set_by_mode.items() if is_set]
+    if len(chosen_modes) > 1:
+        chosen_names = ", ".join(mode.value for mode in chosen_modes)
+        raise ValueError(
+            "Log in with one transport mode only: pass True to one of "
+            f"pure_drive, pure_webrtc and combined_webrtc_drive, got {chosen_names}"
+        )
+    return chosen_modes[0] if chosen_modes else TransportMode.PURE_DRIVE
+
+
 @dataclass(frozen=True)
 class LoginTarget:
     email: str
-    # The login that every connection of the client uses.
-    connection_config: GdriveConnectionConfig | WebRTCConfig
+    # The login of each connection of the client.
+    connection_router_config: ConnectionRouterConfig
 
 
 def _resolve_login_target(
     email: str | None,
     token_path: str | Path | None,
-    webrtc: bool,
+    mode: TransportMode,
     webrtc_turn_relay: bool,
 ) -> LoginTarget:
     """Resolve what a login connects to.
 
     Raises:
-        ValueError: ``webrtc`` is True, and ``email`` is None, ``token_path``
-            is set, or a Firebase setting is missing. Or ``webrtc_turn_relay`` is
-            True with no WebRTC.
+        ValueError: ``mode`` is ``PURE_WEBRTC``, and ``email`` is None or
+            ``token_path`` is set. Or ``mode`` uses WebRTC, and a Firebase
+            setting is missing. Or ``webrtc_turn_relay`` is True, and ``mode``
+            is ``PURE_DRIVE``.
     """
-    if not webrtc:
-        if webrtc_turn_relay:
+    if mode == TransportMode.PURE_DRIVE and webrtc_turn_relay:
+        raise ValueError(
+            "webrtc_turn_relay=True needs pure_webrtc or combined_webrtc_drive: "
+            "a Google Drive login uses no TURN relay."
+        )
+    if mode == TransportMode.PURE_WEBRTC:
+        if email is None:
+            raise ValueError("A pure_webrtc login needs an email.")
+        if token_path is not None:
             raise ValueError(
-                "webrtc_turn_relay=True needs webrtc=True: a Google Drive login "
-                "uses no TURN relay."
+                f"A pure_webrtc login takes no token_path, got {token_path!r}"
             )
-        email, token_path = _resolve_login_params(email, token_path)
-        drive_config = GdriveConnectionConfig(email=email, token_path=token_path)
-        return LoginTarget(email, drive_config)
-    if email is None:
-        raise ValueError("Pass your email to log in with webrtc.")
-    if token_path is not None:
-        raise ValueError(f"A WebRTC login takes no token_path, got {token_path!r}")
-    webrtc_config = _webrtc_config_from_settings(webrtc_turn_relay)
-    return LoginTarget(lowercase_email(email), webrtc_config)
+        webrtc_router = ConnectionRouterConfig.one_connection(
+            _webrtc_config_from_settings(webrtc_turn_relay)
+        )
+        return LoginTarget(lowercase_email(email), webrtc_router)
+    email, token_path = _resolve_login_params(email, token_path)
+    drive_config = GdriveConnectionConfig(email=email, token_path=token_path)
+    if mode == TransportMode.PURE_DRIVE:
+        return LoginTarget(email, ConnectionRouterConfig.one_connection(drive_config))
+    combined_router = ConnectionRouterConfig.combined_webrtc_drive(
+        _webrtc_config_from_settings(webrtc_turn_relay), drive_config
+    )
+    return LoginTarget(email, combined_router)
 
 
 def _maybe_check_drive_versions(target: LoginTarget) -> bool:
-    """Run the version check of a Drive login. Call it before the client is
-    built.
+    """Run the version check of a login whose peering goes over Google Drive,
+    where the version file is. Call it before the client is built.
 
     Returns:
         Whether a version mismatch kept the data, so the state needs a repair.
-        False for a WebRTC login, which has no version check.
+        False when the peering goes through Firebase, as in ``pure_webrtc``
+        and ``combined_webrtc_drive``: those modes have no version check.
     """
-    if not isinstance(target.connection_config, GdriveConnectionConfig):
+    peering_login = target.connection_router_config.peering_con
+    if not isinstance(peering_login, GdriveConnectionConfig):
         return False
     return handle_potential_version_mismatches_on_login(
-        target.email, target.connection_config.token_path
+        target.email, peering_login.token_path
     )
 
 
@@ -174,16 +237,19 @@ def _webrtc_config_from_settings(turn_relay: bool) -> WebRTCConfig:
     return WebRTCConfig(
         firebase_project_id=settings.firebase_project_id,
         firebase_api_key=settings.firebase_api_key,
+        firebase_emulator_host=settings.firebase_emulator_host,
         turn_relay=turn_relay,
     )
 
 
 def _maybe_sign_in_to_firebase(target: LoginTarget, syftbox_folder: Path) -> None:
-    """Sign in to the Firebase project of a WebRTC login with an emailed link,
-    if this machine has no session for it, or Firebase refuses the saved one."""
-    if not isinstance(target.connection_config, WebRTCConfig):
+    """Sign in with an emailed link to the Firebase project of a login whose
+    peering goes through Firebase, if this machine has no session for it, or
+    Firebase refuses the saved one."""
+    peering_login = target.connection_router_config.peering_con
+    if not isinstance(peering_login, WebRTCConfig):
         return
-    project = FirebaseProject.from_config(target.connection_config)
+    project = FirebaseProject.from_config(peering_login)
     session_path = firebase_session_path(syftbox_folder, project.project_id)
     if session_path.exists() and session_is_refused(project, session_path):
         session_path.unlink()
@@ -219,9 +285,12 @@ def login(
     | None = None,  # None: value is determined by the role
     encryption: bool | None = None,  # True: required; None: the datasite's policy
     key_file: str | Path | None = None,  # crypto_keys.json of an earlier session
-    webrtc: bool = False,  # True: the Firebase project in the settings
-    webrtc_turn_relay: bool = False,  # True: the TURN relay when no direct path works
+    pure_drive: bool = False,
+    pure_webrtc: bool = False,
+    combined_webrtc_drive: bool = False,
+    webrtc_turn_relay: bool = False,
 ):
+    """Log in as a DS, and return the client: the same as ``login_ds()``."""
     return login_ds(
         email,
         sync,
@@ -230,7 +299,9 @@ def login(
         skip_peer_on_patch_version_diff=skip_peer_on_patch_version_diff,
         encryption=encryption,
         key_file=key_file,
-        webrtc=webrtc,
+        pure_drive=pure_drive,
+        pure_webrtc=pure_webrtc,
+        combined_webrtc_drive=combined_webrtc_drive,
         webrtc_turn_relay=webrtc_turn_relay,
     )
 
@@ -244,10 +315,30 @@ def login_ds(
     | None = None,  # None: value is determined by the role
     encryption: bool | None = None,  # True: required; None: the datasite's policy
     key_file: str | Path | None = None,  # crypto_keys.json of an earlier session
-    webrtc: bool = False,  # True: the Firebase project in the settings
-    webrtc_turn_relay: bool = False,  # True: the TURN relay when no direct path works
+    pure_drive: bool = False,
+    pure_webrtc: bool = False,
+    combined_webrtc_drive: bool = False,
+    webrtc_turn_relay: bool = False,
 ):
-    target = _resolve_login_target(email, token_path, webrtc, webrtc_turn_relay)
+    """Log in as a DS, and return the client.
+
+    Pass True to at most one transport mode. With none, the client uses
+    Google Drive only. The WebRTC modes read the Firebase project from
+    ``SYFT_FIREBASE_PROJECT_ID`` and ``SYFT_FIREBASE_API_KEY``. Their first
+    login on a machine sends a sign-in link to the email.
+
+    Args:
+        pure_drive: Sync over Google Drive only.
+        pure_webrtc: Sync over WebRTC and Firebase, with no Google Drive.
+            Datasets do not work in this mode yet.
+        combined_webrtc_drive: Send messages over WebRTC and Firebase, and
+            keep the stores and the datasets on Google Drive.
+        webrtc_turn_relay: In the WebRTC modes, connect through the TURN
+            relay of the Firebase project when no direct path works. Off by
+            default, so that no client uses the relay by accident.
+    """
+    mode = _transport_mode(pure_drive, pure_webrtc, combined_webrtc_drive)
+    target = _resolve_login_target(email, token_path, mode, webrtc_turn_relay)
     repair_pending = _maybe_check_drive_versions(target)
     config = _manager_config(
         target,
@@ -271,10 +362,30 @@ def login_do(
     | None = None,  # None: value is determined by the role
     encryption: bool | None = None,  # True: required; None: the datasite's policy
     key_file: str | Path | None = None,  # crypto_keys.json of an earlier session
-    webrtc: bool = False,  # True: the Firebase project in the settings
-    webrtc_turn_relay: bool = False,  # True: the TURN relay when no direct path works
+    pure_drive: bool = False,
+    pure_webrtc: bool = False,
+    combined_webrtc_drive: bool = False,
+    webrtc_turn_relay: bool = False,
 ):
-    target = _resolve_login_target(email, token_path, webrtc, webrtc_turn_relay)
+    """Log in as a DO, and return the client.
+
+    Pass True to at most one transport mode. With none, the client uses
+    Google Drive only. The WebRTC modes read the Firebase project from
+    ``SYFT_FIREBASE_PROJECT_ID`` and ``SYFT_FIREBASE_API_KEY``. Their first
+    login on a machine sends a sign-in link to the email.
+
+    Args:
+        pure_drive: Sync over Google Drive only.
+        pure_webrtc: Sync over WebRTC and Firebase, with no Google Drive.
+            Datasets do not work in this mode yet.
+        combined_webrtc_drive: Send messages over WebRTC and Firebase, and
+            keep the stores and the datasets on Google Drive.
+        webrtc_turn_relay: In the WebRTC modes, connect through the TURN
+            relay of the Firebase project when no direct path works. Off by
+            default, so that no client uses the relay by accident.
+    """
+    mode = _transport_mode(pure_drive, pure_webrtc, combined_webrtc_drive)
+    target = _resolve_login_target(email, token_path, mode, webrtc_turn_relay)
     repair_pending = _maybe_check_drive_versions(target)
     config = _manager_config(
         target,
@@ -295,11 +406,11 @@ def _manager_config(target: LoginTarget, **config_kwargs) -> SyftboxManagerConfi
     if check_env() == Environment.COLAB:
         return SyftboxManagerConfig.for_colab(
             email=target.email,
-            connection_config=target.connection_config,
+            connection_router_config=target.connection_router_config,
             **config_kwargs,
         )
     return SyftboxManagerConfig.for_jupyter(
         email=target.email,
-        connection_config=target.connection_config,
+        connection_router_config=target.connection_router_config,
         **config_kwargs,
     )

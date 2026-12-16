@@ -4,6 +4,7 @@ a machine asks for the emailed link, and the next one asks nothing."""
 import pytest
 
 from syft.sync import login
+from syft.sync.connections.config import ConnectionRouterConfig
 from syft.sync.connections.webrtc.firebase.auth import (
     FirebaseSession,
     load_refresh_token,
@@ -17,7 +18,9 @@ from tests.integration.webrtc.firebase_emulators import (
 )
 
 EMAIL = "do@example.com"
-TARGET = login.LoginTarget(EMAIL, EMULATOR_CONFIG)
+TARGET = login.LoginTarget(
+    EMAIL, ConnectionRouterConfig.one_connection(EMULATOR_CONFIG)
+)
 
 pytestmark = pytest.mark.usefixtures("firebase_emulators")
 

@@ -2,6 +2,7 @@
 version check gives the repair flag."""
 
 from syft.sync import login
+from syft.sync.connections.config import ConnectionRouterConfig
 from syft.sync.connections.drive.grdrive_config import GdriveConnectionConfig
 from syft.sync.environments.environment import Environment
 
@@ -13,11 +14,12 @@ def test_drive_login_target_holds_token_path(tmp_path, monkeypatch):
     token_path = tmp_path / "token.json"
 
     target = login._resolve_login_target(
-        EMAIL, token_path, webrtc=False, webrtc_turn_relay=False
+        EMAIL, token_path, login.TransportMode.PURE_DRIVE, webrtc_turn_relay=False
     )
 
-    expected = GdriveConnectionConfig(email=EMAIL, token_path=token_path)
-    assert target.connection_config == expected
+    drive_config = GdriveConnectionConfig(email=EMAIL, token_path=token_path)
+    expected = ConnectionRouterConfig.one_connection(drive_config)
+    assert target.connection_router_config == expected
 
 
 def test_drive_version_check_gives_repair_flag(tmp_path, monkeypatch):
@@ -32,10 +34,10 @@ def test_drive_version_check_gives_repair_flag(tmp_path, monkeypatch):
     )
     token_path = tmp_path / "token.json"
     drive_config = GdriveConnectionConfig(email=EMAIL, token_path=token_path)
+    drive_router = ConnectionRouterConfig.one_connection(drive_config)
+    target = login.LoginTarget(EMAIL, drive_router)
 
-    repair_pending = login._maybe_check_drive_versions(
-        login.LoginTarget(EMAIL, drive_config)
-    )
+    repair_pending = login._maybe_check_drive_versions(target)
 
     assert repair_pending is True
     assert checked_logins == [(EMAIL, token_path)]

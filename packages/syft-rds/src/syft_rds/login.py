@@ -20,6 +20,7 @@ from syft.sync.login import (
     _maybe_check_drive_versions,
     _maybe_sign_in_to_firebase,
     _resolve_login_target,
+    _transport_mode,
 )
 from syft.sync.utils.syftbox_utils import check_env
 from syft_rds.client import SyftRDSClient
@@ -37,7 +38,9 @@ def _login(
     has_ds_role: bool,
     encryption: bool | None = None,
     key_file: str | Path | None = None,
-    webrtc: bool = False,
+    pure_drive: bool = False,
+    pure_webrtc: bool = False,
+    combined_webrtc_drive: bool = False,
     webrtc_turn_relay: bool = False,
 ) -> SyftRDSClient:
     """Shared RDS login.
@@ -45,13 +48,14 @@ def _login(
     Mirrors the pre-split ``syft`` login flow: detect the environment,
     resolve login params
     """
-    target = _resolve_login_target(email, token_path, webrtc, webrtc_turn_relay)
+    mode = _transport_mode(pure_drive, pure_webrtc, combined_webrtc_drive)
+    target = _resolve_login_target(email, token_path, mode, webrtc_turn_relay)
     repair_pending = _maybe_check_drive_versions(target)
 
     if check_env() == Environment.COLAB:
         config = SyftRDSClientConfig.for_colab(
             email=target.email,
-            connection_config=target.connection_config,
+            connection_router_config=target.connection_router_config,
             has_do_role=has_do_role,
             has_ds_role=has_ds_role,
             skip_peer_on_patch_version_diff=skip_peer_on_patch_version_diff,
@@ -60,7 +64,7 @@ def _login(
     else:
         config = SyftRDSClientConfig.for_jupyter(
             email=target.email,
-            connection_config=target.connection_config,
+            connection_router_config=target.connection_router_config,
             has_do_role=has_do_role,
             has_ds_role=has_ds_role,
             skip_peer_on_patch_version_diff=skip_peer_on_patch_version_diff,
@@ -88,17 +92,27 @@ def login_do(
     skip_peer_on_patch_version_diff: bool | None = None,
     encryption: bool | None = None,
     key_file: str | Path | None = None,
-    webrtc: bool = False,
+    pure_drive: bool = False,
+    pure_webrtc: bool = False,
+    combined_webrtc_drive: bool = False,
     webrtc_turn_relay: bool = False,
 ) -> SyftRDSClient:
     """Log in as a DO and return a self-contained RDS client.
 
-    ``webrtc=True`` syncs over WebRTC with no Google login, through the
-    Firebase project in the ``SYFT_FIREBASE_PROJECT_ID`` and
-    ``SYFT_FIREBASE_API_KEY`` settings. The first login on a machine sends a
-    sign-in link to the email. ``webrtc_turn_relay=True`` lets peers connect through
-    the TURN relay of the project when no direct path works. The relay is off
-    by default, so that no client uses it by accident.
+    Pass True to at most one transport mode. With none, the client uses
+    Google Drive only. The WebRTC modes read the Firebase project from
+    ``SYFT_FIREBASE_PROJECT_ID`` and ``SYFT_FIREBASE_API_KEY``. Their first
+    login on a machine sends a sign-in link to the email.
+
+    Args:
+        pure_drive: Sync over Google Drive only.
+        pure_webrtc: Sync over WebRTC and Firebase, with no Google Drive.
+            Datasets do not work in this mode yet.
+        combined_webrtc_drive: Send messages over WebRTC and Firebase, and
+            keep the stores and the datasets on Google Drive.
+        webrtc_turn_relay: In the WebRTC modes, connect through the TURN
+            relay of the Firebase project when no direct path works. Off by
+            default, so that no client uses the relay by accident.
     """
     return _login(
         email=email,
@@ -108,7 +122,9 @@ def login_do(
         skip_peer_on_patch_version_diff=skip_peer_on_patch_version_diff,
         encryption=encryption,
         key_file=key_file,
-        webrtc=webrtc,
+        pure_drive=pure_drive,
+        pure_webrtc=pure_webrtc,
+        combined_webrtc_drive=combined_webrtc_drive,
         webrtc_turn_relay=webrtc_turn_relay,
         has_do_role=True,
         has_ds_role=False,
@@ -124,17 +140,27 @@ def login_ds(
     skip_peer_on_patch_version_diff: bool | None = None,
     encryption: bool | None = None,
     key_file: str | Path | None = None,
-    webrtc: bool = False,
+    pure_drive: bool = False,
+    pure_webrtc: bool = False,
+    combined_webrtc_drive: bool = False,
     webrtc_turn_relay: bool = False,
 ) -> SyftRDSClient:
     """Log in as a DS and return a self-contained RDS client.
 
-    ``webrtc=True`` syncs over WebRTC with no Google login, through the
-    Firebase project in the ``SYFT_FIREBASE_PROJECT_ID`` and
-    ``SYFT_FIREBASE_API_KEY`` settings. The first login on a machine sends a
-    sign-in link to the email. ``webrtc_turn_relay=True`` lets peers connect through
-    the TURN relay of the project when no direct path works. The relay is off
-    by default, so that no client uses it by accident.
+    Pass True to at most one transport mode. With none, the client uses
+    Google Drive only. The WebRTC modes read the Firebase project from
+    ``SYFT_FIREBASE_PROJECT_ID`` and ``SYFT_FIREBASE_API_KEY``. Their first
+    login on a machine sends a sign-in link to the email.
+
+    Args:
+        pure_drive: Sync over Google Drive only.
+        pure_webrtc: Sync over WebRTC and Firebase, with no Google Drive.
+            Datasets do not work in this mode yet.
+        combined_webrtc_drive: Send messages over WebRTC and Firebase, and
+            keep the stores and the datasets on Google Drive.
+        webrtc_turn_relay: In the WebRTC modes, connect through the TURN
+            relay of the Firebase project when no direct path works. Off by
+            default, so that no client uses the relay by accident.
     """
     return _login(
         email=email,
@@ -144,7 +170,9 @@ def login_ds(
         skip_peer_on_patch_version_diff=skip_peer_on_patch_version_diff,
         encryption=encryption,
         key_file=key_file,
-        webrtc=webrtc,
+        pure_drive=pure_drive,
+        pure_webrtc=pure_webrtc,
+        combined_webrtc_drive=combined_webrtc_drive,
         webrtc_turn_relay=webrtc_turn_relay,
         has_do_role=False,
         has_ds_role=True,

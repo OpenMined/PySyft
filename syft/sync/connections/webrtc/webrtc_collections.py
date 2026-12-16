@@ -6,7 +6,8 @@ from syft.sync.connections.base_connection import FileCollection
 from syft.sync.connections.protocols import CollectionsConnection
 
 NOT_BUILT = (
-    "Datasets do not go over WebRTC yet. Log in without webrtc=True to share datasets."
+    "Datasets do not go over WebRTC yet. To share datasets, log in with "
+    "pure_drive=True or combined_webrtc_drive=True."
 )
 
 

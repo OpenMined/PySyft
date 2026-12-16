@@ -77,12 +77,7 @@ class DrivePeeringConnection(PeeringConnection):
 
     def whoami(self) -> str:
         """Return the email of the Google account behind the Drive service."""
-        about = execute_with_retries(
-            self._cached_client.client.drive_service.about().get(
-                fields="user(emailAddress)"
-            )
-        )
-        return about["user"]["emailAddress"]
+        return self._cached_client.authenticated_email()
 
     def open_channels(self, peer: str):
         """Create inbox + outbox folders for peer's datasite on own drive, share with peer.

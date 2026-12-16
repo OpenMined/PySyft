@@ -19,6 +19,7 @@ from syft_perms.syftperm_context import SyftPermContext
 from syft_rds import SyftRDSClient, SyftRDSClientConfig
 from syft_rds.waiting import JobCheck, JobStatusArg, wait_for_job
 
+from syft.sync.connections.config import ConnectionRouterConfig
 from syft.sync.connections.drive.grdrive_config import GdriveConnectionConfig
 from syft.sync.connections.protocols import Connections
 from syft.sync.encryption_policy import EncryptionPolicy
@@ -864,9 +865,10 @@ class SyftEnclaveClient:
                 and cannot read state saved with an older key.
         """
         drive_config = GdriveConnectionConfig(email=email, token_path=token_path)
+        drive_router = ConnectionRouterConfig.one_connection(drive_config)
         config = SyftRDSClientConfig.for_jupyter(
             email=email,
-            connection_config=drive_config,
+            connection_router_config=drive_router,
             has_ds_role=True,
             has_do_role=True,
             encryption=True,

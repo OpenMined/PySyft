@@ -153,23 +153,24 @@ def default_collection_variants(
     return [layout.variant for layout in spec.layouts]
 
 
-def router_config_for_login(
-    connection_config: GdriveConnectionConfig | WebRTCConfig,
+def check_collections_transport(
+    connection_router_config: ConnectionRouterConfig,
     collection_specs: list["CollectionSyncSpec"],
-) -> ConnectionRouterConfig:
-    """Return the connection router config of a login: every connection uses
-    ``connection_config``.
+) -> None:
+    """Check that the collections of ``collection_specs`` have a transport.
 
     Raises:
-        ValueError: ``connection_config`` is a WebRTC config, and collection
-            specs come with it.
+        ValueError: The collections go over WebRTC, and collection specs come
+            with them.
     """
-    if isinstance(connection_config, WebRTCConfig) and collection_specs:
+    collections_over_webrtc = isinstance(
+        connection_router_config.collections_con, WebRTCConfig
+    )
+    if collections_over_webrtc and collection_specs:
         raise ValueError(
             "Datasets do not go over WebRTC yet: pass no collection_specs with "
-            f"webrtc, got {collection_specs}"
+            f"pure_webrtc, got {collection_specs}"
         )
-    return ConnectionRouterConfig.one_connection(connection_config)
 
 
 def _peer_email_of(email_or_peer: str | Peer) -> str:
@@ -209,8 +210,8 @@ class SyftboxManagerConfig(BaseModel):
     def for_colab(
         cls,
         email: str,
-        # The login that every connection uses.
-        connection_config: GdriveConnectionConfig | WebRTCConfig,
+        # The login of each connection.
+        connection_router_config: ConnectionRouterConfig,
         has_ds_role: bool = False,
         has_do_role: bool = False,
         encryption: bool | None = None,
@@ -238,9 +239,7 @@ class SyftboxManagerConfig(BaseModel):
             syftbox_folder, email, collection_specs
         )
         collection_variants = default_collection_variants(collection_specs)
-        connection_router_config = router_config_for_login(
-            connection_config, collection_specs
-        )
+        check_collections_transport(connection_router_config, collection_specs)
         datasite_owner_syncer_config = DatasiteOwnerSyncerConfig(
             email=email,
             persist_owner_state=persist_owner_state,
@@ -293,8 +292,8 @@ class SyftboxManagerConfig(BaseModel):
     def for_jupyter(
         cls,
         email: str,
-        # The login that every connection uses.
-        connection_config: GdriveConnectionConfig | WebRTCConfig,
+        # The login of each connection.
+        connection_router_config: ConnectionRouterConfig,
         has_ds_role: bool = False,
         has_do_role: bool = False,
         encryption: bool | None = None,
@@ -323,9 +322,7 @@ class SyftboxManagerConfig(BaseModel):
         )
         collection_variants = default_collection_variants(collection_specs)
 
-        connection_router_config = router_config_for_login(
-            connection_config, collection_specs
-        )
+        check_collections_transport(connection_router_config, collection_specs)
         datasite_owner_syncer_config = DatasiteOwnerSyncerConfig(
             email=email,
             persist_owner_state=persist_owner_state,
@@ -674,17 +671,38 @@ class SyftboxManager(BaseModelCallbackMixin):
                 "The config names no connections: set connection_router_config, "
                 "or pass connections to SyftboxManager.from_config"
             )
-        if not connection_router_config.uses_one_connection():
-            raise NotImplementedError(
-                "Only one login for every connection is built so far"
-            )
-        login = connection_router_config.p2p_con
-        if isinstance(login, GdriveConnectionConfig):
-            cached_client = DriveCachedClient.from_config(login)
+        p2p_login = connection_router_config.p2p_con
+        store_login = connection_router_config.owner_store_con
+        one_login = connection_router_config.uses_one_connection()
+        if one_login and isinstance(p2p_login, GdriveConnectionConfig):
+            cached_client = DriveCachedClient.from_config(p2p_login)
             return SyftboxManager._drive_connections(cached_client)
-        if isinstance(login, WebRTCConfig):
-            return SyftboxManager._webrtc_connections(config, login)
-        raise NotImplementedError(f"No connections are built for {login!r}")
+        if one_login and isinstance(p2p_login, WebRTCConfig):
+            return SyftboxManager._pure_webrtc_connections(config, p2p_login)
+        if SyftboxManager._is_combined_webrtc_drive(connection_router_config):
+            cached_client = DriveCachedClient.from_config(store_login)
+            return SyftboxManager._combined_webrtc_drive_connections(
+                config, p2p_login, cached_client
+            )
+        raise NotImplementedError(
+            f"No connections are built for {connection_router_config!r}"
+        )
+
+    @staticmethod
+    def _is_combined_webrtc_drive(
+        connection_router_config: ConnectionRouterConfig,
+    ) -> bool:
+        """Return whether ``connection_router_config`` is the combined mode:
+        WebRTC and Firebase for p2p and peering, Google Drive for the rest."""
+        p2p_login = connection_router_config.p2p_con
+        store_login = connection_router_config.owner_store_con
+        combined = ConnectionRouterConfig.combined_webrtc_drive(p2p_login, store_login)
+        has_combined_shape = connection_router_config == combined
+        return (
+            has_combined_shape
+            and isinstance(p2p_login, WebRTCConfig)
+            and isinstance(store_login, GdriveConnectionConfig)
+        )
 
     @staticmethod
     def _drive_connections(cached_client: DriveCachedClient) -> Connections:
@@ -699,19 +717,59 @@ class SyftboxManager(BaseModelCallbackMixin):
         )
 
     @staticmethod
-    def _webrtc_connections(
-        config: SyftboxManagerConfig, webrtc: WebRTCConfig
+    def _pure_webrtc_connections(
+        config: SyftboxManagerConfig, webrtc_config: WebRTCConfig
     ) -> Connections:
-        """Every connection of the router in WebRTC mode, with no Google Drive.
+        """The connections of the ``pure_webrtc`` mode: WebRTC and Firebase
+        for p2p and peering, and no Google Drive."""
+        p2p_con, peering_con = SyftboxManager._firebase_connections(
+            config, webrtc_config
+        )
+        return Connections(
+            p2p_con=p2p_con,
+            owner_store_con=LocalOwnerStoreConnection(
+                config.syftbox_folder / OWNER_STORE_PATH
+            ),
+            watcher_store_con=NOOPWatcherStoreConnection(),
+            collections_con=WebRTCCollectionsConnection(),
+            peering_con=peering_con,
+            platform=WebRTCPlatform(),
+        )
 
-        The login saved a Firebase session for the project of ``webrtc``.
-        """
+    @staticmethod
+    def _combined_webrtc_drive_connections(
+        config: SyftboxManagerConfig,
+        webrtc_config: WebRTCConfig,
+        cached_client: DriveCachedClient,
+    ) -> Connections:
+        """The connections of the ``combined_webrtc_drive`` mode: WebRTC and
+        Firebase for p2p and peering, and the Google Drive of ``cached_client``
+        for the stores and the collections."""
+        p2p_con, peering_con = SyftboxManager._firebase_connections(
+            config, webrtc_config
+        )
+        return Connections(
+            p2p_con=p2p_con,
+            owner_store_con=DriveOwnerStoreConnection(cached_client),
+            watcher_store_con=DriveWatcherStoreConnection(cached_client),
+            collections_con=DriveCollectionsConnection(cached_client),
+            peering_con=peering_con,
+            platform=WebRTCPlatform(),
+        )
+
+    @staticmethod
+    def _firebase_connections(
+        config: SyftboxManagerConfig, webrtc_config: WebRTCConfig
+    ) -> tuple[WebRTCP2PConnection, FirebaseDatabasePeeringConnection]:
+        """The p2p and the peering connections of a client through the
+        Firebase project of ``webrtc_config``, over the session that the login
+        saved."""
         # Imported here: aiortc is in the optional webrtc extra.
         from syft.sync.connections.webrtc.real.aiortc_peer_connections import (
             AiortcPeerConnections,
         )
 
-        project = FirebaseProject.from_config(webrtc)
+        project = FirebaseProject.from_config(webrtc_config)
         session_path = firebase_session_path(config.syftbox_folder, project.project_id)
         session = FirebaseSession(
             project, session_path, load_refresh_token(session_path)
@@ -721,25 +779,16 @@ class SyftboxManager(BaseModelCallbackMixin):
         has_turn_function = project.turn_function_url is not None
         turn_client = (
             TurnCredentialsClient(project.turn_function_url, session)
-            if has_turn_function and webrtc.turn_relay
+            if has_turn_function and webrtc_config.turn_relay
             else None
         )
         signaling = FirebaseSignaling(database, stun_servers, turn_client)
-        p2p = WebRTCP2PConnection(config.email, config.syftbox_folder)
-        p2p.open(AiortcPeerConnections(signaling))
+        p2p_con = WebRTCP2PConnection(config.email, config.syftbox_folder)
+        p2p_con.open(AiortcPeerConnections(signaling))
         peering_config = FirebaseDatabasePeeringConfig(
             config.email, config.syftbox_folder
         )
-        return Connections(
-            p2p_con=p2p,
-            owner_store_con=LocalOwnerStoreConnection(
-                config.syftbox_folder / OWNER_STORE_PATH
-            ),
-            watcher_store_con=NOOPWatcherStoreConnection(),
-            collections_con=WebRTCCollectionsConnection(),
-            peering_con=FirebaseDatabasePeeringConnection(peering_config, database),
-            platform=WebRTCPlatform(),
-        )
+        return p2p_con, FirebaseDatabasePeeringConnection(peering_config, database)
 
     @classmethod
     def for_colab(
@@ -758,7 +807,9 @@ class SyftboxManager(BaseModelCallbackMixin):
         manager = cls.from_config(
             SyftboxManagerConfig.for_colab(
                 email=email,
-                connection_config=GdriveConnectionConfig(email=email),
+                connection_router_config=ConnectionRouterConfig.one_connection(
+                    GdriveConnectionConfig(email=email)
+                ),
                 has_ds_role=has_ds_role,
                 has_do_role=has_do_role,
                 encryption=encryption,
@@ -789,7 +840,9 @@ class SyftboxManager(BaseModelCallbackMixin):
         manager = cls.from_config(
             SyftboxManagerConfig.for_jupyter(
                 email=email,
-                connection_config=drive_config,
+                connection_router_config=ConnectionRouterConfig.one_connection(
+                    drive_config
+                ),
                 has_ds_role=has_ds_role,
                 has_do_role=has_do_role,
                 encryption=encryption,

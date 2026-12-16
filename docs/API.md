@@ -38,21 +38,38 @@ ds_client = login_ds(email="scientist@example.com")
 ds_client = login_ds(email="scientist@example.com", token_path="path/to/token.json")
 ```
 
-### WebRTC
+### Transport modes
 
-`login_do` and `login_ds` take `webrtc=True` to sync over WebRTC, with peering
-through a Firebase project and no Google Drive. The project comes from the
-settings `SYFT_FIREBASE_PROJECT_ID` and `SYFT_FIREBASE_API_KEY`.
-`infra/firebase/README.md` explains how to set one up. Datasets do not work in
-WebRTC mode yet.
+`login_do` and `login_ds` take one transport mode. Pass True to at most one
+of these flags. With none, the client uses `pure_drive`.
 
-Peers connect directly, with a public STUN server. `webrtc_turn_relay=True` lets them
-connect through the TURN relay of the project when no direct path works. The
-relay is off by default, so that no client uses it by accident.
+| Flag | Messages | Peering | Stores and datasets | Logins |
+|---|---|---|---|---|
+| `pure_drive` | Google Drive | Google Drive | Google Drive | Google Drive |
+| `pure_webrtc` | WebRTC | Firebase | Local disk. Datasets do not work yet. | Firebase |
+| `combined_webrtc_drive` | WebRTC | Firebase | Google Drive | Google Drive and Firebase |
 
 ```python
-ds_client = login_ds(email="scientist@example.com", webrtc=True, webrtc_turn_relay=True)
+# WebRTC only, with no Google Drive
+do_client = login_do(email="owner@example.com", pure_webrtc=True)
+
+# WebRTC for messages, Google Drive for the stores and the datasets
+do_client = login_do(
+    email="owner@example.com",
+    token_path="path/to/token.json",
+    combined_webrtc_drive=True,
+)
 ```
+
+The two WebRTC modes read the Firebase project from the settings
+`SYFT_FIREBASE_PROJECT_ID` and `SYFT_FIREBASE_API_KEY`. The first login on a
+machine sends a sign-in link to the email; paste the link into the notebook.
+`infra/firebase/README.md` explains how to set up a project.
+
+In the two WebRTC modes, peers connect directly, with a public STUN server.
+`webrtc_turn_relay=True` lets them connect through the TURN relay of the
+project when no direct path works. The relay is off by default, so that no
+client uses it by accident.
 
 ---
 
