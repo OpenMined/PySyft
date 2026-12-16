@@ -33,16 +33,19 @@ from syft.sync.connections.webrtc.firebase.auth import (
     firebase_session_path,
     load_refresh_token,
 )
-from syft.sync.connections.webrtc.firebase.database import RealtimeDatabase
+from syft.sync.connections.webrtc.firebase.database import FirebaseDatabaseClient
 from syft.sync.connections.webrtc.firebase.database_peering import (
-    DatabasePeeringConfig,
-    DatabasePeeringConnection,
+    FirebaseDatabasePeeringConfig,
+    FirebaseDatabasePeeringConnection,
 )
 from syft.sync.connections.webrtc.firebase.database_signaling import (
-    DatabaseSignaling,
+    FirebaseSignaling,
 )
 from syft.sync.connections.webrtc.firebase.project import FirebaseProject
-from syft.sync.connections.webrtc.firebase.turn import TurnFunction, no_ice_servers
+from syft.sync.connections.webrtc.firebase.turn import (
+    TurnCredentialsClient,
+    no_ice_servers,
+)
 from syft.sync.connections.webrtc.local_owner_store import (
     OWNER_STORE_PATH,
     LocalOwnerStoreConnection,
@@ -717,15 +720,19 @@ class SyftboxManager(BaseModelCallbackMixin):
         session = FirebaseSession(
             project, session_path, load_refresh_token(session_path)
         )
-        database = RealtimeDatabase(project, session)
+        database = FirebaseDatabaseClient(project, session)
         if project.turn_function_url is None:
             ice_server_source: IceServerSource = no_ice_servers
         else:
-            ice_server_source = TurnFunction(project.turn_function_url, session)
-        signaling = DatabaseSignaling(database, ice_server_source)
+            ice_server_source = TurnCredentialsClient(
+                project.turn_function_url, session
+            )
+        signaling = FirebaseSignaling(database, ice_server_source)
         p2p = WebRTCP2PConnection(config.email, config.syftbox_folder)
         p2p.open(AiortcPeerConnections(signaling))
-        peering_config = DatabasePeeringConfig(config.email, config.syftbox_folder)
+        peering_config = FirebaseDatabasePeeringConfig(
+            config.email, config.syftbox_folder
+        )
         return Connections(
             p2p_con=p2p,
             owner_store_con=LocalOwnerStoreConnection(
@@ -733,7 +740,7 @@ class SyftboxManager(BaseModelCallbackMixin):
             ),
             watcher_store_con=NOOPWatcherStoreConnection(),
             collections_con=WebRTCCollectionsConnection(),
-            peering_con=DatabasePeeringConnection(peering_config, database),
+            peering_con=FirebaseDatabasePeeringConnection(peering_config, database),
             platform=WebRTCPlatform(),
         )
 

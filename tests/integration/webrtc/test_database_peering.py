@@ -1,4 +1,4 @@
-"""DatabasePeeringConnection on the Firebase emulators."""
+"""FirebaseDatabasePeeringConnection on the Firebase emulators."""
 
 import socket
 from dataclasses import replace
@@ -7,10 +7,10 @@ from pathlib import Path
 import pytest
 
 from syft.sync.connections.exceptions import ConnectionUnavailableError
-from syft.sync.connections.webrtc.firebase.database import RealtimeDatabase
+from syft.sync.connections.webrtc.firebase.database import FirebaseDatabaseClient
 from syft.sync.connections.webrtc.firebase.database_peering import (
-    DatabasePeeringConfig,
-    DatabasePeeringConnection,
+    FirebaseDatabasePeeringConfig,
+    FirebaseDatabasePeeringConnection,
     peer_info_path,
 )
 from syft.sync.encryption_policy import EncryptionPolicy
@@ -32,9 +32,11 @@ DS = "ds@example.com"
 pytestmark = pytest.mark.usefixtures("firebase_emulators")
 
 
-def database_peering(email: str, syftbox_folder: Path) -> DatabasePeeringConnection:
-    config = DatabasePeeringConfig(email, syftbox_folder)
-    return DatabasePeeringConnection(config, database_of(email, syftbox_folder))
+def database_peering(
+    email: str, syftbox_folder: Path
+) -> FirebaseDatabasePeeringConnection:
+    config = FirebaseDatabasePeeringConfig(email, syftbox_folder)
+    return FirebaseDatabasePeeringConnection(config, database_of(email, syftbox_folder))
 
 
 def test_peering_flow_exchanges_key_bundles():
@@ -91,8 +93,10 @@ def test_unreachable_database_raises_connection_unavailable(tmp_path):
         unused.bind((EMULATOR_HOST, 0))
         port = unused.getsockname()[1]
     project = replace(EMULATOR_PROJECT, database_url=f"http://{EMULATOR_HOST}:{port}")
-    database = RealtimeDatabase(project, sign_in(DO, tmp_path))
-    peering = DatabasePeeringConnection(DatabasePeeringConfig(DO, tmp_path), database)
+    database = FirebaseDatabaseClient(project, sign_in(DO, tmp_path))
+    peering = FirebaseDatabasePeeringConnection(
+        FirebaseDatabasePeeringConfig(DO, tmp_path), database
+    )
 
     with pytest.raises(ConnectionUnavailableError):
         peering.incoming_peer_requests()

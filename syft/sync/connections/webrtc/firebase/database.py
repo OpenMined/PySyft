@@ -56,7 +56,7 @@ def email_of_key(key: str) -> str:
 
 
 @dataclass(frozen=True)
-class StreamEvent:
+class FirebaseStreamEvent:
     # PUT or PATCH.
     kind: str
     # The path under the streamed path; "/" is the streamed path itself.
@@ -64,7 +64,7 @@ class StreamEvent:
     data: Any
 
 
-class RealtimeDatabase:
+class FirebaseDatabaseClient:
     """Reads and writes the Realtime Database as the user of ``session``.
 
     Each call raises ``ConnectionError`` when the database refuses it, and
@@ -100,12 +100,12 @@ class RealtimeDatabase:
     def stream(
         self,
         path: str,
-        on_event: Callable[[StreamEvent], None],
+        on_event: Callable[[FirebaseStreamEvent], None],
         on_end: Callable[[OSError], None],
-    ) -> "DatabaseStream":
+    ) -> "FirebaseDatabaseStream":
         """Start a stream of the changes at ``path``. ``on_event`` and
         ``on_end`` run on the thread of the stream."""
-        stream = DatabaseStream(self, path, on_event, on_end)
+        stream = FirebaseDatabaseStream(self, path, on_event, on_end)
         stream.start()
         return stream
 
@@ -118,7 +118,7 @@ class RealtimeDatabase:
         return f"{self._project.database_url}/{quoted}.json?{urlencode(query)}"
 
 
-class DatabaseStream:
+class FirebaseDatabaseStream:
     """Reads the server-sent events of one path on its own thread.
 
     When Firebase ends the stream because the ID token expired, it opens the
@@ -127,9 +127,9 @@ class DatabaseStream:
 
     def __init__(
         self,
-        database: RealtimeDatabase,
+        database: FirebaseDatabaseClient,
         path: str,
-        on_event: Callable[[StreamEvent], None],
+        on_event: Callable[[FirebaseStreamEvent], None],
         on_end: Callable[[OSError], None],
     ):
         self._database = database
@@ -181,7 +181,9 @@ class DatabaseStream:
         for kind, data in server_sent_events(response):
             if kind in CHANGE_EVENTS:
                 change = json.loads(data)
-                self._on_event(StreamEvent(kind, change["path"], change["data"]))
+                self._on_event(
+                    FirebaseStreamEvent(kind, change["path"], change["data"])
+                )
             elif kind == AUTH_REVOKED:
                 self._database.expire_id_token()
                 return

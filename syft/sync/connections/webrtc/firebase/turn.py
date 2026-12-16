@@ -7,9 +7,10 @@ from syft.sync.connections.webrtc.firebase.rest import post_json
 from syft.sync.connections.webrtc.signaling.signaling import IceServerSet
 
 
-class TurnFunction:
-    """An ``IceServerSource``: each call gets new short-lived TURN credentials
-    from the function in infra/firebase/functions/main.py."""
+class TurnCredentialsClient:
+    """Gets short-lived TURN credentials from the ``turn_credentials`` Cloud
+    Function of a Firebase project (infra/firebase/functions/main.py). It is
+    an ``IceServerSource``: each call gets new credentials."""
 
     def __init__(self, url: str, session: FirebaseSession):
         self._url = url

@@ -20,11 +20,11 @@ from syft.sync.connections.webrtc.firebase.auth import (
     sign_in_with_emailed_link,
 )
 from syft.sync.connections.webrtc.firebase.database import (
-    RealtimeDatabase,
+    FirebaseDatabaseClient,
     email_key,
 )
 from syft.sync.connections.webrtc.firebase.database_signaling import (
-    DatabaseSignaling,
+    FirebaseSignaling,
 )
 from syft.sync.connections.webrtc.firebase.project import (
     AUTH_EMULATOR_PORT,
@@ -157,26 +157,26 @@ def sign_in(email: str, syftbox_folder: Path) -> FirebaseSession:
     )
 
 
-def database_of(email: str, syftbox_folder: Path) -> RealtimeDatabase:
+def database_of(email: str, syftbox_folder: Path) -> FirebaseDatabaseClient:
     """The Realtime Database of ``email``, signed in to the emulators."""
-    return RealtimeDatabase(EMULATOR_PROJECT, sign_in(email, syftbox_folder))
+    return FirebaseDatabaseClient(EMULATOR_PROJECT, sign_in(email, syftbox_folder))
 
 
-def signaling_of(email: str, peers: list[str], folder: Path) -> DatabaseSignaling:
+def signaling_of(email: str, peers: list[str], folder: Path) -> FirebaseSignaling:
     """The signaling of ``email``, who accepts ``peers``, with no ICE servers."""
     database = database_of(email, folder / email)
     for peer in peers:
         database.put(f"acl/{email_key(email)}/{email_key(peer)}", True)
-    return DatabaseSignaling(database, no_ice_servers)
+    return FirebaseSignaling(database, no_ice_servers)
 
 
 def signalings_of_peers(
     first: str, second: str, folder: Path
-) -> tuple[DatabaseSignaling, DatabaseSignaling]:
+) -> tuple[FirebaseSignaling, FirebaseSignaling]:
     """The signalings of two users who accept each other, with no ICE servers."""
     return signaling_of(first, [second], folder), signaling_of(second, [first], folder)
 
 
-def end_stream(signaling: DatabaseSignaling) -> None:
+def end_stream(signaling: FirebaseSignaling) -> None:
     """Cut the stream of ``signaling``, as a lost network does."""
     signaling._stream._socket.shutdown(socket.SHUT_RDWR)

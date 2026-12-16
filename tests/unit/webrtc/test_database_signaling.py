@@ -7,7 +7,7 @@ import threading
 import pytest
 
 from syft.sync.connections.webrtc.firebase.database import (
-    StreamEvent,
+    FirebaseStreamEvent,
     email_key,
     email_of_key,
 )
@@ -15,9 +15,9 @@ from syft.sync.connections.webrtc.firebase.database_signaling import (
     HELLO,
     SESSION_FIELD,
     TYPE_FIELD,
-    DatabaseSignaling,
+    FirebaseSignaling,
     Signal,
-    signals_in_event,
+    signals_in_firebase_event,
 )
 from syft.sync.connections.webrtc.firebase.turn import no_ice_servers
 
@@ -27,25 +27,30 @@ HELLO_FIELDS = {TYPE_FIELD: HELLO, SESSION_FIELD: "s1"}
 
 
 def test_snapshot_holds_every_signal():
-    event = StreamEvent("put", "/", {SENDER_KEY: {"id1": HELLO_FIELDS}})
+    event = FirebaseStreamEvent("put", "/", {SENDER_KEY: {"id1": HELLO_FIELDS}})
 
-    assert signals_in_event(event) == [Signal(SENDER_KEY, "id1", HELLO_FIELDS)]
+    assert signals_in_firebase_event(event) == [Signal(SENDER_KEY, "id1", HELLO_FIELDS)]
 
 
 def test_put_adds_one_signal():
-    event = StreamEvent("put", f"/{SENDER_KEY}/id1", HELLO_FIELDS)
+    event = FirebaseStreamEvent("put", f"/{SENDER_KEY}/id1", HELLO_FIELDS)
 
-    assert signals_in_event(event) == [Signal(SENDER_KEY, "id1", HELLO_FIELDS)]
+    assert signals_in_firebase_event(event) == [Signal(SENDER_KEY, "id1", HELLO_FIELDS)]
 
 
 def test_patch_adds_signal_at_nested_key():
-    event = StreamEvent("patch", "/", {f"{SENDER_KEY}/id1": HELLO_FIELDS})
+    event = FirebaseStreamEvent("patch", "/", {f"{SENDER_KEY}/id1": HELLO_FIELDS})
 
-    assert signals_in_event(event) == [Signal(SENDER_KEY, "id1", HELLO_FIELDS)]
+    assert signals_in_firebase_event(event) == [Signal(SENDER_KEY, "id1", HELLO_FIELDS)]
 
 
 def test_deletion_adds_no_signal():
-    assert signals_in_event(StreamEvent("put", f"/{SENDER_KEY}/id1", None)) == []
+    assert (
+        signals_in_firebase_event(
+            FirebaseStreamEvent("put", f"/{SENDER_KEY}/id1", None)
+        )
+        == []
+    )
 
 
 def test_email_key_writes_dots_as_commas():
@@ -87,7 +92,7 @@ def test_failed_sign_in_is_no_ended_session():
     ended: list[ConnectionError] = []
 
     async def sign_in() -> None:
-        signaling = DatabaseSignaling(RefusingDatabase(), no_ice_servers)
+        signaling = FirebaseSignaling(RefusingDatabase(), no_ice_servers)
         await signaling.listen(
             "ds@example.com", answer_nothing, ignore, ended.append, ignore
         )

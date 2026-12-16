@@ -5,7 +5,10 @@ import time
 
 import pytest
 
-from syft.sync.connections.webrtc.firebase.database import StreamEvent, email_key
+from syft.sync.connections.webrtc.firebase.database import (
+    FirebaseStreamEvent,
+    email_key,
+)
 from syft.sync.connections.webrtc.firebase.database_signaling import (
     HELLO,
     HELLO_SLOT,
@@ -30,7 +33,7 @@ def test_stream_delivers_new_signal_and_closes_at_once(tmp_path):
     do = database_of(DO, tmp_path / "do")
     ds = database_of(DS, tmp_path / "ds")
     do.put(f"acl/{email_key(DO)}/{email_key(DS)}", True)
-    events: queue.Queue[StreamEvent | OSError] = queue.Queue()
+    events: queue.Queue[FirebaseStreamEvent | OSError] = queue.Queue()
     stream = do.stream(inbox_path(DO), events.put, events.put)
     assert events.get(timeout=EVENT_SECONDS).data is None
 

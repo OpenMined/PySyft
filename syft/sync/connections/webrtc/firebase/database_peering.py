@@ -13,7 +13,7 @@ from syft_migration import MigrationError
 from syft.sync.connections.naming import PEERS_META_KEY, SYFT_PEERS_VERSION
 from syft.sync.connections.protocols import PeeringConnection
 from syft.sync.connections.webrtc.firebase.database import (
-    RealtimeDatabase,
+    FirebaseDatabaseClient,
     email_key,
     email_of_key,
 )
@@ -49,7 +49,7 @@ def peer_info_path(owner: str, reader: str) -> str:
 
 
 @dataclass(frozen=True)
-class DatabasePeeringConfig:
+class FirebaseDatabasePeeringConfig:
     # The email of this client. Peers see it as spelled here.
     email: str
     syftbox_folder: Path
@@ -59,11 +59,13 @@ class DatabasePeeringConfig:
             raise ValueError("email must not be empty")
 
 
-class DatabasePeeringConnection(PeeringConnection):
+class FirebaseDatabasePeeringConnection(PeeringConnection):
     """``PeeringConnection`` through the Realtime Database. It works from any
     thread."""
 
-    def __init__(self, config: DatabasePeeringConfig, database: RealtimeDatabase):
+    def __init__(
+        self, config: FirebaseDatabasePeeringConfig, database: FirebaseDatabaseClient
+    ):
         self._config = config
         self._database = database
         self._registry = PersistedDict(path=config.syftbox_folder / PEER_REGISTRY_PATH)

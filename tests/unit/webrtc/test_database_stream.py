@@ -1,9 +1,9 @@
-"""How a DatabaseStream ends and opens again, with no database behind it."""
+"""How a FirebaseDatabaseStream ends and opens again, with no database behind it."""
 
 import queue
 
 from syft.sync.connections.exceptions import ConnectionUnavailableError
-from syft.sync.connections.webrtc.firebase.database import DatabaseStream
+from syft.sync.connections.webrtc.firebase.database import FirebaseDatabaseStream
 
 PATH = "signal/do@example,com"
 END_SECONDS = 5
@@ -39,8 +39,8 @@ class LinesResponse:
         return self._lines.pop(0) if self._lines else b""
 
 
-class ScriptedStream(DatabaseStream):
-    """A DatabaseStream whose opens return the given responses in order."""
+class ScriptedStream(FirebaseDatabaseStream):
+    """A FirebaseDatabaseStream whose opens return the given responses in order."""
 
     def __init__(self, responses: list[LinesResponse], *args):
         super().__init__(*args)
@@ -52,7 +52,7 @@ class ScriptedStream(DatabaseStream):
 
 def test_stream_reports_token_it_cannot_refresh():
     ends: queue.Queue[OSError] = queue.Queue()
-    stream = DatabaseStream(UnreachableDatabase(), PATH, print, ends.put)
+    stream = FirebaseDatabaseStream(UnreachableDatabase(), PATH, print, ends.put)
     stream.start()
 
     error = ends.get(timeout=END_SECONDS)

@@ -16,9 +16,9 @@ from typing import Any, TypeVar
 from syft.sync.connections.exceptions import ConnectionUnavailableError
 from syft.sync.connections.webrtc.firebase.database import (
     PATCH,
-    DatabaseStream,
-    RealtimeDatabase,
-    StreamEvent,
+    FirebaseDatabaseStream,
+    FirebaseDatabaseClient,
+    FirebaseStreamEvent,
     email_key,
     email_of_key,
 )
@@ -71,7 +71,7 @@ class Signal:
         return email_of_key(self.sender_key)
 
 
-def signals_in_event(event: StreamEvent) -> list[Signal]:
+def signals_in_firebase_event(event: FirebaseStreamEvent) -> list[Signal]:
     """Return the signals that ``event`` adds to an inbox; a deletion adds
     none.
 
@@ -110,13 +110,15 @@ def signals_at(path: str, value: Any) -> list[Signal]:
     raise ValueError(f"Expected a path of at most two keys in an inbox, got {path!r}")
 
 
-class DatabaseSignaling(Signaling):
-    """``Signaling`` for one email, through the Realtime Database.
+class FirebaseSignaling(Signaling):
+    """Sends the signals of one client, and reads its inbox, through the
+    Firebase Realtime Database. Signals are the hellos, offers, answers and
+    refusals that two peers exchange before a WebRTC channel opens.
 
     ``listen`` opens the stream of the inbox, and deletes the signals that came
     before it: no sender waits for them now. Each later signal is handled, then
-    deleted; each offer, answer and refusal only once. If the stream fails before ``close``, the session ends, and
-    ``on_closed`` gets the reason.
+    deleted; each offer, answer and refusal only once. If the stream fails
+    before ``close``, the session ends, and ``on_closed`` gets the reason.
     """
 
     # listen() sets these.
@@ -125,7 +127,7 @@ class DatabaseSignaling(Signaling):
     # client signed in again.
     _session: str
     _loop: asyncio.AbstractEventLoop
-    _stream: DatabaseStream
+    _stream: FirebaseDatabaseStream
     # Done when the first event of the stream, what came before, is handled.
     _started: asyncio.Future[None]
     _on_offer: OnOffer
@@ -133,7 +135,9 @@ class DatabaseSignaling(Signaling):
     _on_closed: OnClosed
     _on_answer_failed: OnAnswerFailed
 
-    def __init__(self, database: RealtimeDatabase, ice_server_source: IceServerSource):
+    def __init__(
+        self, database: FirebaseDatabaseClient, ice_server_source: IceServerSource
+    ):
         self._database = database
         self._ice_server_source = ice_server_source
         # True from the start of close(). The end of the session is then no
@@ -227,7 +231,7 @@ class DatabaseSignaling(Signaling):
             task.cancel()
         await asyncio.to_thread(self._stream.close)
 
-    def _on_event(self, event: StreamEvent) -> None:
+    def _on_event(self, event: FirebaseStreamEvent) -> None:
         """Runs on the thread of the stream."""
         self._loop.call_soon_threadsafe(self._handle_event, event)
 
@@ -235,12 +239,12 @@ class DatabaseSignaling(Signaling):
         """Runs on the thread of the stream."""
         self._loop.call_soon_threadsafe(self._maybe_end_session, error)
 
-    def _handle_event(self, event: StreamEvent) -> None:
+    def _handle_event(self, event: FirebaseStreamEvent) -> None:
         # Tasks start in the order of the events.
         self._start_task(self._process_event(event))
 
-    async def _process_event(self, event: StreamEvent) -> None:
-        signals = signals_in_event(event)
+    async def _process_event(self, event: FirebaseStreamEvent) -> None:
+        signals = signals_in_firebase_event(event)
         if self._started.done():
             await self._handle_signals(signals)
         else:
