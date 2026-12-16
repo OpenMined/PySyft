@@ -18,6 +18,7 @@ from syft.sync.environments.environment import Environment
 from syft.sync.login import (
     _import_key_file,
     _init_client_login,
+    _maybe_check_drive_versions,
     _maybe_sign_in_to_firebase,
     _resolve_login_target,
 )
@@ -45,6 +46,7 @@ def _login(
     resolve login params
     """
     target = _resolve_login_target(email, token_path, webrtc)
+    repair_pending = _maybe_check_drive_versions(target)
 
     if check_env() == Environment.COLAB:
         config = SyftRDSClientConfig.for_colab(
@@ -72,7 +74,7 @@ def _login(
         client.sync_engine,
         sync=sync,
         load_peers=load_peers,
-        repair_pending=target.repair_pending,
+        repair_pending=repair_pending,
     )
     return client
 

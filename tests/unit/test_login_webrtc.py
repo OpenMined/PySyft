@@ -17,12 +17,6 @@ API_KEY = "test-api-key"
 
 
 def test_webrtc_login_reads_firebase_settings(monkeypatch):
-    def read_drive(*args):
-        raise AssertionError("A WebRTC login must not read Drive")
-
-    monkeypatch.setattr(
-        login, "handle_potential_version_mismatches_on_login", read_drive
-    )
     monkeypatch.setattr(login.settings, "firebase_project_id", PROJECT_ID)
     monkeypatch.setattr(login.settings, "firebase_api_key", API_KEY)
 
@@ -31,7 +25,18 @@ def test_webrtc_login_reads_firebase_settings(monkeypatch):
     assert target.connection_config == WebRTCConfig(
         firebase_project_id=PROJECT_ID, firebase_api_key=API_KEY
     )
-    assert target.repair_pending is False
+
+
+def test_webrtc_login_runs_no_drive_version_check(monkeypatch):
+    def read_drive(*args):
+        raise AssertionError("A WebRTC login must not read Drive")
+
+    monkeypatch.setattr(
+        login, "handle_potential_version_mismatches_on_login", read_drive
+    )
+    webrtc = WebRTCConfig(firebase_project_id=PROJECT_ID, firebase_api_key=API_KEY)
+
+    assert login._maybe_check_drive_versions(login.LoginTarget(EMAIL, webrtc)) is False
 
 
 def test_webrtc_login_without_firebase_project_raises(monkeypatch):

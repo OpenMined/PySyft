@@ -17,7 +17,7 @@ from tests.integration.webrtc.firebase_emulators import (
 )
 
 EMAIL = "do@example.com"
-TARGET = login.LoginTarget(EMAIL, False, EMULATOR_CONFIG)
+TARGET = login.LoginTarget(EMAIL, EMULATOR_CONFIG)
 
 pytestmark = pytest.mark.usefixtures("firebase_emulators")
 

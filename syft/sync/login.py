@@ -105,8 +105,6 @@ def _resolve_login_params(
 @dataclass(frozen=True)
 class LoginTarget:
     email: str
-    # True when a version mismatch kept the data, and the state needs a repair.
-    repair_pending: bool
     # The login that every connection of the client uses.
     connection_config: GdriveConnectionConfig | WebRTCConfig
 
@@ -122,15 +120,29 @@ def _resolve_login_target(
     """
     if webrtc is False:
         email, token_path = _resolve_login_params(email, token_path)
-        repair_pending = handle_potential_version_mismatches_on_login(email, token_path)
         drive_config = GdriveConnectionConfig(email=email, token_path=token_path)
-        return LoginTarget(email, repair_pending, drive_config)
+        return LoginTarget(email, drive_config)
     if email is None:
         raise ValueError("Pass your email to log in with webrtc.")
     if token_path is not None:
         raise ValueError(f"A WebRTC login takes no token_path, got {token_path!r}")
     webrtc_config = _webrtc_config_from_settings() if webrtc is True else webrtc
-    return LoginTarget(lowercase_email(email), False, webrtc_config)
+    return LoginTarget(lowercase_email(email), webrtc_config)
+
+
+def _maybe_check_drive_versions(target: LoginTarget) -> bool:
+    """Run the version check of a Drive login. Call it before the client is
+    built.
+
+    Returns:
+        Whether a version mismatch kept the data, so the state needs a repair.
+        False for a WebRTC login, which has no version check.
+    """
+    if not isinstance(target.connection_config, GdriveConnectionConfig):
+        return False
+    return handle_potential_version_mismatches_on_login(
+        target.email, target.connection_config.token_path
+    )
 
 
 def _webrtc_config_from_settings() -> WebRTCConfig:
@@ -222,6 +234,7 @@ def login_ds(
     webrtc: bool | WebRTCConfig = False,  # True: the Firebase project in the settings
 ):
     target = _resolve_login_target(email, token_path, webrtc)
+    repair_pending = _maybe_check_drive_versions(target)
     config = _manager_config(
         target,
         has_ds_role=True,
@@ -232,7 +245,7 @@ def login_ds(
     _maybe_sign_in_to_firebase(target, config.syftbox_folder)
     client = SyftboxManager.from_config(config)
 
-    return _init_client_login(client, sync, load_peers, target.repair_pending)
+    return _init_client_login(client, sync, load_peers, repair_pending)
 
 
 def login_do(
@@ -247,6 +260,7 @@ def login_do(
     webrtc: bool | WebRTCConfig = False,  # True: the Firebase project in the settings
 ):
     target = _resolve_login_target(email, token_path, webrtc)
+    repair_pending = _maybe_check_drive_versions(target)
     config = _manager_config(
         target,
         has_do_role=True,
@@ -257,7 +271,7 @@ def login_do(
     _maybe_sign_in_to_firebase(target, config.syftbox_folder)
     client = SyftboxManager.from_config(config)
 
-    return _init_client_login(client, sync, load_peers, target.repair_pending)
+    return _init_client_login(client, sync, load_peers, repair_pending)
 
 
 def _manager_config(target: LoginTarget, **config_kwargs) -> SyftboxManagerConfig:
