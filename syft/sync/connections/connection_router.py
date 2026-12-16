@@ -279,9 +279,13 @@ class ConnectionRouter(BaseModel):
     # PEER MANAGEMENT
     # =========================================================================
 
-    def set_peers(self, peer_emails: list[str]) -> None:
-        """Set the peers that this client may exchange messages with."""
-        self.connections.p2p_con.set_peers(peer_emails)
+    def accept_peers(self, peer_emails: list[str]) -> None:
+        """Accept messages only from ``peer_emails``, the approved peers."""
+        self.connections.p2p_con.accept_peers(peer_emails)
+
+    def maybe_connect_to_peers(self, peer_emails: list[str]) -> None:
+        """Open a channel to each of ``peer_emails`` that has none."""
+        self.connections.p2p_con.maybe_connect_to_peers(peer_emails)
 
     def maybe_raise_background_errors(self) -> None:
         """Raise the failures of the connections in the background since the

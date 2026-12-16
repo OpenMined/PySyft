@@ -96,7 +96,7 @@ class AiortcPeerConnections(PeerConnections):
         self._channels: dict[str, RTCDataChannel] = {}
         # peer email -> the received chunks of its incomplete frame
         self._partial_frames: dict[str, bytearray] = {}
-        # peer email in lower case -> the peer email as set_peers spells it.
+        # peer email in lower case -> the peer email as accept_peers spells it.
         # The signaling reports each email as its owner spells it.
         self._peers: dict[str, str] = {}
         # peer email -> the task that connects to it after its hello, until the
@@ -110,8 +110,8 @@ class AiortcPeerConnections(PeerConnections):
         self._peer_sessions: dict[str, str] = {}
         # The tasks that say hello, until they end.
         self._hello_tasks: set[asyncio.Task] = set()
-        # The sign-in to the signaling. None until the first set_peers or
-        # connect, and again after the session ends.
+        # The sign-in to the signaling. None until the first
+        # maybe_connect_to_peers or connect, and again after the session ends.
         self._sign_in_task: asyncio.Task | None = None
         # The failures in the background that no caller saw yet.
         self._background_errors: list[ConnectionError] = []
@@ -119,8 +119,9 @@ class AiortcPeerConnections(PeerConnections):
     def open(self, email: str, on_open: OnOpen, on_frame: OnFrame) -> None:
         """Start the loop thread.
 
-        The client signs in to the signaling at the first ``set_peers`` or
-        ``connect``. Thus no peer sends it an offer before it knows its peers.
+        The client signs in to the signaling at the first
+        ``maybe_connect_to_peers`` or ``connect``. Thus no peer sends it an offer
+        before ``accept_peers`` gives it its peers.
         """
         self.email = email
         self._on_open = on_open
@@ -131,16 +132,19 @@ class AiortcPeerConnections(PeerConnections):
     def connect(self, peer: str, timeout: float = CONNECT_TIMEOUT_SECONDS) -> None:
         self._run(self._connect(peer), timeout)
 
-    def set_peers(self, peers: list[str]) -> None:
-        """Set the peers of this client, and say hello to each peer with no open
-        channel.
+    def accept_peers(self, peers: list[str]) -> None:
+        """Accept hellos and offers only from ``peers``. This client refuses an
+        offer from any other email."""
+        self._run(self._accept_peers(peers))
+
+    def maybe_connect_to_peers(self, peers: list[str]) -> None:
+        """Sign in to the signaling if this client is not signed in, and say
+        hello to each of ``peers`` with no open channel.
 
         A peer that is online answers the hello, and the two connect. Thus each
-        call tries again to connect to the peers that are not connected. This
-        client refuses an offer from an email that is not in ``peers``. The
-        channel to each email that is not in ``peers`` closes.
+        call tries again to connect to the peers that are not connected.
         """
-        self._run(self._set_peers(peers))
+        self._run(self._maybe_connect_to_peers(peers))
 
     def maybe_raise_background_errors(self) -> None:
         """Raise the failures in the background since the last call, if there
@@ -191,9 +195,10 @@ class AiortcPeerConnections(PeerConnections):
         channel = self._channels.get(peer)
         return channel is not None and channel.readyState == "open"
 
-    async def _set_peers(self, peers: list[str]) -> None:
+    async def _accept_peers(self, peers: list[str]) -> None:
         self._peers = {peer.lower(): peer for peer in peers}
-        await self._close_rtc_connections_of_other_emails()
+
+    async def _maybe_connect_to_peers(self, peers: list[str]) -> None:
         await self._maybe_sign_in()
         unconnected = [peer for peer in peers if not self._has_open_channel(peer)]
         if unconnected:
@@ -215,8 +220,8 @@ class AiortcPeerConnections(PeerConnections):
         peer = self._peers[reported_email.lower()]
         last_session = self._peer_sessions.get(peer.lower())
         self._peer_sessions[peer.lower()] = session
-        # The peer says hello again at each set_peers. A hello in the same
-        # session to an open channel needs nothing.
+        # The peer says hello again at each maybe_connect_to_peers. A hello in
+        # the same session to an open channel needs nothing.
         if self._has_open_channel(peer) and session == last_session:
             return
         if self._sends_offer_to(peer):
@@ -257,25 +262,11 @@ class AiortcPeerConnections(PeerConnections):
 
     def _on_signaling_closed(self, error: ConnectionError) -> None:
         self._background_errors.append(error)
-        # The next set_peers or connect signs in again.
+        # The next maybe_connect_to_peers or connect signs in again.
         self._sign_in_task = None
 
     def _on_answer_failed(self, error: ConnectionError) -> None:
         self._background_errors.append(error)
-
-    async def _close_rtc_connections_of_other_emails(self) -> None:
-        """Close the peer connection to each email that is not a peer."""
-        others = [
-            peer for peer in self._rtc_connections if peer.lower() not in self._peers
-        ]
-        for peer in others:
-            if peer in self._connect_tasks:
-                self._connect_tasks[peer].cancel()
-            if peer in self._refresh_tasks:
-                self._refresh_tasks.pop(peer).cancel()
-            self._channels.pop(peer, None)
-            self._partial_frames.pop(peer, None)
-            await self._rtc_connections.pop(peer).close()
 
     async def _maybe_sign_in(self) -> None:
         """Sign in to the signaling, if this client is not signed in."""

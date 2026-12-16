@@ -67,11 +67,19 @@ class P2PConnection(RouterConnection, ABC):
     # link drops them on receipt.
     keeps_sent_messages: bool = False
 
-    def set_peers(self, peers: list[str]) -> None:
-        """Set the peers that this client may exchange messages with.
+    def accept_peers(self, peers: list[str]) -> None:
+        """Accept new channels only from ``peers``, the approved peers of this
+        client.
 
-        A backend with live channels, such as WebRTC, connects to them. Drive
-        needs no channels, so here it does nothing.
+        A backend with live channels, such as WebRTC, refuses hellos and offers
+        from other emails. Drive needs no channels, so here it does nothing.
+        """
+
+    def maybe_connect_to_peers(self, peers: list[str]) -> None:
+        """Open a channel to each of ``peers`` that has none. Call
+        ``accept_peers`` first.
+
+        Drive needs no channels, so here it does nothing.
         """
 
     def maybe_raise_background_errors(self) -> None:

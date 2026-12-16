@@ -23,8 +23,12 @@ class PeerConnections(ABC):
         """Open a channel to ``peer``; return once it is open."""
 
     @abstractmethod
-    def set_peers(self, peers: list[str]) -> None:
-        """Keep channels to ``peers``, and accept channels only from them."""
+    def accept_peers(self, peers: list[str]) -> None:
+        """Accept channels only from ``peers``."""
+
+    @abstractmethod
+    def maybe_connect_to_peers(self, peers: list[str]) -> None:
+        """Start to open a channel to each of ``peers`` that has none."""
 
     @abstractmethod
     def maybe_raise_background_errors(self) -> None:

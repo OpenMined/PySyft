@@ -67,7 +67,10 @@ class FakePeerConnections(PeerConnections):
     def connect(self, peer: str) -> None:
         self.network.connect(self.email, peer)
 
-    def set_peers(self, peers: list[str]) -> None:
+    def accept_peers(self, peers: list[str]) -> None:
+        """Do nothing: a fake network accepts every peer."""
+
+    def maybe_connect_to_peers(self, peers: list[str]) -> None:
         """Connect to each of ``peers`` that listens and has no channel to this
         client. A fake network has no roles, so either side connects."""
         for peer in peers:

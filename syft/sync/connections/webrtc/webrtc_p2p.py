@@ -73,8 +73,11 @@ class WebRTCP2PConnection(P2PConnection):
         """Open a channel to ``peer``; return once it is open."""
         self._peer_connections.connect(peer)
 
-    def set_peers(self, peers: list[str]) -> None:
-        self._peer_connections.set_peers(peers)
+    def accept_peers(self, peers: list[str]) -> None:
+        self._peer_connections.accept_peers(peers)
+
+    def maybe_connect_to_peers(self, peers: list[str]) -> None:
+        self._peer_connections.maybe_connect_to_peers(peers)
 
     def maybe_raise_background_errors(self) -> None:
         self._peer_connections.maybe_raise_background_errors()

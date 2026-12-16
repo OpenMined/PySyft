@@ -1119,11 +1119,13 @@ class SyftboxManager(BaseModelCallbackMixin):
         sync: bool = True,
     ):
         """Add a peer. Delegates to PeerManager, then gives the approved peers to
-        the connections and sets up the watcher state of each new syncable
-        peer."""
+        the connections, opens a channel to the new peer if it is approved, and
+        sets up the watcher state of each new syncable peer."""
         peer_email = lowercase_email(peer_email)
         self.peer_manager.add_peer(peer_email, force=force, verbose=verbose)
-        self._set_connection_peers()
+        approved_emails = self._accept_approved_peers()
+        if peer_email in approved_emails:
+            self._connection_router.maybe_connect_to_peers([peer_email])
         if self.has_ds_role:
             self._init_new_watcher_peer_states()
         self._emit_peers_loaded()
@@ -1269,16 +1271,17 @@ class SyftboxManager(BaseModelCallbackMixin):
 
     def load_peers(self, force_download: bool = False):
         """Load peers from connection router. Delegates to PeerManager, then
-        gives the approved peers to the connections, and sets up the watcher
-        state of each new syncable peer, restoring the state it saved when the
-        DS saves its state.
+        gives the approved peers to the connections, opens a channel to each of
+        them that has none, and sets up the watcher state of each new syncable
+        peer, restoring the state it saved when the DS saves its state.
 
         Args:
             force_download: If True, re-fetch SYFT_peers.json from Drive
                 instead of using the cached copy.
         """
         cast(PeerManager, self.peer_manager).load_peers(force_download=force_download)
-        self._set_connection_peers()
+        approved_emails = self._accept_approved_peers()
+        self._connection_router.maybe_connect_to_peers(approved_emails)
         if self.has_ds_role:
             self._init_new_watcher_peer_states()
         self._emit_peers_loaded()
@@ -1305,13 +1308,15 @@ class SyftboxManager(BaseModelCallbackMixin):
         verbose: bool = True,
         peer_must_exist: bool = True,
     ):
-        """Approve a pending peer request, and give the approved peers to the
-        connections. Delegates to PeerManager."""
+        """Approve a pending peer request, give the approved peers to the
+        connections, and open a channel to the new peer. Delegates to
+        PeerManager."""
         peer_email = _peer_email_of(email_or_peer)
         self.peer_manager.approve_peer_request(
             peer_email, verbose=verbose, peer_must_exist=peer_must_exist
         )
-        self._set_connection_peers()
+        self._accept_approved_peers()
+        self._connection_router.maybe_connect_to_peers([peer_email])
         self._post_approve_peer_do(peer_email)
 
     def _post_approve_peer_do(self, email_or_peer: str | Peer):
@@ -1321,11 +1326,12 @@ class SyftboxManager(BaseModelCallbackMixin):
         self._emit_peers_loaded()
         self._emit("peer_approved", peer_email)
 
-    def _set_connection_peers(self) -> None:
+    def _accept_approved_peers(self) -> list[str]:
         """Give the connections the approved peers, the only peers this client
-        exchanges messages with."""
-        approved = [peer.email for peer in self.peer_manager.approved_peers]
-        self._connection_router.set_peers(approved)
+        exchanges messages with, and return their emails."""
+        approved_emails = [peer.email for peer in self.peer_manager.approved_peers]
+        self._connection_router.accept_peers(approved_emails)
+        return approved_emails
 
     def _emit_peers_loaded(self) -> None:
         self._emit("peers_loaded")
