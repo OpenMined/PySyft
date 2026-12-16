@@ -294,18 +294,26 @@ class AiortcPeerConnections(PeerConnections):
 
     async def _connect(self, peer: str) -> None:
         """Connect to ``peer`` directly, with STUN only. If no channel opens in
-        time, and the signaling has a TURN relay, connect again through the
-        relay. TURN on the offering side alone is enough to relay."""
+        time, connect again through the TURN relay of the signaling. TURN on
+        the offering side alone is enough to relay.
+
+        Raises:
+            ConnectionError: No direct channel opens in time, and the
+                signaling has no TURN relay.
+        """
         await self._maybe_sign_in()
-        if not self.signaling.has_relay():
-            await self._connect_once(peer, relay=False)
-            logger.info("Connected to %s directly; the TURN relay is off", peer)
-            return
         try:
             await asyncio.wait_for(
                 self._connect_once(peer, relay=False), DIRECT_CONNECT_TIMEOUT_SECONDS
             )
-        except TimeoutError:
+        except TimeoutError as err:
+            if not self.signaling.has_relay():
+                raise ConnectionError(
+                    f"No direct channel to {peer} opened in "
+                    f"{DIRECT_CONNECT_TIMEOUT_SECONDS} s, and the TURN relay is "
+                    "off. To connect through the relay, log in with "
+                    "webrtc_turn_relay=True."
+                ) from err
             logger.info(
                 "No direct channel to %s opened in %s s; trying the TURN relay",
                 peer,

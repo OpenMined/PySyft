@@ -12,7 +12,9 @@ def test_drive_login_target_holds_token_path(tmp_path, monkeypatch):
     monkeypatch.setattr(login, "check_env", lambda: Environment.JUPYTER)
     token_path = tmp_path / "token.json"
 
-    target = login._resolve_login_target(EMAIL, token_path, webrtc=False)
+    target = login._resolve_login_target(
+        EMAIL, token_path, webrtc=False, webrtc_turn_relay=False
+    )
 
     expected = GdriveConnectionConfig(email=EMAIL, token_path=token_path)
     assert target.connection_config == expected

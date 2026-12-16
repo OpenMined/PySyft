@@ -15,10 +15,11 @@ other, they use a Firebase project:
   credentials from Cloudflare that work for 4 hours. TURN relays the traffic
   of two peers that cannot connect directly.
 
-A client first connects to a peer directly, with Google's public STUN server.
-If no channel opens within 10 seconds, it connects again through the TURN
-relay. The log says which path each connection uses. To turn the relay off,
-set `SYFT_WEBRTC_TURN_RELAY=false`: peers then connect only directly.
+A client connects to a peer directly, with Google's public STUN server. The
+TURN relay is off by default, so that no client uses it by accident. A login
+with `webrtc_turn_relay=True` turns it on: when no direct channel opens within 10
+seconds, the client connects again through the relay. The log says which path
+each connection uses.
 
 No server or VM of your own takes part.
 

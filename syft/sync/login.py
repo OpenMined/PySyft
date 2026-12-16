@@ -110,15 +110,24 @@ class LoginTarget:
 
 
 def _resolve_login_target(
-    email: str | None, token_path: str | Path | None, webrtc: bool | WebRTCConfig
+    email: str | None,
+    token_path: str | Path | None,
+    webrtc: bool,
+    webrtc_turn_relay: bool,
 ) -> LoginTarget:
     """Resolve what a login connects to.
 
     Raises:
-        ValueError: ``webrtc`` is set and ``email`` is None or ``token_path``
-            is set, or ``webrtc`` is True and a Firebase setting is missing.
+        ValueError: ``webrtc`` is True, and ``email`` is None, ``token_path``
+            is set, or a Firebase setting is missing. Or ``webrtc_turn_relay`` is
+            True with no WebRTC.
     """
-    if webrtc is False:
+    if not webrtc:
+        if webrtc_turn_relay:
+            raise ValueError(
+                "webrtc_turn_relay=True needs webrtc=True: a Google Drive login "
+                "uses no TURN relay."
+            )
         email, token_path = _resolve_login_params(email, token_path)
         drive_config = GdriveConnectionConfig(email=email, token_path=token_path)
         return LoginTarget(email, drive_config)
@@ -126,7 +135,7 @@ def _resolve_login_target(
         raise ValueError("Pass your email to log in with webrtc.")
     if token_path is not None:
         raise ValueError(f"A WebRTC login takes no token_path, got {token_path!r}")
-    webrtc_config = _webrtc_config_from_settings() if webrtc is True else webrtc
+    webrtc_config = _webrtc_config_from_settings(webrtc_turn_relay)
     return LoginTarget(lowercase_email(email), webrtc_config)
 
 
@@ -145,8 +154,9 @@ def _maybe_check_drive_versions(target: LoginTarget) -> bool:
     )
 
 
-def _webrtc_config_from_settings() -> WebRTCConfig:
-    """Return the Firebase project in the settings.
+def _webrtc_config_from_settings(turn_relay: bool) -> WebRTCConfig:
+    """Return the Firebase project in the settings, with the TURN relay on if
+    ``turn_relay``.
 
     Raises:
         ValueError: A Firebase setting is missing.
@@ -164,7 +174,7 @@ def _webrtc_config_from_settings() -> WebRTCConfig:
     return WebRTCConfig(
         firebase_project_id=settings.firebase_project_id,
         firebase_api_key=settings.firebase_api_key,
-        turn_relay=settings.webrtc_turn_relay,
+        turn_relay=turn_relay,
     )
 
 
@@ -209,7 +219,8 @@ def login(
     | None = None,  # None: value is determined by the role
     encryption: bool | None = None,  # True: required; None: the datasite's policy
     key_file: str | Path | None = None,  # crypto_keys.json of an earlier session
-    webrtc: bool | WebRTCConfig = False,  # True: the Firebase project in the settings
+    webrtc: bool = False,  # True: the Firebase project in the settings
+    webrtc_turn_relay: bool = False,  # True: the TURN relay when no direct path works
 ):
     return login_ds(
         email,
@@ -220,6 +231,7 @@ def login(
         encryption=encryption,
         key_file=key_file,
         webrtc=webrtc,
+        webrtc_turn_relay=webrtc_turn_relay,
     )
 
 
@@ -232,9 +244,10 @@ def login_ds(
     | None = None,  # None: value is determined by the role
     encryption: bool | None = None,  # True: required; None: the datasite's policy
     key_file: str | Path | None = None,  # crypto_keys.json of an earlier session
-    webrtc: bool | WebRTCConfig = False,  # True: the Firebase project in the settings
+    webrtc: bool = False,  # True: the Firebase project in the settings
+    webrtc_turn_relay: bool = False,  # True: the TURN relay when no direct path works
 ):
-    target = _resolve_login_target(email, token_path, webrtc)
+    target = _resolve_login_target(email, token_path, webrtc, webrtc_turn_relay)
     repair_pending = _maybe_check_drive_versions(target)
     config = _manager_config(
         target,
@@ -258,9 +271,10 @@ def login_do(
     | None = None,  # None: value is determined by the role
     encryption: bool | None = None,  # True: required; None: the datasite's policy
     key_file: str | Path | None = None,  # crypto_keys.json of an earlier session
-    webrtc: bool | WebRTCConfig = False,  # True: the Firebase project in the settings
+    webrtc: bool = False,  # True: the Firebase project in the settings
+    webrtc_turn_relay: bool = False,  # True: the TURN relay when no direct path works
 ):
-    target = _resolve_login_target(email, token_path, webrtc)
+    target = _resolve_login_target(email, token_path, webrtc, webrtc_turn_relay)
     repair_pending = _maybe_check_drive_versions(target)
     config = _manager_config(
         target,

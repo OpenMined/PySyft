@@ -38,6 +38,22 @@ ds_client = login_ds(email="scientist@example.com")
 ds_client = login_ds(email="scientist@example.com", token_path="path/to/token.json")
 ```
 
+### WebRTC
+
+`login_do` and `login_ds` take `webrtc=True` to sync over WebRTC, with peering
+through a Firebase project and no Google Drive. The project comes from the
+settings `SYFT_FIREBASE_PROJECT_ID` and `SYFT_FIREBASE_API_KEY`.
+`infra/firebase/README.md` explains how to set one up. Datasets do not work in
+WebRTC mode yet.
+
+Peers connect directly, with a public STUN server. `webrtc_turn_relay=True` lets them
+connect through the TURN relay of the project when no direct path works. The
+relay is off by default, so that no client uses it by accident.
+
+```python
+ds_client = login_ds(email="scientist@example.com", webrtc=True, webrtc_turn_relay=True)
+```
+
 ---
 
 ## Properties

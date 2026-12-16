@@ -20,7 +20,9 @@ def test_webrtc_login_reads_firebase_settings(monkeypatch):
     monkeypatch.setattr(login.settings, "firebase_project_id", PROJECT_ID)
     monkeypatch.setattr(login.settings, "firebase_api_key", API_KEY)
 
-    target = login._resolve_login_target(EMAIL, None, webrtc=True)
+    target = login._resolve_login_target(
+        EMAIL, None, webrtc=True, webrtc_turn_relay=False
+    )
 
     assert target.connection_config == WebRTCConfig(
         firebase_project_id=PROJECT_ID, firebase_api_key=API_KEY
@@ -39,14 +41,20 @@ def test_webrtc_login_runs_no_drive_version_check(monkeypatch):
     assert login._maybe_check_drive_versions(login.LoginTarget(EMAIL, webrtc)) is False
 
 
-def test_webrtc_login_reads_turn_relay_setting(monkeypatch):
+def test_webrtc_turn_relay_turns_relay_on(monkeypatch):
     monkeypatch.setattr(login.settings, "firebase_project_id", PROJECT_ID)
     monkeypatch.setattr(login.settings, "firebase_api_key", API_KEY)
-    monkeypatch.setattr(login.settings, "webrtc_turn_relay", False)
 
-    target = login._resolve_login_target(EMAIL, None, webrtc=True)
+    target = login._resolve_login_target(
+        EMAIL, None, webrtc=True, webrtc_turn_relay=True
+    )
 
-    assert target.connection_config.turn_relay is False
+    assert target.connection_config.turn_relay is True
+
+
+def test_webrtc_turn_relay_without_webrtc_raises():
+    with pytest.raises(ValueError, match="webrtc_turn_relay=True needs webrtc=True"):
+        login._resolve_login_target(EMAIL, None, webrtc=False, webrtc_turn_relay=True)
 
 
 def test_webrtc_login_without_firebase_project_raises(monkeypatch):
@@ -54,7 +62,7 @@ def test_webrtc_login_without_firebase_project_raises(monkeypatch):
     monkeypatch.setattr(login.settings, "firebase_api_key", API_KEY)
 
     with pytest.raises(ValueError, match="SYFT_FIREBASE_PROJECT_ID"):
-        login._resolve_login_target(EMAIL, None, webrtc=True)
+        login._resolve_login_target(EMAIL, None, webrtc=True, webrtc_turn_relay=False)
 
 
 def test_webrtc_login_with_token_path_raises(monkeypatch):
@@ -62,7 +70,9 @@ def test_webrtc_login_with_token_path_raises(monkeypatch):
     monkeypatch.setattr(login.settings, "firebase_api_key", API_KEY)
 
     with pytest.raises(ValueError, match="token_path"):
-        login._resolve_login_target(EMAIL, "token.json", webrtc=True)
+        login._resolve_login_target(
+            EMAIL, "token.json", webrtc=True, webrtc_turn_relay=False
+        )
 
 
 def test_jupyter_config_with_webrtc_uses_it_for_every_connection():

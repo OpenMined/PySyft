@@ -13,7 +13,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
 from syft.sync.environments.environment import Environment
 from syft.sync.login import (
     _import_key_file,
@@ -38,14 +37,15 @@ def _login(
     has_ds_role: bool,
     encryption: bool | None = None,
     key_file: str | Path | None = None,
-    webrtc: bool | WebRTCConfig = False,
+    webrtc: bool = False,
+    webrtc_turn_relay: bool = False,
 ) -> SyftRDSClient:
     """Shared RDS login.
 
     Mirrors the pre-split ``syft`` login flow: detect the environment,
     resolve login params
     """
-    target = _resolve_login_target(email, token_path, webrtc)
+    target = _resolve_login_target(email, token_path, webrtc, webrtc_turn_relay)
     repair_pending = _maybe_check_drive_versions(target)
 
     if check_env() == Environment.COLAB:
@@ -88,14 +88,17 @@ def login_do(
     skip_peer_on_patch_version_diff: bool | None = None,
     encryption: bool | None = None,
     key_file: str | Path | None = None,
-    webrtc: bool | WebRTCConfig = False,
+    webrtc: bool = False,
+    webrtc_turn_relay: bool = False,
 ) -> SyftRDSClient:
     """Log in as a DO and return a self-contained RDS client.
 
     ``webrtc=True`` syncs over WebRTC with no Google login, through the
     Firebase project in the ``SYFT_FIREBASE_PROJECT_ID`` and
     ``SYFT_FIREBASE_API_KEY`` settings. The first login on a machine sends a
-    sign-in link to the email.
+    sign-in link to the email. ``webrtc_turn_relay=True`` lets peers connect through
+    the TURN relay of the project when no direct path works. The relay is off
+    by default, so that no client uses it by accident.
     """
     return _login(
         email=email,
@@ -106,6 +109,7 @@ def login_do(
         encryption=encryption,
         key_file=key_file,
         webrtc=webrtc,
+        webrtc_turn_relay=webrtc_turn_relay,
         has_do_role=True,
         has_ds_role=False,
     )
@@ -120,14 +124,17 @@ def login_ds(
     skip_peer_on_patch_version_diff: bool | None = None,
     encryption: bool | None = None,
     key_file: str | Path | None = None,
-    webrtc: bool | WebRTCConfig = False,
+    webrtc: bool = False,
+    webrtc_turn_relay: bool = False,
 ) -> SyftRDSClient:
     """Log in as a DS and return a self-contained RDS client.
 
     ``webrtc=True`` syncs over WebRTC with no Google login, through the
     Firebase project in the ``SYFT_FIREBASE_PROJECT_ID`` and
     ``SYFT_FIREBASE_API_KEY`` settings. The first login on a machine sends a
-    sign-in link to the email.
+    sign-in link to the email. ``webrtc_turn_relay=True`` lets peers connect through
+    the TURN relay of the project when no direct path works. The relay is off
+    by default, so that no client uses it by accident.
     """
     return _login(
         email=email,
@@ -138,6 +145,7 @@ def login_ds(
         encryption=encryption,
         key_file=key_file,
         webrtc=webrtc,
+        webrtc_turn_relay=webrtc_turn_relay,
         has_do_role=False,
         has_ds_role=True,
     )

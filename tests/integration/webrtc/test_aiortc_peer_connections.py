@@ -113,6 +113,13 @@ class RelaySignaling(LocalSignaling):
         return await super().offer(sender, receiver, sdp)
 
 
+class DirectOnlySignaling(RelaySignaling):
+    """RelaySignaling with no TURN relay."""
+
+    def has_relay(self) -> bool:
+        return False
+
+
 class Network:
     """Drops every ICE packet in this process while ``down`` is True, as a
     lost network does. The signaling still works."""
@@ -401,6 +408,29 @@ def test_connect_tries_relay_when_direct_attempt_does_not_open(monkeypatch):
             relay for email, relay in signaling.relay_requests if email == DS
         ]
         assert relay_flags_of_ds == [False, True]
+    finally:
+        do.close()
+        ds.close()
+
+
+def test_direct_connect_without_relay_names_webrtc_turn_relay(monkeypatch):
+    monkeypatch.setattr(
+        "syft.sync.connections.webrtc.real.aiortc_peer_connections."
+        "DIRECT_CONNECT_TIMEOUT_SECONDS",
+        SHORT_LIFETIME_SECONDS,
+    )
+    signaling = DirectOnlySignaling()
+    do = AiortcPeerConnections(signaling)
+    ds = AiortcPeerConnections(signaling)
+    do.open(DO, ignore, ignore)
+    ds.open(DS, ignore, ignore)
+    try:
+        do.accept_peers([DS])
+        do.maybe_connect_to_peers([])
+        ds.accept_peers([DO])
+
+        with pytest.raises(ConnectionError, match="log in with webrtc_turn_relay=True"):
+            ds.connect(DO)
     finally:
         do.close()
         ds.close()
