@@ -91,6 +91,13 @@ class P2PConnection(RouterConnection, ABC):
         """Close the channels to peers. Drive keeps no channel open, so here
         it does nothing."""
 
+    def wait_for_receipts(self, timeout: float) -> list[str]:
+        """Wait up to ``timeout`` seconds until every sent message has a
+        receipt, and return the peers whose messages still have none. Drive
+        stores each message in the peer's inbox when it sends it, so here it
+        returns no peer."""
+        return []
+
     @abstractmethod
     def send(
         self, peer: str, msg_id: str, data: bytes, kind: MessageKind

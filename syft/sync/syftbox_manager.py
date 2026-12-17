@@ -47,7 +47,10 @@ from syft.sync.connections.webrtc.peer_connections import PeerConnections
 from syft.sync.connections.webrtc.signaling.local_signaling import LocalSignaling
 from syft.sync.connections.webrtc.webrtc_collections import WebRTCCollectionsConnection
 from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
-from syft.sync.connections.webrtc.webrtc_p2p import WebRTCP2PConnection
+from syft.sync.connections.webrtc.webrtc_p2p import (
+    DELIVERY_TIMEOUT_SECONDS,
+    WebRTCP2PConnection,
+)
 from syft.sync.encryption_policy import EncryptionPolicy
 from syft.sync.events.file_change_event import (
     FileChangeEvent,
@@ -1483,6 +1486,20 @@ class SyftboxManager(BaseModelCallbackMixin):
             self.datasite_watcher_syncer.datasite_watcher_cache.clear_cache()
         self.peer_manager.clear_caches()
 
+    def _report_peers_without_delete_events(self) -> None:
+        """Wait for the receipts of the delete events, and name the peers that
+        did not confirm them. Over WebRTC, the reset deletes the outgoing queue,
+        so such a peer never gets the events."""
+        peers_without_receipts = self._connection_router.wait_for_receipts(
+            DELIVERY_TIMEOUT_SECONDS
+        )
+        if peers_without_receipts:
+            print(
+                f"{_ANSI_RED}These peers did not confirm the delete events within "
+                f"{DELIVERY_TIMEOUT_SECONDS} s, so they keep the files of "
+                f"{self.email}: {', '.join(peers_without_receipts)}{_ANSI_RESET}"
+            )
+
     def _broadcast_delete_events(
         self,
         peer_emails: list[str],
@@ -1547,6 +1564,10 @@ class SyftboxManager(BaseModelCallbackMixin):
         1. Gather all files by traversing the SyftBox folder hierarchy
         2. Find the syft-tagged files in My Drive root (orphaned files)
 
+        Over WebRTC, the delete events wait in the outgoing queue for each peer.
+        The reset waits up to ``DELIVERY_TIMEOUT_SECONDS`` for their receipts,
+        then names the peers that did not confirm them: those keep the files.
+
         Args:
             verbose: Print deletion progress.
             broadcast_delete_events: If True (default), broadcast is_deleted events
@@ -1568,6 +1589,7 @@ class SyftboxManager(BaseModelCallbackMixin):
         # Broadcast delete events after file deletion but before cache reset
         if broadcast_delete_events and self.has_do_role and peer_emails and file_hashes:
             self._broadcast_delete_events(peer_emails, file_hashes)
+            self._report_peers_without_delete_events()
 
         # Clear in-memory caches and filesystem cache contents
         self._clear_caches()

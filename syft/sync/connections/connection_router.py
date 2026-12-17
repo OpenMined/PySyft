@@ -296,6 +296,11 @@ class ConnectionRouter(BaseModel):
         """Close the channels to peers of the p2p connection."""
         self.connections.p2p_con.close()
 
+    def wait_for_receipts(self, timeout: float) -> list[str]:
+        """Wait up to ``timeout`` seconds for the receipts of the sent
+        messages, and return the peers whose messages still have none."""
+        return self.connections.p2p_con.wait_for_receipts(timeout)
+
     def add_peer(self, peer_email: str, verbose: bool = True) -> Peer:
         platform = self.connections.platform
 

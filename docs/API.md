@@ -336,6 +336,9 @@ do_client.share_job_results(job, share_outputs_with_submitter=True, sync=True)
 
 ### `client.delete_syftbox(verbose=True, broadcast_delete_events=True)`
 
-Delete all SyftBox state: Google Drive files, local caches, and local folder.
+Delete all SyftBox state: Google Drive files, the peer list in Firebase in the
+WebRTC modes, local caches, and local folder.
 
 - `broadcast_delete_events`: Notify approved peers about deleted files before cleanup.
+  In the WebRTC modes, the reset waits up to 30 s for the peers to confirm the
+  delete events, then names the peers that did not. Those peers keep the files.

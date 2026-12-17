@@ -182,14 +182,23 @@ class WebRTCP2PConnection(P2PConnection):
             delivered, self._delivered = self._delivered, []
         return delivered
 
+    def wait_for_receipts(self, timeout: float) -> list[str]:
+        """Wait up to ``timeout`` seconds until every queued message has a
+        receipt from its peer, and return the peers whose queued messages still
+        have none."""
+        with self._lock:
+            self._receipt_arrived.wait_for(self._all_delivered, timeout)
+            return self._peers_with_unconfirmed_messages()
+
     def wait_until_delivered(self, timeout: float = DELIVERY_TIMEOUT_SECONDS) -> None:
         """Wait until every queued message has a receipt from its peer. Raises
         ``TimeoutError`` if some still have none after ``timeout`` seconds."""
-        with self._lock:
-            if not self._receipt_arrived.wait_for(self._all_delivered, timeout):
-                raise TimeoutError(
-                    f"{self.email}: messages without a receipt after {timeout}s"
-                )
+        peers_without_receipts = self.wait_for_receipts(timeout)
+        if peers_without_receipts:
+            raise TimeoutError(
+                f"{self.email}: messages to {peers_without_receipts} without a "
+                f"receipt after {timeout}s"
+            )
 
     def receive(
         self,
@@ -228,11 +237,17 @@ class WebRTCP2PConnection(P2PConnection):
             self._peer_connections.send(peer, frame.model_dump_json().encode())
 
     def _all_delivered(self) -> bool:
+        return not self._peers_with_unconfirmed_messages()
+
+    def _peers_with_unconfirmed_messages(self) -> list[str]:
         outgoing = self._folder / OUTGOING_DIR
         if not outgoing.exists():
-            return True
-        queues = [MessageQueue(p) for p in outgoing.iterdir() if p.is_dir()]
-        return all(queue.is_empty() for queue in queues)
+            return []
+        return sorted(
+            queue_dir.name
+            for queue_dir in outgoing.iterdir()
+            if queue_dir.is_dir() and not MessageQueue(queue_dir).is_empty()
+        )
 
     def _outgoing(self, peer: str) -> MessageQueue:
         return MessageQueue(self._folder / OUTGOING_DIR / peer)

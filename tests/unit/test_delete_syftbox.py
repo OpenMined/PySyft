@@ -3,14 +3,19 @@
 from pathlib import Path
 from unittest.mock import patch
 
+from syft.sync import syftbox_manager
 from syft.sync.login_utils import handle_potential_version_mismatches_on_login
 from syft.sync.syftbox_manager import SyftboxManager
+from tests.unit.test_sync_manager import path_for_job
+from tests.unit.utils import grant_job_inbox_access
 from syft.sync.version.version_info import VersionInfo
 from syft.sync.connections.drive.drive_connections import drive_cached_client_of
 
 
 EMAIL = "test@example.com"
 TOKEN_PATH = Path("/fake/token.json")
+# Short, so that a reset with an offline peer waits little for receipts.
+SHORT_RECEIPT_WAIT_SECONDS = 0.05
 
 
 def _old_version_info() -> VersionInfo:
@@ -226,3 +231,24 @@ def _archive_one_proposal():
         m["id"] for m in do_cached_client.get_file_metadatas_from_folder(archive_id)
     ]
     return ds_manager, do_manager, archived
+
+
+def test_delete_syftbox_names_offline_peer_without_delete_events(capsys, monkeypatch):
+    monkeypatch.setattr(
+        syftbox_manager, "DELIVERY_TIMEOUT_SECONDS", SHORT_RECEIPT_WAIT_SECONDS
+    )
+    ds_manager, do_manager = (
+        SyftboxManager.pair_with_mock_drive_and_mock_webrtc_connection(
+            use_in_memory_cache=False
+        )
+    )
+    grant_job_inbox_access(do_manager, ds_manager.email)
+    job_path = path_for_job(do_manager.email, ds_manager.email)
+    ds_manager._send_file_change(job_path, "Hello, world!")
+    do_manager.sync()
+    ds_manager.close()
+
+    do_manager.delete_syftbox()
+
+    output = capsys.readouterr().out
+    assert f"keep the files of {do_manager.email}: {ds_manager.email}" in output
