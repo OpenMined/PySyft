@@ -43,11 +43,11 @@ ds_client = login_ds(email="scientist@example.com", token_path="path/to/token.js
 `login_do` and `login_ds` take one transport mode. Pass True to at most one
 of these flags. With none, the client uses `drive_only`.
 
-| Flag | Messages | Peering | Stores and datasets | Logins |
-|---|---|---|---|---|
-| `drive_only` | Google Drive | Google Drive | Google Drive | Google Drive |
-| `webrtc_only` | WebRTC | Firebase | Local disk, with no owner state. Datasets do not work yet. | Firebase |
-| `webrtc_with_drive` | WebRTC | Firebase | Google Drive | Google Drive and Firebase |
+| Flag                | Messages     | Peering      | Stores and datasets                                        | Logins                    |
+| ------------------- | ------------ | ------------ | ---------------------------------------------------------- | ------------------------- |
+| `drive_only`        | Google Drive | Google Drive | Google Drive                                               | Google Drive              |
+| `webrtc_only`       | WebRTC       | Firebase     | Local disk, with no owner state. Datasets do not work yet. | Firebase                  |
+| `webrtc_with_drive` | WebRTC       | Firebase     | Google Drive                                               | Google Drive and Firebase |
 
 ```python
 # WebRTC only, with no Google Drive
