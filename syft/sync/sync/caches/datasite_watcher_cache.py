@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import BinaryIO, Callable, Dict, List
+from typing import Callable, Dict, List, TypeVar
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -39,8 +39,10 @@ from syft.sync.sync.caches.checkpoint_state_folder import CheckpointStateFolder
 from syft.sync.sync.collection_spec import CollectionSyncSpec
 from syft.sync.sync.constants import (
     CACHE_DIR,
+    WATCHER_CHECKPOINT_FILE_NAME,
     WATCHER_CHECKPOINT_STATE_DIR,
     WATCHER_MESSAGES_DIR,
+    WATCHER_ROLLING_STATE_FILE_NAME,
 )
 
 logger = logging.getLogger(__name__)
@@ -48,6 +50,22 @@ logger = logging.getLogger(__name__)
 # What reading a damaged local copy of the checkpoint state raises: broken
 # JSON, a missing content file, or a version from a later client.
 UNREADABLE_LOCAL_CHECKPOINT_STATE_ERRORS = (ValueError, OSError, KeyError)
+
+# The temporary file that a checkpoint or rolling state archive is written to,
+# to upload it from.
+ARCHIVE_FILE_NAME = "archive.tar.gz"
+
+# The checkpoint or the rolling state that the DS saves of a peer.
+WatcherState = TypeVar("WatcherState", StoredCheckpoint, StoredRollingState)
+
+
+def _read_archive_file(
+    state_class: type[WatcherState], archive_path: Path, folder: CheckpointStateFolder
+) -> WatcherState:
+    """The ``state_class`` in the archive file ``archive_path``, with its
+    content written to ``folder``."""
+    with open(archive_path, "rb") as archive:
+        return state_class.read_archive(archive, folder)
 
 
 def _is_within_peer_datasite(event: FileChangeEvent, peer_email: str) -> bool:
@@ -456,23 +474,22 @@ class DataSiteWatcherCache(BaseModel):
         the local copy as it was."""
         router = self.connection_router
         folder = self._local_checkpoint_state_folder(peer_email)
-        with (
-            tempfile.TemporaryFile() as checkpoint_archive,
-            tempfile.TemporaryFile() as rolling_state_archive,
-        ):
+        with tempfile.TemporaryDirectory() as temp_folder:
+            checkpoint_path = Path(temp_folder) / WATCHER_CHECKPOINT_FILE_NAME
+            rolling_state_path = Path(temp_folder) / WATCHER_ROLLING_STATE_FILE_NAME
             has_checkpoint = router.watcher_download_checkpoint(
-                peer_email, checkpoint_archive
+                peer_email, checkpoint_path
             )
             has_rolling_state = router.watcher_download_rolling_state(
-                peer_email, rolling_state_archive
+                peer_email, rolling_state_path
             )
             checkpoint = (
-                StoredCheckpoint.read_archive(checkpoint_archive, folder)
+                _read_archive_file(StoredCheckpoint, checkpoint_path, folder)
                 if has_checkpoint
                 else None
             )
             rolling_state = (
-                StoredRollingState.read_archive(rolling_state_archive, folder)
+                _read_archive_file(StoredRollingState, rolling_state_path, folder)
                 if has_rolling_state
                 else None
             )
@@ -607,16 +624,18 @@ class DataSiteWatcherCache(BaseModel):
         self,
         peer_email: str,
         state: StoredCheckpoint | StoredRollingState,
-        upload: Callable[[str, BinaryIO], None],
+        upload: Callable[[str, Path], None],
     ) -> None:
         """Save ``state`` in the local copy of ``peer_email``, then ``upload``
         it as an archive. The archive is written to a temporary file and
         uploaded from there in chunks."""
         folder = self._local_checkpoint_state_folder(peer_email)
         state.save(folder)
-        with tempfile.TemporaryFile() as archive:
-            state.write_archive(archive, folder)
-            upload(peer_email, archive)
+        with tempfile.TemporaryDirectory() as temp_folder:
+            archive_path = Path(temp_folder) / ARCHIVE_FILE_NAME
+            with open(archive_path, "wb") as archive:
+                state.write_archive(archive, folder)
+            upload(peer_email, archive_path)
 
     # --- The local copy of the checkpoint state ---
 
