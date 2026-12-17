@@ -66,11 +66,11 @@ def split_frame_into_chunks(frame: bytes) -> list[bytes]:
     ]
 
 
-def sign_in_failed(sign_in: asyncio.Task) -> bool:
-    """Return whether ``sign_in`` ended without a session."""
-    if not sign_in.done():
+def listen_failed(listen_task: asyncio.Task) -> bool:
+    """Return whether ``listen_task`` ended without listening."""
+    if not listen_task.done():
         return False
-    return sign_in.cancelled() or sign_in.exception() is not None
+    return listen_task.cancelled() or listen_task.exception() is not None
 
 
 class AiortcPeerConnections(PeerConnections):
@@ -79,7 +79,7 @@ class AiortcPeerConnections(PeerConnections):
     thread.
 
     Of two peers, the one with the lower email sends the offer. Each side says
-    hello to its peers when it signs in, and answers only the offers of its
+    hello to its peers when it starts to listen, and answers only the offers of its
     peers. The offering side opens a new peer connection before its TURN
     credentials expire. A failure in the background, such as a connect that
     fails or a signaling session that ends, waits until
@@ -106,7 +106,7 @@ class AiortcPeerConnections(PeerConnections):
         self._partial_frames: dict[str, bytearray] = {}
         # peer email in lower case -> the peer email as accept_peers spells it.
         # The signaling reports each email as its owner spells it.
-        self._peers: dict[str, str] = {}
+        self._accepted_peers_by_lower_email: dict[str, str] = {}
         # peer email -> the task that connects to it after its hello, until the
         # task ends. This dict keeps a strong reference to each task, because
         # asyncio keeps only a weak one.
@@ -114,20 +114,20 @@ class AiortcPeerConnections(PeerConnections):
         # peer email -> the task that opens a new connection to it before the
         # TURN credentials expire
         self._reconnect_tasks: dict[str, asyncio.Task] = {}
-        # peer email in lower case -> the session of its last hello
-        self._peer_sessions: dict[str, str] = {}
+        # peer email in lower case -> the session id of its last hello
+        self._peer_session_ids: dict[str, str] = {}
         # The tasks that say hello, until they end.
         self._hello_tasks: set[asyncio.Task] = set()
-        # The sign-in to the signaling. None until the first
+        # The task that listens to the signaling. None until the first
         # maybe_connect_to_peers or connect, and again after the session ends.
-        self._sign_in_task: asyncio.Task | None = None
+        self._listen_task: asyncio.Task | None = None
         # The failures in the background that no caller saw yet.
         self._background_errors: list[ConnectionError] = []
 
     def open(self, email: str, on_open: OnOpen, on_frame: OnFrame) -> None:
         """Start the loop thread.
 
-        The client signs in to the signaling at the first
+        The client starts to listen to the signaling at the first
         ``maybe_connect_to_peers`` or ``connect``. Thus no peer sends it an offer
         before ``accept_peers`` gives it its peers.
         """
@@ -146,8 +146,8 @@ class AiortcPeerConnections(PeerConnections):
         self._run(self._accept_peers(peers))
 
     def maybe_connect_to_peers(self, peers: list[str]) -> None:
-        """Sign in to the signaling if this client is not signed in, and say
-        hello to each of ``peers`` with no open channel.
+        """Listen to the signaling if this client does not listen yet, and
+        say hello to each of ``peers`` with no open channel.
 
         A peer that is online answers the hello, and the two connect. Thus each
         call tries again to connect to the peers that are not connected.
@@ -204,10 +204,10 @@ class AiortcPeerConnections(PeerConnections):
         return channel is not None and channel.readyState == "open"
 
     async def _accept_peers(self, peers: list[str]) -> None:
-        self._peers = {peer.lower(): peer for peer in peers}
+        self._accepted_peers_by_lower_email = {peer.lower(): peer for peer in peers}
 
     async def _maybe_connect_to_peers(self, peers: list[str]) -> None:
-        await self._maybe_sign_in()
+        await self._maybe_listen_in_background()
         unconnected = [peer for peer in peers if not self._has_open_channel(peer)]
         if unconnected:
             self._start_hello(unconnected)
@@ -220,17 +220,17 @@ class AiortcPeerConnections(PeerConnections):
                 f"WebRTC failed in the background: {reasons}"
             ) from errors[0]
 
-    def _on_hello(self, reported_email: str, session: str) -> None:
+    def _on_hello(self, reported_email: str, session_id: str) -> None:
         """Connect to a peer that said hello: offer, or say hello back so that
         the peer offers."""
-        if reported_email.lower() not in self._peers:
+        if reported_email.lower() not in self._accepted_peers_by_lower_email:
             return
-        peer = self._peers[reported_email.lower()]
-        last_session = self._peer_sessions.get(peer.lower())
-        self._peer_sessions[peer.lower()] = session
+        peer = self._accepted_peers_by_lower_email[reported_email.lower()]
+        last_session_id = self._peer_session_ids.get(peer.lower())
+        self._peer_session_ids[peer.lower()] = session_id
         # The peer says hello again at each maybe_connect_to_peers. A hello in
         # the same session to an open channel needs nothing.
-        if self._has_open_channel(peer) and session == last_session:
+        if self._has_open_channel(peer) and session_id == last_session_id:
             return
         if self._sends_offer_to(peer):
             self._maybe_start_connect(peer, self._connect)
@@ -257,7 +257,7 @@ class AiortcPeerConnections(PeerConnections):
 
     async def _say_hello(self, peers: list[str]) -> None:
         try:
-            await self.signaling.hello(self.email, peers)
+            await self.signaling.say_hello(self.email, peers)
         except ConnectionError as err:
             error = ConnectionError(f"Could not say hello to {peers}: {err!r}")
             self._background_errors.append(error)
@@ -274,27 +274,27 @@ class AiortcPeerConnections(PeerConnections):
 
     def _on_signaling_closed(self, error: ConnectionError) -> None:
         self._background_errors.append(error)
-        # The next maybe_connect_to_peers or connect signs in again.
-        self._sign_in_task = None
+        # The next maybe_connect_to_peers or connect listens again.
+        self._listen_task = None
 
     def _on_answer_failed(self, error: ConnectionError) -> None:
         self._background_errors.append(error)
 
-    async def _maybe_sign_in(self) -> None:
-        """Sign in to the signaling, if this client is not signed in."""
-        # A task, so that two calls at the same time share one sign-in. With
+    async def _maybe_listen_in_background(self) -> None:
+        """Listen to the signaling, if this client does not listen yet."""
+        # A task, so that two calls at the same time share one listen. With
         # the shield, a cancelled caller does not cancel the shared task.
-        if self._sign_in_task is None or sign_in_failed(self._sign_in_task):
+        if self._listen_task is None or listen_failed(self._listen_task):
             handlers = SignalHandlers(
                 on_offer=self._answer,
                 on_hello=self._on_hello,
                 on_closed=self._on_signaling_closed,
                 on_answer_failed=self._on_answer_failed,
             )
-            self._sign_in_task = asyncio.ensure_future(
+            self._listen_task = asyncio.ensure_future(
                 self.signaling.listen_in_background(self.email, handlers)
             )
-        await asyncio.shield(self._sign_in_task)
+        await asyncio.shield(self._listen_task)
 
     async def _connect(self, peer: str) -> None:
         """Connect to ``peer`` directly, with STUN only. If no channel opens in
@@ -305,7 +305,7 @@ class AiortcPeerConnections(PeerConnections):
             ConnectionError: No direct channel opens in time, and the
                 signaling has no TURN relay.
         """
-        await self._maybe_sign_in()
+        await self._maybe_listen_in_background()
         try:
             await asyncio.wait_for(
                 self._connect_once(peer, relay=False), DIRECT_CONNECT_TIMEOUT_SECONDS
@@ -329,7 +329,7 @@ class AiortcPeerConnections(PeerConnections):
 
     async def _connect_through_relay(self, peer: str) -> None:
         """Connect to ``peer`` through the TURN relay of the signaling."""
-        await self._maybe_sign_in()
+        await self._maybe_listen_in_background()
         await self._connect_once(peer, relay=True)
         logger.info("Connected to %s with the TURN relay", peer)
 
@@ -381,9 +381,9 @@ class AiortcPeerConnections(PeerConnections):
         Raises:
             ConnectionRefusedError: ``sender`` is not a peer of this client.
         """
-        if sender.lower() not in self._peers:
+        if sender.lower() not in self._accepted_peers_by_lower_email:
             raise ConnectionRefusedError(f"{sender} is not a peer of {self.email}")
-        peer = self._peers[sender.lower()]
+        peer = self._accepted_peers_by_lower_email[sender.lower()]
         # The offering side adds the relay when a direct path fails.
         ice_servers = await self.signaling.ice_servers(self.email, relay=False)
         rtc = await self._new_rtc_connection(peer, ice_servers.servers)
@@ -462,9 +462,9 @@ class AiortcPeerConnections(PeerConnections):
             await self._close_rtc_connections()
 
     async def _close_signaling(self) -> None:
-        if self._sign_in_task is not None and not self._sign_in_task.done():
-            self._sign_in_task.cancel()
-        elif self._sign_in_task is not None and not sign_in_failed(self._sign_in_task):
+        if self._listen_task is not None and not self._listen_task.done():
+            self._listen_task.cancel()
+        elif self._listen_task is not None and not listen_failed(self._listen_task):
             await self.signaling.close(self.email)
 
     async def _close_rtc_connections(self) -> None:

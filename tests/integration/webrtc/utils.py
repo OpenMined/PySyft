@@ -20,7 +20,7 @@ def close(*managers: SyftboxManager) -> None:
         p2p_of(manager).close()
 
 
-def connect_to_peers(
+def accept_and_connect_to_peers(
     connection: PeerConnections | WebRTCP2PConnection, peers: list[str]
 ) -> None:
     """Accept ``peers``, then connect to each of them, as ``load_peers`` does."""

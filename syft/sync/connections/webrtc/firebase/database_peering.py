@@ -41,12 +41,12 @@ def acl_path(owner: str) -> str:
     return f"acl/{email_key(owner)}"
 
 
-def peer_list_path(owner: str) -> str:
+def peer_registry_path(owner: str) -> str:
     """Return the node of the peer list of ``owner``."""
     return f"peers/{email_key(owner)}"
 
 
-def peer_list_entry(stored: dict) -> dict:
+def peer_registry_entry(stored: dict) -> dict:
     """Return the peer list entry of ``stored``, with its key bundle as a dict.
 
     Returns:
@@ -127,29 +127,29 @@ class FirebaseDatabasePeeringConnection(PeeringConnection):
         int}``. Each call reads the database, so ``force_download`` changes
         nothing.
         """
-        stored = self._database.get(peer_list_path(self._config.email))
+        stored = self._database.get(peer_registry_path(self._config.email))
         if stored is None:
             return {}
         # peer email -> {"state", "public_encryption_bundle"}
-        peer_list = {
-            email_of_key(key): peer_list_entry(value)
+        peer_registry = {
+            email_of_key(key): peer_registry_entry(value)
             for key, value in stored.items()
             if key != PEERS_META_KEY
         }
         if PEERS_META_KEY in stored:
-            peer_list[PEERS_META_KEY] = stored[PEERS_META_KEY]
-        return peer_list
+            peer_registry[PEERS_META_KEY] = stored[PEERS_META_KEY]
+        return peer_registry
 
     def update_peer_registry(
         self, peer: str, state: str, public_encryption_bundle: dict | None = None
     ) -> None:
         """Record the state of ``peer``, and its key bundle when given, in one
         write."""
-        peer_list = peer_list_path(self._config.email)
-        entry = f"{peer_list}/{email_key(peer)}"
+        registry_path = peer_registry_path(self._config.email)
+        entry = f"{registry_path}/{email_key(peer)}"
         updates = {
             f"{entry}/{STATE_FIELD}": state,
-            f"{peer_list}/{PEERS_META_KEY}": {"version": SYFT_PEERS_VERSION},
+            f"{registry_path}/{PEERS_META_KEY}": {"version": SYFT_PEERS_VERSION},
         }
         if public_encryption_bundle is not None:
             updates[f"{entry}/{BUNDLE_FIELD}"] = json.dumps(public_encryption_bundle)
@@ -157,7 +157,7 @@ class FirebaseDatabasePeeringConnection(PeeringConnection):
 
     def delete_peer_registry(self) -> None:
         """Delete the peer list of this client, in peers/{me}."""
-        self._database.delete(peer_list_path(self._config.email))
+        self._database.delete(peer_registry_path(self._config.email))
 
     def publish_key_bundle(self, peer: str, bundle_json: str) -> None:
         """Publish the key bundle of this client, the same for every peer."""

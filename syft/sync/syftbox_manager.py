@@ -257,12 +257,12 @@ class SyftboxManagerConfig(BaseModel):
         )
         collection_variants = default_collection_variants(collection_specs)
         check_collections_transport(connection_router_config, collection_specs)
-        keeps_owner_state = resolve_persist_owner_state(
+        persist_owner_state = resolve_persist_owner_state(
             connection_router_config, persist_owner_state
         )
         datasite_owner_syncer_config = DatasiteOwnerSyncerConfig(
             email=email,
-            persist_owner_state=keeps_owner_state,
+            persist_owner_state=persist_owner_state,
             syftbox_folder=syftbox_folder,
             collections_folder=collections_folder,
             collection_specs=collection_specs,
@@ -302,7 +302,7 @@ class SyftboxManagerConfig(BaseModel):
             has_ds_role=has_ds_role,
             has_do_role=has_do_role,
             use_in_memory_cache=False,
-            persist_owner_state=keeps_owner_state,
+            persist_owner_state=persist_owner_state,
             datasite_owner_syncer_config=datasite_owner_syncer_config,
             datasite_watcher_syncer_config=datasite_watcher_syncer_config,
             peer_manager_config=peer_manager_config,
@@ -344,12 +344,12 @@ class SyftboxManagerConfig(BaseModel):
         collection_variants = default_collection_variants(collection_specs)
 
         check_collections_transport(connection_router_config, collection_specs)
-        keeps_owner_state = resolve_persist_owner_state(
+        persist_owner_state = resolve_persist_owner_state(
             connection_router_config, persist_owner_state
         )
         datasite_owner_syncer_config = DatasiteOwnerSyncerConfig(
             email=email,
-            persist_owner_state=keeps_owner_state,
+            persist_owner_state=persist_owner_state,
             syftbox_folder=syftbox_folder,
             collections_folder=collections_folder,
             collection_specs=collection_specs,
@@ -389,7 +389,7 @@ class SyftboxManagerConfig(BaseModel):
             has_ds_role=has_ds_role,
             has_do_role=has_do_role,
             use_in_memory_cache=False,
-            persist_owner_state=keeps_owner_state,
+            persist_owner_state=persist_owner_state,
             datasite_owner_syncer_config=datasite_owner_syncer_config,
             datasite_watcher_syncer_config=datasite_watcher_syncer_config,
             peer_manager_config=peer_manager_config,
@@ -695,18 +695,18 @@ class SyftboxManager(BaseModelCallbackMixin):
                 "The config names no connections: set connection_router_config, "
                 "or pass connections to SyftboxManager.from_config"
             )
-        p2p_login = connection_router_config.p2p_con
-        store_login = connection_router_config.owner_store_con
-        one_login = connection_router_config.uses_one_connection()
-        if one_login and isinstance(p2p_login, GdriveConnectionConfig):
-            cached_client = DriveCachedClient.from_config(p2p_login)
+        p2p_config = connection_router_config.p2p_con
+        store_config = connection_router_config.owner_store_con
+        uses_one_connection = connection_router_config.uses_one_connection()
+        if uses_one_connection and isinstance(p2p_config, GdriveConnectionConfig):
+            cached_client = DriveCachedClient.from_config(p2p_config)
             return SyftboxManager._drive_connections(cached_client)
-        if one_login and isinstance(p2p_login, WebRTCConfig):
-            return SyftboxManager._webrtc_only_connections(config, p2p_login)
+        if uses_one_connection and isinstance(p2p_config, WebRTCConfig):
+            return SyftboxManager._webrtc_only_connections(config, p2p_config)
         if SyftboxManager._is_webrtc_with_drive(connection_router_config):
-            cached_client = DriveCachedClient.from_config(store_login)
+            cached_client = DriveCachedClient.from_config(store_config)
             return SyftboxManager._webrtc_with_drive_connections(
-                config, p2p_login, cached_client
+                config, p2p_config, cached_client
             )
         raise NotImplementedError(
             f"No connections are built for {connection_router_config!r}"
@@ -719,14 +719,14 @@ class SyftboxManager(BaseModelCallbackMixin):
         """Return whether ``connection_router_config`` is the
         ``webrtc_with_drive`` mode: WebRTC and Firebase for p2p and peering,
         Google Drive for the rest."""
-        p2p_login = connection_router_config.p2p_con
-        store_login = connection_router_config.owner_store_con
-        mode_config = ConnectionRouterConfig.webrtc_with_drive(p2p_login, store_login)
+        p2p_config = connection_router_config.p2p_con
+        store_config = connection_router_config.owner_store_con
+        mode_config = ConnectionRouterConfig.webrtc_with_drive(p2p_config, store_config)
         has_mode_shape = connection_router_config == mode_config
         return (
             has_mode_shape
-            and isinstance(p2p_login, WebRTCConfig)
-            and isinstance(store_login, GdriveConnectionConfig)
+            and isinstance(p2p_config, WebRTCConfig)
+            and isinstance(store_config, GdriveConnectionConfig)
         )
 
     @staticmethod

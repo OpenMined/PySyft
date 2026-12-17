@@ -19,15 +19,16 @@ from syft.sync.connections.webrtc.real.aiortc_peer_connections import (
 from syft.sync.connections.webrtc.signaling.local_signaling import LocalSignaling
 from syft.sync.connections.webrtc.signaling.signaling import IceServerSet
 from syft.sync.connections.webrtc.webrtc_p2p import WebRTCP2PConnection
-from tests.integration.webrtc.utils import connect_to_peers
+from tests.integration.webrtc.utils import accept_and_connect_to_peers
 
 DO = "do@example.com"
 DS = "ds@example.com"
 PROPOSAL = MessageKind.PROPOSED_CHANGES
 EVENTS = MessageKind.FILE_EVENTS
-SLOW_SIGN_IN_SECONDS = 1.0
+SLOW_LISTEN_SECONDS = 1.0
 CONNECT_SECONDS = 10
 SHORT_LIFETIME_SECONDS = 1.0
+SHORT_DIRECT_CONNECT_TIMEOUT_SECONDS = 1.0
 # aioice closes a connection after 6 failed consent checks, 5 s apart. Each
 # check waits 0.5 s for its response.
 FAST_CONSENT_INTERVAL_SECONDS = 0.1
@@ -37,10 +38,11 @@ CHANNEL_END_SECONDS = 3
 
 
 class SlowSignaling(LocalSignaling):
-    """LocalSignaling whose sign-in takes a while, as a slow server does."""
+    """LocalSignaling whose listen_in_background takes a while, as a slow
+    server does."""
 
     async def listen_in_background(self, *args: Any) -> None:
-        await asyncio.sleep(SLOW_SIGN_IN_SECONDS)
+        await asyncio.sleep(SLOW_LISTEN_SECONDS)
         await super().listen_in_background(*args)
 
 
@@ -73,9 +75,9 @@ class RecordingSignaling(LocalSignaling):
         self.offerers: list[str] = []
         self.hellos: list[tuple[str, str]] = []
 
-    async def hello(self, email: str, peers: list[str]) -> None:
+    async def say_hello(self, email: str, peers: list[str]) -> None:
         self.hellos.extend((email, peer) for peer in peers)
-        await super().hello(email, peers)
+        await super().say_hello(email, peers)
 
     async def offer(self, sender: str, receiver: str, sdp: str) -> str:
         self.offerers.append(sender)
@@ -161,7 +163,7 @@ def open_pair(tmp_path):
     signaling = LocalSignaling()
     do.open(AiortcPeerConnections(signaling))
     ds.open(AiortcPeerConnections(signaling))
-    connect_to_peers(do, [DS])
+    accept_and_connect_to_peers(do, [DS])
     yield do, ds
     do.close()
     ds.close()
@@ -246,7 +248,7 @@ def test_timed_out_connect_does_not_break_later_connects():
     ds.open(DS, lambda peer: None, lambda peer, frame: None)
     try:
         with pytest.raises(TimeoutError):
-            ds.connect(DO, timeout=SLOW_SIGN_IN_SECONDS / 10)
+            ds.connect(DO, timeout=SLOW_LISTEN_SECONDS / 10)
 
         ds.maybe_connect_to_peers([])
     finally:
@@ -260,7 +262,7 @@ def test_each_peer_connection_gets_new_ice_servers(tmp_path):
     do.open(AiortcPeerConnections(signaling))
     ds.open(AiortcPeerConnections(signaling))
     try:
-        connect_to_peers(do, [DS])
+        accept_and_connect_to_peers(do, [DS])
         ds.connect(DO)
         ds.connect(DO)
 
@@ -274,7 +276,7 @@ def test_each_peer_connection_gets_new_ice_servers(tmp_path):
 def test_close_stops_loop_when_signaling_close_fails():
     peer_connections = AiortcPeerConnections(FailingCloseSignaling())
     peer_connections.open(DO, lambda peer: None, lambda peer, frame: None)
-    connect_to_peers(peer_connections, [DS])
+    accept_and_connect_to_peers(peer_connections, [DS])
 
     with pytest.raises(ConnectionError, match="Firebase cannot be reached"):
         peer_connections.close()
@@ -290,8 +292,8 @@ def test_lower_email_sends_offer_after_hellos():
     do.open(DO, ignore, ignore)
     ds.open(DS, lambda peer: ds_opened.set(), ignore)
     try:
-        connect_to_peers(do, [DS])
-        connect_to_peers(ds, [DO])
+        accept_and_connect_to_peers(do, [DS])
+        accept_and_connect_to_peers(ds, [DO])
 
         assert ds_opened.wait(CONNECT_SECONDS)
         assert signaling.offerers == [min(DO, DS)]
@@ -308,8 +310,8 @@ def test_offering_side_connects_again_before_credentials_expire():
     do.open(DO, ignore, ignore)
     ds.open(DS, opened_on_ds.put, ignore)
     try:
-        connect_to_peers(do, [DS])
-        connect_to_peers(ds, [DO])
+        accept_and_connect_to_peers(do, [DS])
+        accept_and_connect_to_peers(ds, [DO])
 
         assert opened_on_ds.get(timeout=CONNECT_SECONDS) == DO
         assert opened_on_ds.get(timeout=CONNECT_SECONDS) == DO
@@ -325,14 +327,14 @@ def test_peer_that_signs_in_again_gets_new_channel():
     first_opened, second_opened = threading.Event(), threading.Event()
     do.open(DO, ignore, ignore)
     first_ds.open(DS, lambda peer: first_opened.set(), ignore)
-    connect_to_peers(do, [DS])
-    connect_to_peers(first_ds, [DO])
+    accept_and_connect_to_peers(do, [DS])
+    accept_and_connect_to_peers(first_ds, [DO])
     assert first_opened.wait(CONNECT_SECONDS)
     first_ds.close()
     second_ds = AiortcPeerConnections(signaling)
     second_ds.open(DS, lambda peer: second_opened.set(), ignore)
     try:
-        connect_to_peers(second_ds, [DO])
+        accept_and_connect_to_peers(second_ds, [DO])
 
         assert second_opened.wait(CONNECT_SECONDS)
     finally:
@@ -352,16 +354,16 @@ def test_lost_channel_opens_again_at_next_connect_to_peers(monkeypatch):
     do.open(DO, ignore, lambda *frame: frames_on_do.put(frame))
     ds.open(DS, opened_on_ds.put, ignore)
     try:
-        connect_to_peers(do, [DS])
-        connect_to_peers(ds, [DO])
+        accept_and_connect_to_peers(do, [DS])
+        accept_and_connect_to_peers(ds, [DO])
         assert opened_on_ds.get(timeout=CONNECT_SECONDS) == DO
         network.down = True
         time.sleep(CHANNEL_END_SECONDS)
         network.down = False
 
         # The next sync of each side connects to its peers again.
-        connect_to_peers(do, [DS])
-        connect_to_peers(ds, [DO])
+        accept_and_connect_to_peers(do, [DS])
+        accept_and_connect_to_peers(ds, [DO])
 
         assert opened_on_ds.get(timeout=CONNECT_SECONDS) == DO
         ds.send(DO, b"hello")
@@ -379,13 +381,13 @@ def test_connected_peer_gets_no_hello_on_connect_to_peers():
     do.open(DO, lambda peer: do_opened.set(), ignore)
     ds.open(DS, lambda peer: ds_opened.set(), ignore)
     try:
-        connect_to_peers(do, [DS])
-        connect_to_peers(ds, [DO])
+        accept_and_connect_to_peers(do, [DS])
+        accept_and_connect_to_peers(ds, [DO])
         assert do_opened.wait(CONNECT_SECONDS) and ds_opened.wait(CONNECT_SECONDS)
         signaling.hellos.clear()
 
-        connect_to_peers(do, [DS])
-        connect_to_peers(ds, [DO])
+        accept_and_connect_to_peers(do, [DS])
+        accept_and_connect_to_peers(ds, [DO])
 
         assert signaling.hellos == []
     finally:
@@ -397,7 +399,7 @@ def test_connect_tries_relay_when_direct_attempt_does_not_open(monkeypatch):
     monkeypatch.setattr(
         "syft.sync.connections.webrtc.real.aiortc_peer_connections."
         "DIRECT_CONNECT_TIMEOUT_SECONDS",
-        SHORT_LIFETIME_SECONDS,
+        SHORT_DIRECT_CONNECT_TIMEOUT_SECONDS,
     )
     signaling = RelaySignaling()
     do = AiortcPeerConnections(signaling)
@@ -426,7 +428,7 @@ def test_reconnect_before_credentials_expire_skips_direct_attempt(monkeypatch):
     monkeypatch.setattr(
         "syft.sync.connections.webrtc.real.aiortc_peer_connections."
         "DIRECT_CONNECT_TIMEOUT_SECONDS",
-        SHORT_LIFETIME_SECONDS,
+        SHORT_DIRECT_CONNECT_TIMEOUT_SECONDS,
     )
     signaling = ExpiringRelaySignaling()
     do = AiortcPeerConnections(signaling)
@@ -456,7 +458,7 @@ def test_direct_connect_without_relay_names_relay_flag(monkeypatch):
     monkeypatch.setattr(
         "syft.sync.connections.webrtc.real.aiortc_peer_connections."
         "DIRECT_CONNECT_TIMEOUT_SECONDS",
-        SHORT_LIFETIME_SECONDS,
+        SHORT_DIRECT_CONNECT_TIMEOUT_SECONDS,
     )
     signaling = DirectOnlySignaling()
     do = AiortcPeerConnections(signaling)

@@ -24,7 +24,7 @@ from syft.sync.connections.webrtc.firebase.database import (
 )
 from syft.sync.connections.webrtc.firebase.database_signaling import (
     HELLO,
-    SESSION_FIELD,
+    SESSION_ID_FIELD,
     TYPE_FIELD,
     FirebaseSignaling,
     Signal,
@@ -33,7 +33,7 @@ from syft.sync.connections.webrtc.firebase.database_signaling import (
 
 SENDER_KEY = "ds@example,com"
 REFUSAL_DELAY_SECONDS = 0.1
-HELLO_FIELDS = {TYPE_FIELD: HELLO, SESSION_FIELD: "s1"}
+HELLO_FIELDS = {TYPE_FIELD: HELLO, SESSION_ID_FIELD: "s1"}
 
 
 def test_snapshot_holds_every_signal():
@@ -98,10 +98,10 @@ def ignore(*args: object) -> None:
     pass
 
 
-def test_failed_sign_in_is_no_ended_session():
+def test_failed_listen_is_no_ended_session():
     ended: list[ConnectionError] = []
 
-    async def sign_in() -> None:
+    async def listen() -> None:
         signaling = FirebaseSignaling(RefusingDatabase(), [], None)
         await signaling.listen_in_background(
             "ds@example.com",
@@ -109,7 +109,7 @@ def test_failed_sign_in_is_no_ended_session():
         )
 
     with pytest.raises(ConnectionError, match="401"):
-        asyncio.run(sign_in())
+        asyncio.run(listen())
     assert ended == []
 
 

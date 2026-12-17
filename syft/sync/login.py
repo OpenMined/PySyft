@@ -209,11 +209,11 @@ def _maybe_check_drive_versions(target: LoginTarget) -> bool:
         False when the peering goes through Firebase, as in ``webrtc_only``
         and ``webrtc_with_drive``: those modes have no version check.
     """
-    peering_login = target.connection_router_config.peering_con
-    if not isinstance(peering_login, GdriveConnectionConfig):
+    peering_config = target.connection_router_config.peering_con
+    if not isinstance(peering_config, GdriveConnectionConfig):
         return False
     return handle_potential_version_mismatches_on_login(
-        target.email, peering_login.token_path
+        target.email, peering_config.token_path
     )
 
 
@@ -246,10 +246,10 @@ def _maybe_sign_in_to_firebase(target: LoginTarget, syftbox_folder: Path) -> Non
     """Sign in with an emailed link to the Firebase project of a login whose
     peering goes through Firebase, if this machine has no session for it, or
     Firebase refuses the saved one."""
-    peering_login = target.connection_router_config.peering_con
-    if not isinstance(peering_login, WebRTCConfig):
+    peering_config = target.connection_router_config.peering_con
+    if not isinstance(peering_config, WebRTCConfig):
         return
-    project = FirebaseProject.from_config(peering_login)
+    project = FirebaseProject.from_config(peering_config)
     session_path = firebase_session_path(syftbox_folder, project.project_id)
     if session_path.exists() and session_is_refused(project, session_path):
         session_path.unlink()

@@ -11,7 +11,7 @@ from syft.sync.connections.webrtc.firebase.database_peering import (
     acl_path,
     key_bundle_path,
     peer_info_path,
-    peer_list_path,
+    peer_registry_path,
     requests_path,
 )
 from syft.sync.connections.webrtc.firebase.database_signaling import (
@@ -19,9 +19,9 @@ from syft.sync.connections.webrtc.firebase.database_signaling import (
     HELLO_SLOT,
     OFFER,
     REASON_FIELD,
-    REQUEST_FIELD,
+    OFFER_ID_FIELD,
     SDP_FIELD,
-    SESSION_FIELD,
+    SESSION_ID_FIELD,
     TYPE_FIELD,
     inbox_path,
     signal_path,
@@ -32,8 +32,8 @@ from tests.integration.webrtc.firebase_emulators import database_of
 ALICE = "alice@example.com"
 BOB = "bob@example.com"
 CAROL = "carol@example.com"
-HELLO_SIGNAL = {TYPE_FIELD: HELLO, SESSION_FIELD: "s1"}
-OFFER_SIGNAL = {TYPE_FIELD: OFFER, REQUEST_FIELD: "r1", SDP_FIELD: "v=0"}
+HELLO_SIGNAL = {TYPE_FIELD: HELLO, SESSION_ID_FIELD: "s1"}
+OFFER_SIGNAL = {TYPE_FIELD: OFFER, OFFER_ID_FIELD: "r1", SDP_FIELD: "v=0"}
 
 pytestmark = pytest.mark.usefixtures("firebase_emulators")
 
@@ -95,7 +95,7 @@ def test_acl_is_written_only_by_owner(tmp_path):
 def test_peer_list_is_read_and_written_only_by_owner(tmp_path):
     alice = database_of(ALICE, tmp_path / "alice")
     bob = database_of(BOB, tmp_path / "bob")
-    entry = f"{peer_list_path(ALICE)}/{email_key(BOB)}/state"
+    entry = f"{peer_registry_path(ALICE)}/{email_key(BOB)}/state"
 
     alice.put(entry, "accepted")
 
@@ -145,9 +145,9 @@ def test_hello_goes_only_to_hello_slot(tmp_path):
     hello_slot = f"{signal_path(BOB, ALICE)}/{HELLO_SLOT}"
 
     alice.put(hello_slot, HELLO_SIGNAL)
-    alice.put(hello_slot, {**HELLO_SIGNAL, SESSION_FIELD: "s2"})
+    alice.put(hello_slot, {**HELLO_SIGNAL, SESSION_ID_FIELD: "s2"})
 
-    assert bob.get(hello_slot) == {**HELLO_SIGNAL, SESSION_FIELD: "s2"}
+    assert bob.get(hello_slot) == {**HELLO_SIGNAL, SESSION_ID_FIELD: "s2"}
     assert_refused(lambda: alice.post(signal_path(BOB, ALICE), HELLO_SIGNAL))
     assert_refused(lambda: alice.put(hello_slot, OFFER_SIGNAL))
 
@@ -164,6 +164,6 @@ def test_signal_of_unknown_type_is_refused(tmp_path):
     alice = database_of(ALICE, tmp_path / "alice")
     bob = database_of(BOB, tmp_path / "bob")
     bob.put(f"{acl_path(BOB)}/{email_key(ALICE)}", True)
-    goodbye = {TYPE_FIELD: "goodbye", REQUEST_FIELD: "r1", SDP_FIELD: "v=0"}
+    goodbye = {TYPE_FIELD: "goodbye", OFFER_ID_FIELD: "r1", SDP_FIELD: "v=0"}
 
     assert_refused(lambda: alice.post(signal_path(BOB, ALICE), goodbye))

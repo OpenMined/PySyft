@@ -17,7 +17,7 @@ from tests.integration.webrtc.firebase_emulators import (
     signaling_of,
     signalings_of_peers,
 )
-from tests.integration.webrtc.utils import connect_to_peers
+from tests.integration.webrtc.utils import accept_and_connect_to_peers
 
 DO = "do@example.com"
 DS = "ds@example.com"
@@ -64,8 +64,8 @@ def test_peers_connect_after_hellos(tmp_path):
     do.open(DO, lambda peer: do_opened.set(), lambda *frame: frames_on_do.put(frame))
     ds.open(DS, lambda peer: ds_opened.set(), ignore)
     try:
-        connect_to_peers(do, [DS])
-        connect_to_peers(ds, [DO])
+        accept_and_connect_to_peers(do, [DS])
+        accept_and_connect_to_peers(ds, [DO])
 
         assert do_opened.wait(TIMEOUT_SECONDS) and ds_opened.wait(TIMEOUT_SECONDS)
         ds.send(DO, b"hello")
@@ -87,7 +87,7 @@ def test_do_exchanges_frames_with_two_dss_at_once(tmp_path):
         open_recording(client, email, opened, frames)
     try:
         for email, client in clients.items():
-            connect_to_peers(client, peers_of[email])
+            accept_and_connect_to_peers(client, peers_of[email])
         channels = {opened.get(timeout=TIMEOUT_SECONDS) for _ in range(4)}
         assert channels == {(DO, OFFERING_DS), (DO, DS), (OFFERING_DS, DO), (DS, DO)}
 
@@ -113,11 +113,11 @@ def test_peer_that_signs_in_later_gets_connected(tmp_path):
     ds = AiortcPeerConnections(ds_signaling)
     ds_opened = threading.Event()
     ds.open(DS, lambda peer: ds_opened.set(), ignore)
-    connect_to_peers(ds, [DO])
+    accept_and_connect_to_peers(ds, [DO])
     do.open(DO, ignore, ignore)
     try:
         time.sleep(LOGIN_GAP_SECONDS)
-        connect_to_peers(do, [DS])
+        accept_and_connect_to_peers(do, [DS])
 
         assert ds_opened.wait(TIMEOUT_SECONDS)
     finally:
@@ -133,12 +133,12 @@ def test_ended_signaling_session_signs_in_again_and_is_reported(tmp_path):
     do.open(DO, ignore, ignore)
     ds.open(DS, lambda peer: ds_opened.set(), ignore)
     try:
-        connect_to_peers(do, [DS])
+        accept_and_connect_to_peers(do, [DS])
         end_stream(do_signaling)
         time.sleep(STREAM_END_SECONDS)
 
-        connect_to_peers(do, [DS])
-        connect_to_peers(ds, [DO])
+        accept_and_connect_to_peers(do, [DS])
+        accept_and_connect_to_peers(ds, [DO])
 
         assert ds_opened.wait(TIMEOUT_SECONDS)
         with pytest.raises(ConnectionError, match="signaling session ended"):
@@ -157,8 +157,8 @@ def test_peer_reached_with_other_capitals(tmp_path):
     do.open(DO, ignore, lambda *frame: frames_on_do.put(frame))
     ds.open(DS, opened_on_ds.put, ignore)
     try:
-        connect_to_peers(do, [DS])
-        connect_to_peers(ds, [DO.upper()])
+        accept_and_connect_to_peers(do, [DS])
+        accept_and_connect_to_peers(ds, [DO.upper()])
 
         assert opened_on_ds.get(timeout=TIMEOUT_SECONDS) == DO.upper()
         ds.send(DO.upper(), b"hello")

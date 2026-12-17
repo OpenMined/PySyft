@@ -1,5 +1,5 @@
-"""The parts of the Firebase client that need no Firebase: sign-in links and
-the session file."""
+"""The parts of Firebase Auth that need no Firebase: sign-in links and the
+session file."""
 
 import stat
 

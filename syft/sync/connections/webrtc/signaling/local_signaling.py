@@ -15,7 +15,7 @@ from syft.sync.connections.webrtc.signaling.signaling import (
 class Listener:
     handlers: SignalHandlers
     # A new id at each listen_in_background.
-    session: str
+    session_id: str
     # The loop that runs the handlers.
     loop: asyncio.AbstractEventLoop
 
@@ -46,13 +46,13 @@ class LocalSignaling(Signaling):
     def has_relay(self) -> bool:
         return False
 
-    async def hello(self, email: str, peers: list[str]) -> None:
-        session = self._listeners[email].session
+    async def say_hello(self, email: str, peers: list[str]) -> None:
+        session_id = self._listeners[email].session_id
         for peer in peers:
             if peer in self._listeners:
                 listener = self._listeners[peer]
                 listener.loop.call_soon_threadsafe(
-                    listener.handlers.on_hello, email, session
+                    listener.handlers.on_hello, email, session_id
                 )
 
     async def offer(self, sender: str, receiver: str, sdp: str) -> str:

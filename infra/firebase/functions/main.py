@@ -11,7 +11,7 @@ from firebase_functions.params import SecretParam
 # The syft client builds the URL of the function from this region.
 REGION = "us-central1"
 # The offering client opens a new peer connection before this time ends.
-CREDENTIALS_TTL_SECONDS = 4 * 3600
+CREDENTIALS_LIFETIME_SECONDS = 4 * 3600
 BEARER_PREFIX = "Bearer "
 CLOUDFLARE_TURN_KEY_ID = SecretParam("CLOUDFLARE_TURN_KEY_ID")
 CLOUDFLARE_TURN_KEY_API_TOKEN = SecretParam("CLOUDFLARE_TURN_KEY_API_TOKEN")
@@ -45,12 +45,12 @@ def turn_credentials(request: https_fn.Request) -> https_fn.Response:
     config = CloudflareTurnConfig(
         key_id=CLOUDFLARE_TURN_KEY_ID.value,
         api_token=CLOUDFLARE_TURN_KEY_API_TOKEN.value,
-        ttl_seconds=CREDENTIALS_TTL_SECONDS,
+        ttl_seconds=CREDENTIALS_LIFETIME_SECONDS,
     )
     body = json.dumps(
         {
             "ice_servers": generate_ice_servers(config),
-            "lifetime_seconds": CREDENTIALS_TTL_SECONDS,
+            "lifetime_seconds": CREDENTIALS_LIFETIME_SECONDS,
         }
     )
     return https_fn.Response(body, status=200, content_type="application/json")

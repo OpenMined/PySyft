@@ -12,7 +12,7 @@ from syft.sync.connections.webrtc.firebase.database import (
 from syft.sync.connections.webrtc.firebase.database_signaling import (
     HELLO,
     HELLO_SLOT,
-    SESSION_FIELD,
+    SESSION_ID_FIELD,
     TYPE_FIELD,
     inbox_path,
     signal_path,
@@ -21,7 +21,7 @@ from tests.integration.webrtc.firebase_emulators import database_of
 
 DO = "do@example.com"
 DS = "ds@example.com"
-HELLO_SIGNAL = {TYPE_FIELD: HELLO, SESSION_FIELD: "s1"}
+HELLO_SIGNAL = {TYPE_FIELD: HELLO, SESSION_ID_FIELD: "s1"}
 EVENT_SECONDS = 5
 # Far below the read timeout of the stream, which a blocked close waits for.
 CLOSE_SECONDS = 5

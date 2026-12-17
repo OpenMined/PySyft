@@ -8,8 +8,8 @@ from typing import Any
 
 # (sender email, offer sdp) -> answer sdp
 OnOffer = Callable[[str, str], Awaitable[str]]
-# (sender email, sender session) for each hello. A session is a new id at each
-# sign-in of the sender.
+# (sender email, sender session id) for each hello. The session id is new at
+# each listen_in_background of the sender.
 OnHello = Callable[[str, str], None]
 # The signaling calls it with the reason when a session ends before ``close``.
 OnClosed = Callable[[ConnectionError], None]
@@ -71,7 +71,7 @@ class Signaling(ABC):
         connect can try again through a relay."""
 
     @abstractmethod
-    async def hello(self, email: str, peers: list[str]) -> None:
+    async def say_hello(self, email: str, peers: list[str]) -> None:
         """Tell each of ``peers`` that ``email`` is online.
 
         A peer that is offline never gets the hello.

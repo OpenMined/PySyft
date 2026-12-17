@@ -59,7 +59,7 @@ def test_hello_reaches_only_peers_that_listen():
             DS, SignalHandlers(answer_nothing, ignore_hello, ignore_error, ignore_error)
         )
 
-        await signaling.hello(DS, [DO, OTHER_DS])
+        await signaling.say_hello(DS, [DO, OTHER_DS])
         # LocalSignaling calls on_hello on the loop of the receiver. The call
         # runs when this coroutine yields.
         await asyncio.sleep(0)

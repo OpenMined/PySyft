@@ -42,14 +42,14 @@
         "$from": {
           "$id": {
             ".write": "auth != null && auth.token.email_verified == true && ((auth.token.email.toLowerCase().replace('.', ',') == $from && (!data.exists() || $id == 'hello') && newData.exists() && root.child('acl').child($to).child($from).val() == true) || (auth.token.email.toLowerCase().replace('.', ',') == $to && !newData.exists()))",
-            ".validate": "(newData.child('type').val() == 'hello') == ($id == 'hello') && ((newData.child('type').val() == 'hello' && newData.hasChildren(['session'])) || ((newData.child('type').val() == 'offer' || newData.child('type').val() == 'answer') && newData.hasChildren(['request', 'sdp'])) || (newData.child('type').val() == 'refuse' && newData.hasChildren(['request', 'reason'])))",
+            ".validate": "(newData.child('type').val() == 'hello') == ($id == 'hello') && ((newData.child('type').val() == 'hello' && newData.hasChildren(['session_id'])) || ((newData.child('type').val() == 'offer' || newData.child('type').val() == 'answer') && newData.hasChildren(['offer_id', 'sdp'])) || (newData.child('type').val() == 'refuse' && newData.hasChildren(['offer_id', 'reason'])))",
             "type": {
               ".validate": "newData.isString()"
             },
-            "session": {
+            "session_id": {
               ".validate": "newData.isString() && (newData.parent().child('type').val() == 'hello')"
             },
-            "request": {
+            "offer_id": {
               ".validate": "newData.isString() && (newData.parent().child('type').val() == 'offer' || newData.parent().child('type').val() == 'answer' || newData.parent().child('type').val() == 'refuse')"
             },
             "sdp": {
