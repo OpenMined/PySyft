@@ -129,16 +129,15 @@ class KeyBundleProof:
     sig: str
 
     @classmethod
-    def signed(
+    def from_signature(
         cls,
         bundle: dict[str, Any],
         pk_token: str,
         nonce_rnd: str,
-        sign_with_identity_key: Callable[[bytes], bytes],
+        signature: bytes,
     ) -> "KeyBundleProof":
-        """Return the proof of ``bundle``, with the signature of
-        ``sign_with_identity_key`` over ``pk_token``."""
-        signature = sign_with_identity_key(pk_token.encode())
+        """Return the proof of ``bundle``, with ``signature``: the signature of
+        the identity key of ``bundle`` over ``pk_token``."""
         sig = base64.urlsafe_b64encode(signature).decode()
         return cls(bundle, pk_token, nonce_rnd, sig)
 

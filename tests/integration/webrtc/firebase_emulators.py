@@ -2,10 +2,13 @@
 them. The emulators need npx and Java 21 or later.
 
 The Auth emulator takes any Google ID token, so ``FAKE_GOOGLE``, a stand-in for
-Google, signs the ID token of each sign-in.
+Google, signs the ID token of each sign-in. The Auth emulator does not support
+createAuthUri for Google, so a consent request on the emulators holds no consent
+page and no Firebase session.
 """
 
 import os
+import secrets
 import signal
 import socket
 import subprocess
@@ -15,13 +18,16 @@ import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
+from unittest.mock import patch
 
+from syft.sync import login
 from syft.sync.connections.webrtc.firebase.auth import (
-    ConsentAnswer,
+    NONCE_RND_BYTES,
     FirebaseSession,
+    GoogleConsentRequest,
     firebase_session_path,
     load_refresh_token,
-    sign_in_and_save_key_bundle_proof,
 )
 from syft.sync.connections.webrtc.firebase.database import (
     RealtimeDatabase,
@@ -37,7 +43,6 @@ from syft.sync.connections.webrtc.firebase.project import (
 )
 from syft.sync.connections.webrtc.firebase.turn import no_ice_servers
 from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
-from syft.sync.peers.peer_store import PeerStore, datasite_crypto_keys_path
 from tests.unit.webrtc.fake_google import FakeGoogle
 
 # A project id that starts with "demo-" needs no real project and no login.
@@ -137,27 +142,44 @@ def clear_emulators() -> None:
     urllib.request.urlopen(request).close()
 
 
-def google_consent(email: str, nonce: str) -> ConsentAnswer:
-    """The answer to a Google consent of ``email`` on the emulators: the
-    redirect address holds an ID token of ``FAKE_GOOGLE``."""
-    id_token = FAKE_GOOGLE.id_token(email, nonce)
-    return ConsentAnswer(
-        f"http://localhost#id_token={id_token}&providerId=google.com", ""
-    )
+def create_emulator_consent_request(
+    project: FirebaseProject, email: str, bundle: dict[str, Any]
+) -> GoogleConsentRequest:
+    """Return a consent request of ``email`` with no consent page and no
+    Firebase session, in place of ``create_google_consent_request``, which the
+    Auth emulator does not support."""
+    nonce_rnd = secrets.token_hex(NONCE_RND_BYTES)
+    return GoogleConsentRequest("", "", email, bundle, nonce_rnd)
+
+
+def build_fake_google_redirect_url(
+    email: str, consent_request: GoogleConsentRequest
+) -> str:
+    """Return the address that Google sends the browser to after the consent of
+    ``email``: it holds an ID token of ``FAKE_GOOGLE`` with the nonce of
+    ``consent_request``."""
+    id_token = FAKE_GOOGLE.id_token(email, consent_request.nonce)
+    return f"http://localhost#id_token={id_token}&providerId=google.com"
+
+
+def answer_consent_with_fake_google(consent_request: GoogleConsentRequest) -> str:
+    """Return the answer of ``FAKE_GOOGLE`` to ``consent_request``, in place of
+    the user."""
+    return build_fake_google_redirect_url(consent_request.email, consent_request)
 
 
 def sign_in(email: str, syftbox_folder: Path) -> FirebaseSession:
-    """Sign ``email`` in to the emulators with the keys in ``syftbox_folder``,
-    and save its session and key bundle proof there."""
-    peer_store = PeerStore.create(
-        email, datasite_crypto_keys_path(syftbox_folder, email)
-    )
-    sign_in_and_save_key_bundle_proof(
-        EMULATOR_PROJECT,
-        peer_store,
-        syftbox_folder,
-        lambda nonce: google_consent(email, nonce),
-    )
+    """Sign ``email`` in to the emulators with the login of WebRTC mode, with the
+    keys in ``syftbox_folder``, and save its session and key bundle proof there.
+    """
+    target = login.LoginTarget(email, None, False, EMULATOR_CONFIG)
+    with (
+        patch.object(
+            login, "create_google_consent_request", create_emulator_consent_request
+        ),
+        patch.object(login, "_ask_google_consent", answer_consent_with_fake_google),
+    ):
+        login._maybe_sign_in_to_firebase(target, syftbox_folder)
     session_path = firebase_session_path(syftbox_folder, PROJECT_ID)
     return FirebaseSession(
         EMULATOR_PROJECT, session_path, load_refresh_token(session_path)

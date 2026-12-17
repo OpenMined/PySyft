@@ -11,10 +11,10 @@ import os
 import secrets
 import threading
 import time
-from collections.abc import Callable
 from dataclasses import dataclass
 from http import HTTPStatus
 from pathlib import Path
+from typing import Any
 
 from syft.sync.connections.webrtc.firebase.key_bundle_proof import (
     KeyBundleProof,
@@ -25,7 +25,6 @@ from syft.sync.connections.webrtc.firebase.key_bundle_proof import (
 )
 from syft.sync.connections.webrtc.firebase.project import FirebaseProject
 from syft.sync.connections.webrtc.firebase.rest import FirebaseRequestError, post_json
-from syft.sync.peers.peer_store import PeerStore
 from syft.sync.sync.constants import CACHE_DIR
 
 # One session file for each project, under the syftbox folder.
@@ -44,25 +43,23 @@ NONCE_RND_BYTES = 16
 
 
 @dataclass(frozen=True)
-class GoogleConsentPage:
-    """A Google consent page, and the Firebase sign-in that waits for its
-    answer."""
+class GoogleConsentRequest:
+    """A request for the Google consent of a user, and the key bundle that the
+    nonce of its ID token commits to."""
 
+    # The Google consent page that the user opens.
     url: str
+    # The Firebase sign-in that waits for the answer to the consent.
     session_id: str
+    # The email whose Google account must give the consent.
+    email: str
+    bundle: dict[str, Any]
+    nonce_rnd: str
 
-
-@dataclass(frozen=True)
-class ConsentAnswer:
-    """The address that Google sent the browser to after the consent, and the
-    Firebase sign-in that waits for it."""
-
-    redirect_url: str
-    session_id: str
-
-
-# The nonce for the consent -> the answer to the consent
-AskGoogleConsent = Callable[[str], ConsentAnswer]
+    @property
+    def nonce(self) -> str:
+        """The nonce of the ID token, which commits to ``bundle``."""
+        return bundle_nonce(self.bundle, self.nonce_rnd)
 
 
 def firebase_session_path(syftbox_folder: Path, project_id: str) -> Path:
@@ -75,11 +72,13 @@ def key_bundle_proof_path(syftbox_folder: Path, project_id: str) -> Path:
     return syftbox_folder / SESSIONS_PATH / f"{project_id}.key_bundle_proof.json"
 
 
-def create_google_consent_page(
-    project: FirebaseProject, email: str, nonce: str
-) -> GoogleConsentPage:
-    """Return the Google consent page of a sign-in to ``project``, with
-    ``nonce`` in the ID token that Google signs."""
+def create_google_consent_request(
+    project: FirebaseProject, email: str, bundle: dict[str, Any]
+) -> GoogleConsentRequest:
+    """Return a request for the Google consent of ``email`` to sign in to
+    ``project``. The nonce of the ID token that Google signs commits to
+    ``bundle``."""
+    nonce_rnd = secrets.token_hex(NONCE_RND_BYTES)
     reply = post_json(
         f"{project.auth_url}/accounts:createAuthUri?key={project.api_key}",
         {
@@ -88,76 +87,61 @@ def create_google_consent_page(
             "authFlowType": "CODE_FLOW",
             "oauthScope": GOOGLE_SCOPES,
             # login_hint selects the Google account of the email on the page.
-            "customParameter": {"nonce": nonce, "login_hint": email},
+            "customParameter": {
+                "nonce": bundle_nonce(bundle, nonce_rnd),
+                "login_hint": email,
+            },
         },
     )
-    return GoogleConsentPage(reply["authUri"], reply["sessionId"])
+    return GoogleConsentRequest(
+        reply["authUri"], reply["sessionId"], email, bundle, nonce_rnd
+    )
 
 
-def sign_in_and_save_key_bundle_proof(
+def sign_in_with_google(
     project: FirebaseProject,
-    peer_store: PeerStore,
     syftbox_folder: Path,
-    ask_google_consent: AskGoogleConsent,
-) -> None:
-    """Sign in to ``project`` with the Google account of ``peer_store.email``, and
-    save the session and the proof of the key bundle of ``peer_store``.
-
-    Raises:
-        ValueError: The user signed in with the Google account of another
-            email.
-        KeyBundleProofError: The pk_token does not prove the bundle.
-        ConnectionError: Firebase refuses the sign-in.
-    """
-    bundle = peer_store.get_public_bundle()
-    nonce_rnd = secrets.token_hex(NONCE_RND_BYTES)
-    answer = ask_google_consent(bundle_nonce(bundle, nonce_rnd))
-    session_path = firebase_session_path(syftbox_folder, project.project_id)
-    id_token = finish_google_sign_in(project, peer_store.email, session_path, answer)
-    proof = KeyBundleProof.signed(
-        bundle, gq_sign_id_token(id_token), nonce_rnd, peer_store.sign_with_identity_key
-    )
-    # A record that fails here would fail at each peer.
-    create_own_project_verifier(proof).verify(peer_store.email, proof.to_record())
-    save_key_bundle_proof(
-        key_bundle_proof_path(syftbox_folder, project.project_id), proof
-    )
-
-
-def finish_google_sign_in(
-    project: FirebaseProject, email: str, session_path: Path, answer: ConsentAnswer
+    consent_request: GoogleConsentRequest,
+    redirect_url: str,
 ) -> str:
-    """Finish the sign-in of ``answer``, save the session in ``session_path``,
-    and return the Google ID token.
+    """Sign in to ``project`` with the answer to ``consent_request``, save the
+    session, and return the pk_token of the Google ID token.
+
+    ``redirect_url`` is the address that Google sent the browser to after the
+    consent.
 
     Raises:
         ValueError: The user signed in with the Google account of another
             email.
-        ConnectionError: Firebase refuses the sign-in.
+        KeyBundleProofError: Google did not sign the ID token.
+        ConnectionError: Firebase refuses the sign-in, or Google's keys cannot
+            be fetched.
     """
     reply = post_json(
         f"{project.auth_url}/accounts:signInWithIdp?key={project.api_key}",
         {
-            "requestUri": answer.redirect_url,
-            "sessionId": answer.session_id,
+            "requestUri": redirect_url,
+            "sessionId": consent_request.session_id,
             "returnSecureToken": True,
             "returnIdpCredential": True,
         },
     )
+    email = consent_request.email
     if reply["email"].lower() != email.lower():
         raise ValueError(
             f"Expected a Google sign-in as {email}, got {reply['email']}. Log in "
             f"again, and sign in with the Google account of {email}."
         )
+    session_path = firebase_session_path(syftbox_folder, project.project_id)
     save_refresh_token(session_path, reply["refreshToken"])
-    return reply["oauthIdToken"]
+    return gq_sign_id_token(reply["oauthIdToken"])
 
 
 def has_valid_session_and_key_bundle_proof(
-    project: FirebaseProject, peer_store: PeerStore, syftbox_folder: Path
+    project: FirebaseProject, email: str, bundle: dict[str, Any], syftbox_folder: Path
 ) -> bool:
     """Return whether this machine has a session that Firebase accepts, and a
-    key bundle proof that still proves the key bundle of ``peer_store``.
+    key bundle proof that still proves that ``bundle`` belongs to ``email``.
 
     A key bundle proof stops proving the bundle when the keys change, or when
     Google no longer lists the key that signed its pk_token.
@@ -171,19 +155,21 @@ def has_valid_session_and_key_bundle_proof(
     has_files = session_path.exists() and proof_path.exists()
     if not has_files or session_is_refused(project, session_path):
         return False
-    return proof_proves_keys(load_key_bundle_proof(proof_path), peer_store)
+    return proof_proves_keys(load_key_bundle_proof(proof_path), email, bundle)
 
 
-def proof_proves_keys(proof: KeyBundleProof, peer_store: PeerStore) -> bool:
-    """Return whether ``proof`` proves the key bundle of ``peer_store``.
+def proof_proves_keys(
+    proof: KeyBundleProof, email: str, bundle: dict[str, Any]
+) -> bool:
+    """Return whether ``proof`` proves that ``bundle`` belongs to ``email``.
 
     Raises:
         ConnectionError: Google's keys cannot be fetched.
     """
-    if proof.bundle != peer_store.get_public_bundle():
+    if proof.bundle != bundle:
         return False
     try:
-        create_own_project_verifier(proof).verify(peer_store.email, proof.to_record())
+        create_own_project_verifier(proof).verify(email, proof.to_record())
     except KeyBundleProofError:
         return False
     return True

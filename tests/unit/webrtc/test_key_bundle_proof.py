@@ -59,9 +59,8 @@ def build_key_record(
     pk_token = make_pk_token(
         fake_google, email, bundle_nonce(bundle, NONCE_RND), **claims
     )
-    proof = KeyBundleProof.signed(
-        bundle, pk_token, NONCE_RND, peer_store.sign_with_identity_key
-    )
+    signature = peer_store.sign_with_identity_key(pk_token.encode())
+    proof = KeyBundleProof.from_signature(bundle, pk_token, NONCE_RND, signature)
     return proof.to_record()
 
 
@@ -170,8 +169,9 @@ def test_sig_by_other_identity_key_is_refused(fake_google, verifier, tmp_path):
     )
     bundle = peer_store.get_public_bundle()
     pk_token = make_pk_token(fake_google, DS, bundle_nonce(bundle, NONCE_RND))
-    record = KeyBundleProof.signed(
-        bundle, pk_token, NONCE_RND, other_peer_store.sign_with_identity_key
+    other_signature = other_peer_store.sign_with_identity_key(pk_token.encode())
+    record = KeyBundleProof.from_signature(
+        bundle, pk_token, NONCE_RND, other_signature
     ).to_record()
 
     with pytest.raises(KeyBundleProofError, match="not by the identity key"):

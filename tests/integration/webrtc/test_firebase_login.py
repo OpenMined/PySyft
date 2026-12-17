@@ -8,29 +8,40 @@ import pytest
 from syft.sync import login
 from syft.sync.connections.webrtc.firebase import key_bundle_proof
 from syft.sync.connections.webrtc.firebase.auth import (
-    ConsentAnswer,
     FirebaseSession,
+    GoogleConsentRequest,
     firebase_session_path,
     key_bundle_proof_path,
     load_key_bundle_proof,
     load_refresh_token,
 )
-from syft.sync.connections.webrtc.firebase.project import FirebaseProject
 from syft.sync.peers.peer_store import datasite_crypto_keys_path
 from tests.integration.webrtc.firebase_emulators import (
     EMULATOR_CONFIG,
     EMULATOR_PROJECT,
     FAKE_GOOGLE,
     PROJECT_ID,
+    answer_consent_with_fake_google,
+    build_fake_google_redirect_url,
     clear_emulators,
-    google_consent,
+    create_emulator_consent_request,
 )
 
 EMAIL = "do@example.com"
 OTHER = "other@example.com"
 TARGET = login.LoginTarget(EMAIL, None, False, EMULATOR_CONFIG)
 
-pytestmark = pytest.mark.usefixtures("firebase_emulators")
+pytestmark = pytest.mark.usefixtures(
+    "firebase_emulators", "consent_request_without_firebase"
+)
+
+
+@pytest.fixture
+def consent_request_without_firebase(monkeypatch) -> None:
+    """Make login create consent requests that the Auth emulator accepts."""
+    monkeypatch.setattr(
+        login, "create_google_consent_request", create_emulator_consent_request
+    )
 
 
 @pytest.fixture
@@ -38,11 +49,9 @@ def asked_emails(monkeypatch) -> list[str]:
     """The emails that login asked a Google consent for."""
     asked_emails: list[str] = []
 
-    def ask_google_consent(
-        project: FirebaseProject, email: str, nonce: str
-    ) -> ConsentAnswer:
-        asked_emails.append(email)
-        return google_consent(email, nonce)
+    def ask_google_consent(consent_request: GoogleConsentRequest) -> str:
+        asked_emails.append(consent_request.email)
+        return answer_consent_with_fake_google(consent_request)
 
     monkeypatch.setattr(login, "_ask_google_consent", ask_google_consent)
     return asked_emails
@@ -98,10 +107,8 @@ def test_retired_google_key_asks_for_new_consent(tmp_path, asked_emails, monkeyp
 
 
 def test_consent_of_other_google_account_raises(tmp_path, monkeypatch):
-    def ask_consent_as_other(
-        project: FirebaseProject, email: str, nonce: str
-    ) -> ConsentAnswer:
-        return google_consent(OTHER, nonce)
+    def ask_consent_as_other(consent_request: GoogleConsentRequest) -> str:
+        return build_fake_google_redirect_url(OTHER, consent_request)
 
     monkeypatch.setattr(login, "_ask_google_consent", ask_consent_as_other)
 

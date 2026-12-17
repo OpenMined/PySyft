@@ -4,10 +4,16 @@ from pathlib import Path
 from syft.sync.config.config import settings
 from syft.sync.connections.webrtc.firebase.auth import (
     CONSENT_REDIRECT_URI,
-    ConsentAnswer,
-    create_google_consent_page,
+    GoogleConsentRequest,
+    create_google_consent_request,
     has_valid_session_and_key_bundle_proof,
-    sign_in_and_save_key_bundle_proof,
+    key_bundle_proof_path,
+    save_key_bundle_proof,
+    sign_in_with_google,
+)
+from syft.sync.connections.webrtc.firebase.key_bundle_proof import (
+    KeyBundleProof,
+    create_own_project_verifier,
 )
 from syft.sync.connections.webrtc.firebase.project import FirebaseProject
 from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
@@ -181,26 +187,51 @@ def _maybe_sign_in_to_firebase(target: LoginTarget, syftbox_folder: Path) -> Non
     project = FirebaseProject.from_config(target.webrtc)
     keys_path = datasite_crypto_keys_path(syftbox_folder, target.email)
     peer_store = PeerStore.create(target.email, keys_path)
-    if not has_valid_session_and_key_bundle_proof(project, peer_store, syftbox_folder):
-        sign_in_and_save_key_bundle_proof(
-            project,
-            peer_store,
-            syftbox_folder,
-            lambda nonce: _ask_google_consent(project, target.email, nonce),
-        )
+    bundle = peer_store.get_public_bundle()
+    if not has_valid_session_and_key_bundle_proof(
+        project, target.email, bundle, syftbox_folder
+    ):
+        _sign_in_and_save_key_bundle_proof(project, peer_store, syftbox_folder)
 
 
-def _ask_google_consent(
-    project: FirebaseProject, email: str, nonce: str
-) -> ConsentAnswer:
-    consent_page = create_google_consent_page(project, email, nonce)
+def _sign_in_and_save_key_bundle_proof(
+    project: FirebaseProject, peer_store: PeerStore, syftbox_folder: Path
+) -> None:
+    """Sign in to ``project`` with Google, and save the session and the proof of
+    the key bundle of ``peer_store``.
+
+    Raises:
+        ValueError: The user signed in with the Google account of another
+            email.
+        KeyBundleProofError: The pk_token does not prove the bundle.
+        ConnectionError: Firebase refuses the sign-in.
+    """
+    bundle = peer_store.get_public_bundle()
+    consent_request = create_google_consent_request(project, peer_store.email, bundle)
+    redirect_url = _ask_google_consent(consent_request)
+    pk_token = sign_in_with_google(
+        project, syftbox_folder, consent_request, redirect_url
+    )
+    signature = peer_store.sign_with_identity_key(pk_token.encode())
+    proof = KeyBundleProof.from_signature(
+        bundle, pk_token, consent_request.nonce_rnd, signature
+    )
+    # A proof that fails here would fail at each peer.
+    create_own_project_verifier(proof).verify(peer_store.email, proof.to_record())
+    proof_path = key_bundle_proof_path(syftbox_folder, project.project_id)
+    save_key_bundle_proof(proof_path, proof)
+
+
+def _ask_google_consent(consent_request: GoogleConsentRequest) -> str:
+    """Ask the user to consent on the Google page of ``consent_request``, and
+    return the address that Google then sends the browser to."""
     print(
-        f"Sign in with the Google account of {email}:\n\n  {consent_page.url}\n\n"
+        f"Sign in with the Google account of {consent_request.email}:\n\n"
+        f"  {consent_request.url}\n\n"
         f"Google then sends the browser to a page at {CONSENT_REDIRECT_URI} that "
         "does not load."
     )
-    redirect_url = input("Paste the address of that page here: ").strip()
-    return ConsentAnswer(redirect_url, consent_page.session_id)
+    return input("Paste the address of that page here: ").strip()
 
 
 def _import_key_file(
