@@ -120,6 +120,15 @@ class DirectOnlySignaling(RelaySignaling):
         return False
 
 
+class ExpiringRelaySignaling(RelaySignaling):
+    """RelaySignaling whose TURN credentials expire after a moment."""
+
+    async def ice_servers(self, email: str, relay: bool) -> IceServerSet:
+        ice_servers = await super().ice_servers(email, relay)
+        lifetime_seconds = SHORT_LIFETIME_SECONDS if relay else None
+        return IceServerSet(ice_servers.servers, lifetime_seconds)
+
+
 class Network:
     """Drops every ICE packet in this process while ``down`` is True, as a
     lost network does. The signaling still works."""
@@ -408,6 +417,36 @@ def test_connect_tries_relay_when_direct_attempt_does_not_open(monkeypatch):
             relay for email, relay in signaling.relay_requests if email == DS
         ]
         assert relay_flags_of_ds == [False, True]
+    finally:
+        do.close()
+        ds.close()
+
+
+def test_reconnect_before_credentials_expire_skips_direct_attempt(monkeypatch):
+    monkeypatch.setattr(
+        "syft.sync.connections.webrtc.real.aiortc_peer_connections."
+        "DIRECT_CONNECT_TIMEOUT_SECONDS",
+        SHORT_LIFETIME_SECONDS,
+    )
+    signaling = ExpiringRelaySignaling()
+    do = AiortcPeerConnections(signaling)
+    ds = AiortcPeerConnections(signaling)
+    opened_on_do: queue.Queue[str] = queue.Queue()
+    do.open(DO, opened_on_do.put, ignore)
+    ds.open(DS, ignore, ignore)
+    try:
+        do.accept_peers([DS])
+        do.maybe_connect_to_peers([])
+        ds.accept_peers([DO])
+
+        ds.connect(DO)
+
+        assert opened_on_do.get(timeout=CONNECT_SECONDS) == DS
+        assert opened_on_do.get(timeout=CONNECT_SECONDS) == DS
+        relay_flags_of_ds = [
+            relay for email, relay in signaling.relay_requests if email == DS
+        ]
+        assert relay_flags_of_ds[:3] == [False, True, True]
     finally:
         do.close()
         ds.close()

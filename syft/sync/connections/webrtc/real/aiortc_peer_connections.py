@@ -5,7 +5,7 @@ import asyncio
 import logging
 import math
 import threading
-from collections.abc import Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from typing import Any
 
 from aiortc import (
@@ -37,8 +37,8 @@ CONNECT_TIMEOUT_SECONDS = 30.0
 # tries again through the TURN relay.
 DIRECT_CONNECT_TIMEOUT_SECONDS = 10.0
 CHANNEL_LABEL = "syft"
-# The offering side opens a new peer connection after this part of the
-# lifetime of its TURN credentials.
+# The offering side opens a new peer connection through the relay after this
+# part of the lifetime of its TURN credentials.
 CREDENTIALS_REFRESH_FRACTION = 0.9
 # The maximum message size that aiortc advertises. For each 1200-byte SCTP fragment
 # that arrives, aiortc's InboundStream.pop_messages scans all earlier fragments of
@@ -233,18 +233,20 @@ class AiortcPeerConnections(PeerConnections):
         if self._has_open_channel(peer) and session == last_session:
             return
         if self._sends_offer_to(peer):
-            self._maybe_start_connect(peer)
+            self._maybe_start_connect(peer, self._connect)
         else:
             self._start_hello([peer])
 
     def _sends_offer_to(self, peer: str) -> bool:
         return self.email.lower() < peer.lower()
 
-    def _maybe_start_connect(self, peer: str) -> None:
-        """Connect to ``peer`` in the background, unless a connect is on the
-        way."""
+    def _maybe_start_connect(
+        self, peer: str, connect: Callable[[str], Awaitable[None]]
+    ) -> None:
+        """Run ``connect(peer)`` in the background, unless a connect to
+        ``peer`` is on the way."""
         if peer not in self._connect_tasks:
-            task = asyncio.create_task(self._connect_in_background(peer))
+            task = asyncio.create_task(self._connect_in_background(peer, connect))
             self._connect_tasks[peer] = task
             task.add_done_callback(lambda _: self._connect_tasks.pop(peer))
 
@@ -260,9 +262,11 @@ class AiortcPeerConnections(PeerConnections):
             error = ConnectionError(f"Could not say hello to {peers}: {err!r}")
             self._background_errors.append(error)
 
-    async def _connect_in_background(self, peer: str) -> None:
+    async def _connect_in_background(
+        self, peer: str, connect: Callable[[str], Awaitable[None]]
+    ) -> None:
         try:
-            await asyncio.wait_for(self._connect(peer), CONNECT_TIMEOUT_SECONDS)
+            await asyncio.wait_for(connect(peer), CONNECT_TIMEOUT_SECONDS)
         except (ConnectionError, TimeoutError) as err:
             # The next hello of the peer starts a new connection.
             error = ConnectionError(f"Could not connect to {peer}: {err!r}")
@@ -319,10 +323,15 @@ class AiortcPeerConnections(PeerConnections):
                 peer,
                 DIRECT_CONNECT_TIMEOUT_SECONDS,
             )
-            await self._connect_once(peer, relay=True)
-            logger.info("Connected to %s with the TURN relay", peer)
+            await self._connect_through_relay(peer)
         else:
             logger.info("Connected to %s directly", peer)
+
+    async def _connect_through_relay(self, peer: str) -> None:
+        """Connect to ``peer`` through the TURN relay of the signaling."""
+        await self._maybe_sign_in()
+        await self._connect_once(peer, relay=True)
+        logger.info("Connected to %s with the TURN relay", peer)
 
     async def _connect_once(self, peer: str, relay: bool) -> None:
         """Offer a new peer connection to ``peer``, and wait until its channel
@@ -362,7 +371,9 @@ class AiortcPeerConnections(PeerConnections):
         await asyncio.sleep(delay)
         # The connect schedules the next reconnect; this task is no longer it.
         self._reconnect_tasks.pop(peer)
-        self._maybe_start_connect(peer)
+        # Only a relayed connection has credentials that expire, so the direct
+        # path failed before.
+        self._maybe_start_connect(peer, self._connect_through_relay)
 
     async def _answer(self, sender: str, offer: str) -> str:
         """Answer the offer of ``sender``, and return the answer.
