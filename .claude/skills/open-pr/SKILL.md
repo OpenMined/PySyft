@@ -25,9 +25,11 @@ allowed-tools: Bash(git:*), Bash(gh:*), Bash(pre-commit:*)
    - **Naming:** go through the diff and list every name it adds or changes: files, classes,
      functions, methods, parameters, attributes, constants, type aliases, variables, test helpers
      and test names. Check each one against the naming rules in `guidelines.md`, and against the
-     names the code already uses: one thing gets one name, in the code, file names and docs. Under
-     the Naming line, put one bullet per wrong name, as `old_name` → `new_name`, with no
-     explanation. Names that share one problem, such as two names for one thing, share a bullet.
+     names the code already uses: one thing gets one name, in the code, file names and docs. Write
+     each wrong name as a bullet, `old_name` → `new_name`, with no explanation. Names that share
+     one problem, such as two names for one thing, share a bullet. Under the Naming line, put the
+     three most important bullets. When there are more, put the rest in a `## Naming, continued`
+     section at the end of the body, and add a last bullet under the Naming line that points to it.
      Rate 🔴 when one thing has two names or a function name hides what the function does, 🟠 for
      other wrong names, and 🟢 when no name is wrong.
    - **Security:** how the PR changes the security properties, or "No change."
