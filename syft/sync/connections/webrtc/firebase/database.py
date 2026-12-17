@@ -216,6 +216,8 @@ class FirebaseDatabaseStream:
             else http.client.HTTPConnection
         )
         if self._connection is not None:
+            # close() must not shut down the socket of a closed connection.
+            self._socket = None
             self._connection.close()
         self._connection = connection_class(
             parts.netloc, timeout=STREAM_READ_TIMEOUT_SECONDS

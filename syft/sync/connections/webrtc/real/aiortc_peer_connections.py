@@ -467,9 +467,12 @@ class AiortcPeerConnections(PeerConnections):
             await self._close_rtc_connections()
 
     async def _close_signaling(self) -> None:
-        if self._listen_task is not None and not self._listen_task.done():
-            self._listen_task.cancel()
-        elif self._listen_task is not None and not listen_failed(self._listen_task):
+        if self._listen_task is None:
+            return
+        # A listen on the way opens its stream before it waits for the first
+        # event, so cancelling it could leave the stream open.
+        await asyncio.wait([self._listen_task])
+        if not listen_failed(self._listen_task):
             await self.signaling.close(self.email)
 
     async def _close_rtc_connections(self) -> None:

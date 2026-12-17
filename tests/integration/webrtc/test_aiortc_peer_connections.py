@@ -49,6 +49,23 @@ class SlowSignaling(LocalSignaling):
         await super().listen_in_background(*args)
 
 
+class ListenThenWaitSignaling(LocalSignaling):
+    """LocalSignaling that, like FirebaseSignaling, listens at once and then
+    waits a while for the first event. It records each close."""
+
+    def __init__(self):
+        super().__init__()
+        self.closed_emails: list[str] = []
+
+    async def listen_in_background(self, *args: Any) -> None:
+        await super().listen_in_background(*args)
+        await asyncio.sleep(SLOW_LISTEN_SECONDS)
+
+    async def close(self, email: str) -> None:
+        self.closed_emails.append(email)
+        await super().close(email)
+
+
 class CountingSignaling(LocalSignaling):
     """LocalSignaling that counts the requests for ICE servers."""
 
@@ -554,3 +571,15 @@ def test_second_connection_of_email_closes_first(tmp_path, capsys):
     finally:
         first.close()
         second.close()
+
+
+def test_close_during_first_listen_closes_signaling():
+    signaling = ListenThenWaitSignaling()
+    ds = AiortcPeerConnections(signaling)
+    ds.open(DS, ignore, ignore)
+    with pytest.raises(TimeoutError):
+        ds.connect(DO, timeout=SLOW_LISTEN_SECONDS / 10)
+
+    ds.close()
+
+    assert signaling.closed_emails == [DS]

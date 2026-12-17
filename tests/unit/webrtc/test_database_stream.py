@@ -1,12 +1,20 @@
 """How a FirebaseDatabaseStream ends and opens again, with no database behind it."""
 
+import http.client
 import queue
+import socket
+import threading
+import time
 
 from syft.sync.connections.exceptions import ConnectionUnavailableError
 from syft.sync.connections.webrtc.firebase.database import FirebaseDatabaseStream
 
 PATH = "signal/do@example,com"
 END_SECONDS = 5
+STREAM_URL = "http://127.0.0.1:9/stream.json"
+REDIRECT_URL = "http://127.0.0.1:9/redirected.json"
+# How long the connect of the redirected stream takes.
+REDIRECTED_CONNECT_SECONDS = 0.5
 
 
 class UnreachableDatabase:
@@ -27,6 +35,27 @@ class RevokingDatabase:
 
     def expire_id_token(self) -> None:
         self.expired_tokens += 1
+
+
+class PlainDatabase:
+    """A database whose stream URL needs no new token."""
+
+    def authenticated_url(self, path: str) -> str:
+        return STREAM_URL
+
+
+class RedirectResponse:
+    status = 307
+
+    def getheader(self, name: str) -> str:
+        return REDIRECT_URL
+
+
+class EndedResponse:
+    status = 200
+
+    def readline(self) -> bytes:
+        return b""
 
 
 class LinesResponse:
@@ -74,3 +103,37 @@ def test_stream_gets_new_token_after_auth_revoked():
     ends.get(timeout=END_SECONDS)
 
     assert database.expired_tokens == 1
+
+
+def test_close_while_stream_follows_redirect(monkeypatch):
+    in_redirected_request = threading.Event()
+    connections = []
+
+    class RedirectingConnection:
+        """An HTTPConnection whose first request gets a redirect, and whose
+        second takes a while to connect."""
+
+        def __init__(self, netloc: str, timeout: float):
+            self.sock = socket.socket()
+            self.redirected = bool(connections)
+            connections.append(self)
+
+        def request(self, method: str, url: str, headers: dict) -> None:
+            if self.redirected:
+                in_redirected_request.set()
+                time.sleep(REDIRECTED_CONNECT_SECONDS)
+
+        def getresponse(self) -> RedirectResponse | EndedResponse:
+            return EndedResponse() if self.redirected else RedirectResponse()
+
+        def close(self) -> None:
+            self.sock.close()
+
+    monkeypatch.setattr(http.client, "HTTPConnection", RedirectingConnection)
+    stream = FirebaseDatabaseStream(PlainDatabase(), PATH, print, print)
+    stream.start()
+    assert in_redirected_request.wait(END_SECONDS)
+
+    stream.close()
+
+    assert not stream._thread.is_alive()
