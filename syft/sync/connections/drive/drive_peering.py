@@ -225,11 +225,6 @@ class DrivePeeringConnection(PeeringConnection):
         named_by_owner = owner_email == folder.peer_email
         return named_by_owner and folder.datasite_email == self._cached_client.email
 
-    def update_cache_from_changes_feed(self) -> None:
-        """Update the Drive client's cache with the folders and files that
-        changed since the last call, so the lookups find them at once."""
-        self._cached_client.update_cache_from_changes_feed()
-
     def _get_own_peer_info_file_id(self) -> Optional[str]:
         """Find the own peer info file, SYFT_version.json, in /SyftBox."""
         version_file_filter = DriveFileFilter(

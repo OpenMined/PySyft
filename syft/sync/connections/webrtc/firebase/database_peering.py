@@ -119,9 +119,6 @@ class FirebaseDatabasePeeringConnection(PeeringConnection):
             or registry[sender][STATE_FIELD] not in DECIDED_STATES
         ]
 
-    def update_cache_from_changes_feed(self) -> None:
-        """Do nothing: each lookup reads the database, so there is no cache."""
-
     def read_peer_registry(self, force_download: bool = False) -> dict:
         """Return the peer list in peers/{me}.
 

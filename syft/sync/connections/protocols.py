@@ -322,6 +322,11 @@ class CollectionsConnection(RouterConnection, ABC):
     def fetch_file(self, handle: str) -> bytes:
         """The bytes of one collection file."""
 
+    def update_cache_from_changes_feed(self) -> None:
+        """Cache the folders and files that changed since the last call, such
+        as the datasets that peers shared, so the lookups find them at once. A
+        backend with no cache does nothing here."""
+
     def download(
         self, prefix: str, tag: str, content_hash: str, owner_email: str
     ) -> dict[str, bytes]:
@@ -345,12 +350,6 @@ class PeeringConnection(RouterConnection, ABC):
     @abstractmethod
     def incoming_peer_requests(self) -> list[str]:
         """Emails of peers who opened channels towards me."""
-
-    @abstractmethod
-    def update_cache_from_changes_feed(self) -> None:
-        """Cache the folders and files that changed since the last call, such
-        as the channels, version documents, key bundles and datasets that peers
-        shared, so the lookups find them at once."""
 
     # -- peer list -------------------------------------------------------------
     @abstractmethod

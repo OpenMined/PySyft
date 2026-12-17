@@ -336,8 +336,13 @@ class ConnectionRouter(BaseModel):
 
     def update_cache_from_changes_feed(self) -> None:
         """Cache the folders and files that changed since the last call, so the
-        lookups of peer files and datasets find them at once."""
-        self.connections.peering_con.update_cache_from_changes_feed()
+        lookups of peer files and datasets find them at once.
+
+        The collections connection reads the Google Drive changes feed. Each
+        mode that uses Drive keeps the collections there, and builds every
+        Drive connection on one Drive client. So this one read serves them all.
+        """
+        self.connections.collections_con.update_cache_from_changes_feed()
 
     def get_peer_requests(self) -> List[Peer]:
         """Get pending peer requests"""

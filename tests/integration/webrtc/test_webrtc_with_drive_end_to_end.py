@@ -85,6 +85,20 @@ def test_job_over_webrtc_and_collection_over_drive(webrtc_with_drive_pair):
     assert (collection_on_ds / "data.yaml").read_bytes() == b"name: my_collection"
 
 
+def test_ds_finds_collection_while_search_hides_shared_files(webrtc_with_drive_pair):
+    ds_manager, do_manager = webrtc_with_drive_pair
+    connections = ds_manager._connection_router.connections
+    drive_service = drive_cached_client_of(connections).client.drive_service
+    drive_service._backing_store.search_hides_shared_files = True
+
+    publish_collection(do_manager, ds_manager.email)
+    ds_manager.sync()
+
+    collection_folder = TEST_COLLECTION_SUBPATH / COLLECTION_TAG
+    collection_on_ds = ds_manager.syftbox_folder / do_manager.email / collection_folder
+    assert (collection_on_ds / "data.yaml").read_bytes() == b"name: my_collection"
+
+
 def publish_collection(do_manager: SyftboxManager, ds_email: str) -> None:
     """Publish a collection on the DO's Drive and share it with the DS, as
     syft-datasets does for a dataset."""

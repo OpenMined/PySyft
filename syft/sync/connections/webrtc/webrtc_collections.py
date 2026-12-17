@@ -12,7 +12,8 @@ DATASETS_NOT_BUILT_MESSAGE = (
 
 
 class WebRTCCollectionsConnection(CollectionsConnection):
-    """Each call raises ``NotImplementedError``."""
+    """Each call that reads or writes a collection raises
+    ``NotImplementedError``."""
 
     def create(self, prefix: str, tag: str, content_hash: str, owner_email: str) -> str:
         raise NotImplementedError(DATASETS_NOT_BUILT_MESSAGE)
