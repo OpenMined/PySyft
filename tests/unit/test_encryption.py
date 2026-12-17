@@ -295,7 +295,7 @@ def test_encrypted_sync_down_ds():
     assert len(cached) > 0
 
 
-UNPROVEN = "unproven@example.com"
+UNPROVEN_PEER = "unproven@example.com"
 
 
 def refuse_bundle_of(peer_email: str, monkeypatch) -> None:
@@ -314,7 +314,7 @@ def refuse_bundle_of(peer_email: str, monkeypatch) -> None:
 
 def ds_with_unproven_peer(monkeypatch) -> tuple[SyftboxManager, SyftboxManager]:
     """An encrypted pair whose DO has events for the DS. The DS also asked
-    ``UNPROVEN`` to peer, and the bundle of ``UNPROVEN`` fails its check."""
+    ``UNPROVEN_PEER`` to peer, and the bundle of ``UNPROVEN_PEER`` fails its check."""
     ds_manager, do_manager = SyftboxManager.pair_with_mock_drive_service_connection(
         encryption=True,
     )
@@ -324,15 +324,15 @@ def ds_with_unproven_peer(monkeypatch) -> tuple[SyftboxManager, SyftboxManager]:
         path_for_job(do_manager.email, ds_manager.email), "test data"
     )
     do_manager.sync()
-    ds_manager.add_peer(UNPROVEN, sync=False)
-    refuse_bundle_of(UNPROVEN, monkeypatch)
+    ds_manager.add_peer(UNPROVEN_PEER, sync=False)
+    refuse_bundle_of(UNPROVEN_PEER, monkeypatch)
     return ds_manager, do_manager
 
 
 def test_unproven_peer_bundle_does_not_stop_sync(monkeypatch):
     ds_manager, _ = ds_with_unproven_peer(monkeypatch)
 
-    with pytest.raises(UnprovenKeyBundleError, match=UNPROVEN):
+    with pytest.raises(UnprovenKeyBundleError, match=UNPROVEN_PEER):
         ds_manager.sync()
 
     cached = (
@@ -347,30 +347,30 @@ def test_login_with_unproven_peer_returns_client(monkeypatch, capsys):
     client = login._init_client_login(ds_manager, sync=True, load_peers=True)
 
     assert client is ds_manager
-    assert UNPROVEN in capsys.readouterr().out
+    assert UNPROVEN_PEER in capsys.readouterr().out
 
 
 def test_add_peer_with_unproven_bundle_finishes_peering(monkeypatch):
     ds_manager, _ = SyftboxManager.pair_with_mock_drive_service_connection(
         encryption=True,
     )
-    refuse_bundle_of(UNPROVEN, monkeypatch)
+    refuse_bundle_of(UNPROVEN_PEER, monkeypatch)
 
-    with pytest.raises(UnprovenKeyBundleError, match=UNPROVEN):
-        ds_manager.add_peer(UNPROVEN, sync=False)
+    with pytest.raises(UnprovenKeyBundleError, match=UNPROVEN_PEER):
+        ds_manager.add_peer(UNPROVEN_PEER, sync=False)
 
-    peer = ds_manager.peer_manager.get_cached_peer(UNPROVEN)
+    peer = ds_manager.peer_manager.get_cached_peer(UNPROVEN_PEER)
     assert peer is not None and peer.state == PeerState.REQUESTED_BY_ME
 
 
 def test_background_error_surfaces_with_unproven_bundle(monkeypatch):
     ds_manager, _ = ds_with_unproven_peer(monkeypatch)
 
-    def background_error(router: ConnectionRouter) -> None:
+    def raise_background_error(router: ConnectionRouter) -> None:
         raise ConnectionError("The signaling session ended")
 
     monkeypatch.setattr(
-        ConnectionRouter, "maybe_raise_background_errors", background_error
+        ConnectionRouter, "maybe_raise_background_errors", raise_background_error
     )
 
     with pytest.raises(ConnectionError, match="signaling session ended") as raised:

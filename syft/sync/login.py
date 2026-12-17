@@ -5,9 +5,9 @@ from syft.sync.config.config import settings
 from syft.sync.connections.webrtc.firebase.auth import (
     CONSENT_REDIRECT_URI,
     ConsentAnswer,
-    create_google_consent,
-    has_working_sign_in,
-    sign_in_with_google,
+    create_google_consent_page,
+    has_valid_session_and_key_bundle_proof,
+    sign_in_and_save_key_bundle_proof,
 )
 from syft.sync.connections.webrtc.firebase.project import FirebaseProject
 from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
@@ -180,11 +180,11 @@ def _maybe_sign_in_to_firebase(target: LoginTarget, syftbox_folder: Path) -> Non
         return
     project = FirebaseProject.from_config(target.webrtc)
     keys_path = datasite_crypto_keys_path(syftbox_folder, target.email)
-    store = PeerStore.create(target.email, keys_path)
-    if not has_working_sign_in(project, store, syftbox_folder):
-        sign_in_with_google(
+    peer_store = PeerStore.create(target.email, keys_path)
+    if not has_valid_session_and_key_bundle_proof(project, peer_store, syftbox_folder):
+        sign_in_and_save_key_bundle_proof(
             project,
-            store,
+            peer_store,
             syftbox_folder,
             lambda nonce: _ask_google_consent(project, target.email, nonce),
         )
@@ -193,14 +193,14 @@ def _maybe_sign_in_to_firebase(target: LoginTarget, syftbox_folder: Path) -> Non
 def _ask_google_consent(
     project: FirebaseProject, email: str, nonce: str
 ) -> ConsentAnswer:
-    consent = create_google_consent(project, email, nonce)
+    consent_page = create_google_consent_page(project, email, nonce)
     print(
-        f"Sign in with the Google account of {email}:\n\n  {consent.url}\n\n"
+        f"Sign in with the Google account of {email}:\n\n  {consent_page.url}\n\n"
         f"Google then sends the browser to a page at {CONSENT_REDIRECT_URI} that "
         "does not load."
     )
     redirect_url = input("Paste the address of that page here: ").strip()
-    return ConsentAnswer(redirect_url, consent.session_id)
+    return ConsentAnswer(redirect_url, consent_page.session_id)
 
 
 def _import_key_file(

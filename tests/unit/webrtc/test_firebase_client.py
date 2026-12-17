@@ -1,5 +1,5 @@
 """The parts of the Firebase client that need no Firebase: the session file and
-the attestation file."""
+the key bundle proof file."""
 
 import stat
 
@@ -7,10 +7,10 @@ import stat
 from syft.sync.connections.webrtc.firebase import auth
 from syft.sync.connections.webrtc.firebase.auth import (
     FirebaseSession,
-    save_key_attestation,
+    save_key_bundle_proof,
     save_refresh_token,
 )
-from syft.sync.connections.webrtc.firebase.key_attestation import KeyAttestation
+from syft.sync.connections.webrtc.firebase.key_bundle_proof import KeyBundleProof
 from syft.sync.connections.webrtc.firebase.project import FirebaseProject
 from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
 
@@ -32,13 +32,13 @@ def test_session_file_readable_only_by_user(tmp_path):
     assert stat.S_IMODE(session_path.stat().st_mode) == 0o600
 
 
-def test_attestation_file_readable_only_by_user(tmp_path):
-    attestation_path = tmp_path / "sessions" / "syft-test.attestation.json"
-    attestation = KeyAttestation({}, "pk-token", "nonce-rnd", "sig")
+def test_key_bundle_proof_file_readable_only_by_user(tmp_path):
+    proof_path = tmp_path / "sessions" / "syft-test.key_bundle_proof.json"
+    proof = KeyBundleProof({}, "pk-token", "nonce-rnd", "sig")
 
-    save_key_attestation(attestation_path, attestation)
+    save_key_bundle_proof(proof_path, proof)
 
-    assert stat.S_IMODE(attestation_path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(proof_path.stat().st_mode) == 0o600
 
 
 def test_session_gets_new_token_after_machine_sleeps(tmp_path, monkeypatch):

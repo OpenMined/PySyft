@@ -10,8 +10,8 @@ import pytest
 
 from syft.sync.connections.exceptions import ConnectionUnavailableError
 from syft.sync.connections.webrtc.firebase.auth import (
-    key_attestation_path,
-    load_key_attestation,
+    key_bundle_proof_path,
+    load_key_bundle_proof,
 )
 from syft.sync.connections.webrtc.firebase.database import RealtimeDatabase
 from syft.sync.connections.webrtc.firebase.database_peering import (
@@ -21,10 +21,10 @@ from syft.sync.connections.webrtc.firebase.database_peering import (
     key_record_path,
     peer_info_path,
 )
-from syft.sync.connections.webrtc.firebase.key_attestation import (
+from syft.sync.connections.webrtc.firebase.key_bundle_proof import (
     BUNDLE_FIELD,
-    KeyAttestationError,
-    own_project_attestor,
+    KeyBundleProofError,
+    create_own_project_verifier,
 )
 from syft.sync.encryption_policy import EncryptionPolicy
 from syft.sync.peers.peer import PeerState
@@ -53,10 +53,10 @@ def peering_of(
 ) -> DatabasePeeringConnection:
     """The peering connection of ``email``, who signed in with the keys in
     ``syftbox_folder``."""
-    attestation = load_key_attestation(key_attestation_path(syftbox_folder, PROJECT_ID))
-    config = DatabasePeeringConfig(email, syftbox_folder, attestation)
+    proof = load_key_bundle_proof(key_bundle_proof_path(syftbox_folder, PROJECT_ID))
+    config = DatabasePeeringConfig(email, syftbox_folder, proof)
     return DatabasePeeringConnection(
-        config, database, own_project_attestor(attestation)
+        config, database, create_own_project_verifier(proof)
     )
 
 
@@ -170,7 +170,7 @@ def test_bundle_swapped_by_project_admin_is_refused(tmp_path):
         key_record_path(DS), {**record, BUNDLE_FIELD: json.dumps(other_bundle)}
     )
 
-    with pytest.raises(KeyAttestationError, match="does not commit to the bundle"):
+    with pytest.raises(KeyBundleProofError, match="does not commit to the bundle"):
         do.read_peer_key_bundle(DS)
 
 
@@ -199,5 +199,5 @@ def test_old_bundle_string_in_own_record_names_remedy(tmp_path):
     ds = database_peering(DS, tmp_path)
     write_as_project_admin(key_record_path(DS), own_bundle_json(DS, tmp_path))
 
-    with pytest.raises(KeyAttestationError, match="a project admin must delete"):
+    with pytest.raises(KeyBundleProofError, match="a project admin must delete"):
         ds.maybe_publish_key_bundle()

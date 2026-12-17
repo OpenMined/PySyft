@@ -28,8 +28,8 @@ from syft.sync.connections.protocols import Connections
 from syft.sync.connections.webrtc.firebase.auth import (
     FirebaseSession,
     firebase_session_path,
-    key_attestation_path,
-    load_key_attestation,
+    key_bundle_proof_path,
+    load_key_bundle_proof,
     load_refresh_token,
 )
 from syft.sync.connections.webrtc.firebase.database import RealtimeDatabase
@@ -40,8 +40,8 @@ from syft.sync.connections.webrtc.firebase.database_peering import (
 from syft.sync.connections.webrtc.firebase.database_signaling import (
     DatabaseSignaling,
 )
-from syft.sync.connections.webrtc.firebase.key_attestation import (
-    own_project_attestor,
+from syft.sync.connections.webrtc.firebase.key_bundle_proof import (
+    create_own_project_verifier,
 )
 from syft.sync.connections.webrtc.firebase.project import FirebaseProject
 from syft.sync.connections.webrtc.firebase.turn import TurnFunction, no_ice_servers
@@ -688,7 +688,7 @@ class SyftboxManager(BaseModelCallbackMixin):
     ) -> Connections:
         """Every connection of the router in WebRTC mode, with no Google Drive.
 
-        The login saved a Firebase session and a key attestation for the
+        The login saved a Firebase session and a key bundle proof for the
         project of ``webrtc``.
         """
         # Imported here: aiortc is in the optional webrtc extra.
@@ -709,11 +709,11 @@ class SyftboxManager(BaseModelCallbackMixin):
         signaling = DatabaseSignaling(database, ice_server_source)
         p2p = WebRTCP2PConnection(config.email, config.syftbox_folder)
         p2p.open(AiortcPeerConnections(signaling))
-        attestation = load_key_attestation(
-            key_attestation_path(config.syftbox_folder, project.project_id)
+        proof = load_key_bundle_proof(
+            key_bundle_proof_path(config.syftbox_folder, project.project_id)
         )
         peering_config = DatabasePeeringConfig(
-            config.email, config.syftbox_folder, attestation
+            config.email, config.syftbox_folder, proof
         )
         return Connections(
             p2p_con=p2p,
@@ -723,7 +723,7 @@ class SyftboxManager(BaseModelCallbackMixin):
             watcher_store_con=DriveWatcherStoreConnection(),
             collections_con=WebRTCCollectionsConnection(),
             peering_con=DatabasePeeringConnection(
-                peering_config, database, own_project_attestor(attestation)
+                peering_config, database, create_own_project_verifier(proof)
             ),
             platform=WebRTCPlatform(),
         )
@@ -1104,7 +1104,7 @@ class SyftboxManager(BaseModelCallbackMixin):
             self._post_approve_peer_do(peer_email)
         if sync:
             self.sync()
-        cast(PeerManager, self.peer_manager).maybe_raise_unproven_bundles()
+        cast(PeerManager, self.peer_manager).maybe_raise_unproven_bundle_error()
 
     def push_job_files(self, job_dir: Path):
         file_paths = [Path(p) for p in job_dir.rglob("*") if p.is_file()]
@@ -1245,7 +1245,7 @@ class SyftboxManager(BaseModelCallbackMixin):
             # A background error raised in finally carries the unproven
             # bundles as its context, so neither hides the other.
             try:
-                cast(PeerManager, self.peer_manager).maybe_raise_unproven_bundles()
+                cast(PeerManager, self.peer_manager).maybe_raise_unproven_bundle_error()
             finally:
                 self._connection_router.maybe_raise_background_errors()
 
@@ -1263,7 +1263,7 @@ class SyftboxManager(BaseModelCallbackMixin):
                 proven to be its own. The other peers load all the same.
         """
         self._load_peers(force_download=force_download)
-        cast(PeerManager, self.peer_manager).maybe_raise_unproven_bundles()
+        cast(PeerManager, self.peer_manager).maybe_raise_unproven_bundle_error()
 
     def _load_peers(self, force_download: bool = False) -> None:
         """``load_peers`` without raising the unproven peer bundles."""
@@ -1294,7 +1294,7 @@ class SyftboxManager(BaseModelCallbackMixin):
         )
         self._set_connection_peers()
         self._post_approve_peer_do(email_or_peer)
-        cast(PeerManager, self.peer_manager).maybe_raise_unproven_bundles()
+        cast(PeerManager, self.peer_manager).maybe_raise_unproven_bundle_error()
 
     def _post_approve_peer_do(self, email_or_peer: str | Peer):
         peer_email = (

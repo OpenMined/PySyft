@@ -164,8 +164,8 @@ class PeerManager(BaseModel):
     # Set by the first load_peers(), which records Peer.state_at_start.
     _first_load_done: bool = PrivateAttr(default=False)
     # peer email -> why its bundle was not kept: not proven to be its own.
-    # maybe_raise_unproven_bundles raises and clears it.
-    _unproven_bundle_errors: Dict[str, UnprovenKeyBundleError] = PrivateAttr(
+    # maybe_raise_unproven_bundle_error raises and clears it.
+    _unproven_bundle_errors_by_peer: Dict[str, UnprovenKeyBundleError] = PrivateAttr(
         default_factory=dict
     )
     # peer email -> why its info file could not be read. Such a peer runs a
@@ -532,7 +532,7 @@ class PeerManager(BaseModel):
         - If no existing peer, creates folders and marks REQUESTED_BY_ME.
 
         A peer bundle that is not proven to be the peer's own is not kept, and
-        the peering finishes all the same. ``maybe_raise_unproven_bundles``
+        the peering finishes all the same. ``maybe_raise_unproven_bundle_error``
         raises the error.
         """
         existing_peer_obj = self.get_cached_peer(peer_email)
@@ -563,7 +563,7 @@ class PeerManager(BaseModel):
             )
         except UnprovenKeyBundleError as err:
             # Peering finishes with no bundle; the caller raises the error.
-            self._unproven_bundle_errors[peer_email] = err
+            self._unproven_bundle_errors_by_peer[peer_email] = err
 
         self.connection_router.update_peer_state(
             peer_email,
@@ -726,7 +726,7 @@ class PeerManager(BaseModel):
         """Read the published bundle of every peer we hold none for.
 
         A bundle that is not proven to be the peer's own is not kept, and the
-        other peers load all the same. ``maybe_raise_unproven_bundles`` raises
+        other peers load all the same. ``maybe_raise_unproven_bundle_error`` raises
         the error.
         """
         for peer in peers:
@@ -735,16 +735,16 @@ class PeerManager(BaseModel):
             try:
                 bundle = self._read_peer_encryption_bundle(peer.email)
             except UnprovenKeyBundleError as err:
-                self._unproven_bundle_errors[peer.email] = err
+                self._unproven_bundle_errors_by_peer[peer.email] = err
                 continue
-            self._unproven_bundle_errors.pop(peer.email, None)
+            self._unproven_bundle_errors_by_peer.pop(peer.email, None)
             if bundle:
                 self.peer_store.set_peer_bundle(peer.email, bundle)
                 self.connection_router.update_peer_state(
                     peer.email, peer.state.value, public_encryption_bundle=bundle
                 )
 
-    def maybe_raise_unproven_bundles(self) -> None:
+    def maybe_raise_unproven_bundle_error(self) -> None:
         """Raise the peer bundles that ``load_peers`` or ``add_peer`` did not
         keep since the last call, if there are any.
 
@@ -752,8 +752,11 @@ class PeerManager(BaseModel):
             UnprovenKeyBundleError: a peer published a bundle that is not proven
                 to be its own.
         """
-        if self._unproven_bundle_errors:
-            errors, self._unproven_bundle_errors = self._unproven_bundle_errors, {}
+        if self._unproven_bundle_errors_by_peer:
+            errors, self._unproven_bundle_errors_by_peer = (
+                self._unproven_bundle_errors_by_peer,
+                {},
+            )
             reasons = "; ".join(f"{email}: {error}" for email, error in errors.items())
             raise UnprovenKeyBundleError(
                 f"These peers published key bundles that are not proven to be "

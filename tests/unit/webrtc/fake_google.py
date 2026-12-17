@@ -34,8 +34,8 @@ class FakeGoogle:
         }
         return jwt.encode(payload, self._key, algorithm="RS256", headers={"kid": KID})
 
-    def signing_key(self, token: str) -> Any:
-        """The ``SigningKeyOf`` of this stand-in. Like Google's key lookup, it
+    def fetch_signing_key(self, token: str) -> Any:
+        """The ``FetchSigningKey`` of this stand-in. Like Google's key lookup, it
         reads the header of ``token`` first."""
         jwt.get_unverified_header(token)
         return self._key.public_key()

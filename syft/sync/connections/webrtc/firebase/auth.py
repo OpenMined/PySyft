@@ -16,12 +16,12 @@ from dataclasses import dataclass
 from http import HTTPStatus
 from pathlib import Path
 
-from syft.sync.connections.webrtc.firebase.key_attestation import (
-    KeyAttestation,
-    KeyAttestationError,
+from syft.sync.connections.webrtc.firebase.key_bundle_proof import (
+    KeyBundleProof,
+    KeyBundleProofError,
     bundle_nonce,
-    own_project_attestor,
-    pk_token_of,
+    create_own_project_verifier,
+    gq_sign_id_token,
 )
 from syft.sync.connections.webrtc.firebase.project import FirebaseProject
 from syft.sync.connections.webrtc.firebase.rest import FirebaseRequestError, post_json
@@ -30,7 +30,7 @@ from syft.sync.sync.constants import CACHE_DIR
 
 # One session file for each project, under the syftbox folder.
 SESSIONS_PATH = Path(CACHE_DIR) / "webrtc" / "firebase_sessions"
-# Only the user can read a session file or an attestation file.
+# Only the user can read a session file or a key bundle proof file.
 PRIVATE_FILE_MODE = 0o600
 # A new ID token comes when the old one has less time than this left.
 ID_TOKEN_MARGIN_SECONDS = 300
@@ -44,7 +44,7 @@ NONCE_RND_BYTES = 16
 
 
 @dataclass(frozen=True)
-class GoogleConsent:
+class GoogleConsentPage:
     """A Google consent page, and the Firebase sign-in that waits for its
     answer."""
 
@@ -62,7 +62,7 @@ class ConsentAnswer:
 
 
 # The nonce for the consent -> the answer to the consent
-ConsentOf = Callable[[str], ConsentAnswer]
+AskGoogleConsent = Callable[[str], ConsentAnswer]
 
 
 def firebase_session_path(syftbox_folder: Path, project_id: str) -> Path:
@@ -70,14 +70,14 @@ def firebase_session_path(syftbox_folder: Path, project_id: str) -> Path:
     return syftbox_folder / SESSIONS_PATH / f"{project_id}.json"
 
 
-def key_attestation_path(syftbox_folder: Path, project_id: str) -> Path:
-    """Return the path of the attestation of the key bundle in ``project_id``."""
-    return syftbox_folder / SESSIONS_PATH / f"{project_id}.attestation.json"
+def key_bundle_proof_path(syftbox_folder: Path, project_id: str) -> Path:
+    """Return the path of the proof of the key bundle in ``project_id``."""
+    return syftbox_folder / SESSIONS_PATH / f"{project_id}.key_bundle_proof.json"
 
 
-def create_google_consent(
+def create_google_consent_page(
     project: FirebaseProject, email: str, nonce: str
-) -> GoogleConsent:
+) -> GoogleConsentPage:
     """Return the Google consent page of a sign-in to ``project``, with
     ``nonce`` in the ID token that Google signs."""
     reply = post_json(
@@ -91,36 +91,36 @@ def create_google_consent(
             "customParameter": {"nonce": nonce, "login_hint": email},
         },
     )
-    return GoogleConsent(reply["authUri"], reply["sessionId"])
+    return GoogleConsentPage(reply["authUri"], reply["sessionId"])
 
 
-def sign_in_with_google(
+def sign_in_and_save_key_bundle_proof(
     project: FirebaseProject,
-    store: PeerStore,
+    peer_store: PeerStore,
     syftbox_folder: Path,
-    consent_of: ConsentOf,
+    ask_google_consent: AskGoogleConsent,
 ) -> None:
-    """Sign in to ``project`` with the Google account of ``store.email``, and
-    save the session and the attestation of the key bundle of ``store``.
+    """Sign in to ``project`` with the Google account of ``peer_store.email``, and
+    save the session and the proof of the key bundle of ``peer_store``.
 
     Raises:
         ValueError: The user signed in with the Google account of another
             email.
-        KeyAttestationError: The pk_token does not prove the bundle.
+        KeyBundleProofError: The pk_token does not prove the bundle.
         ConnectionError: Firebase refuses the sign-in.
     """
-    bundle = store.get_public_bundle()
+    bundle = peer_store.get_public_bundle()
     nonce_rnd = secrets.token_hex(NONCE_RND_BYTES)
-    answer = consent_of(bundle_nonce(bundle, nonce_rnd))
+    answer = ask_google_consent(bundle_nonce(bundle, nonce_rnd))
     session_path = firebase_session_path(syftbox_folder, project.project_id)
-    id_token = finish_google_sign_in(project, store.email, session_path, answer)
-    attestation = KeyAttestation.signed(
-        bundle, pk_token_of(id_token), nonce_rnd, store.sign_with_identity_key
+    id_token = finish_google_sign_in(project, peer_store.email, session_path, answer)
+    proof = KeyBundleProof.signed(
+        bundle, gq_sign_id_token(id_token), nonce_rnd, peer_store.sign_with_identity_key
     )
     # A record that fails here would fail at each peer.
-    own_project_attestor(attestation).attest(store.email, attestation.record())
-    save_key_attestation(
-        key_attestation_path(syftbox_folder, project.project_id), attestation
+    create_own_project_verifier(proof).verify(peer_store.email, proof.to_record())
+    save_key_bundle_proof(
+        key_bundle_proof_path(syftbox_folder, project.project_id), proof
     )
 
 
@@ -153,13 +153,13 @@ def finish_google_sign_in(
     return reply["oauthIdToken"]
 
 
-def has_working_sign_in(
-    project: FirebaseProject, store: PeerStore, syftbox_folder: Path
+def has_valid_session_and_key_bundle_proof(
+    project: FirebaseProject, peer_store: PeerStore, syftbox_folder: Path
 ) -> bool:
-    """Return whether this machine has a session that Firebase accepts, and an
-    attestation that still proves the key bundle of ``store``.
+    """Return whether this machine has a session that Firebase accepts, and a
+    key bundle proof that still proves the key bundle of ``peer_store``.
 
-    An attestation stops proving the bundle when the keys change, or when
+    A key bundle proof stops proving the bundle when the keys change, or when
     Google no longer lists the key that signed its pk_token.
 
     Raises:
@@ -167,44 +167,44 @@ def has_working_sign_in(
             session, or Google's keys cannot be fetched.
     """
     session_path = firebase_session_path(syftbox_folder, project.project_id)
-    attestation_path = key_attestation_path(syftbox_folder, project.project_id)
-    has_files = session_path.exists() and attestation_path.exists()
+    proof_path = key_bundle_proof_path(syftbox_folder, project.project_id)
+    has_files = session_path.exists() and proof_path.exists()
     if not has_files or session_is_refused(project, session_path):
         return False
-    return attestation_proves_keys(load_key_attestation(attestation_path), store)
+    return proof_proves_keys(load_key_bundle_proof(proof_path), peer_store)
 
 
-def attestation_proves_keys(attestation: KeyAttestation, store: PeerStore) -> bool:
-    """Return whether ``attestation`` proves the key bundle of ``store``.
+def proof_proves_keys(proof: KeyBundleProof, peer_store: PeerStore) -> bool:
+    """Return whether ``proof`` proves the key bundle of ``peer_store``.
 
     Raises:
         ConnectionError: Google's keys cannot be fetched.
     """
-    if attestation.bundle != store.get_public_bundle():
+    if proof.bundle != peer_store.get_public_bundle():
         return False
     try:
-        own_project_attestor(attestation).attest(store.email, attestation.record())
-    except KeyAttestationError:
+        create_own_project_verifier(proof).verify(peer_store.email, proof.to_record())
+    except KeyBundleProofError:
         return False
     return True
 
 
-def save_key_attestation(path: Path, attestation: KeyAttestation) -> None:
-    """Write ``attestation`` to ``path``, readable only by the user."""
-    write_private_json(path, attestation.record())
+def save_key_bundle_proof(path: Path, proof: KeyBundleProof) -> None:
+    """Write ``proof`` to ``path``, readable only by the user."""
+    write_private_json(path, proof.to_record())
 
 
-def load_key_attestation(path: Path) -> KeyAttestation:
-    """Return the attestation that ``save_key_attestation`` saved.
+def load_key_bundle_proof(path: Path) -> KeyBundleProof:
+    """Return the proof that ``save_key_bundle_proof`` saved.
 
     Raises:
-        FileNotFoundError: No attestation is saved in ``path``.
+        FileNotFoundError: No proof is saved in ``path``.
     """
     if not path.exists():
         raise FileNotFoundError(
-            f"No key attestation in {path}. Log in with webrtc to sign in."
+            f"No key bundle proof in {path}. Log in with webrtc to sign in."
         )
-    return KeyAttestation.from_record(json.loads(path.read_text()))
+    return KeyBundleProof.from_record(json.loads(path.read_text()))
 
 
 def save_refresh_token(session_path: Path, refresh_token: str) -> None:

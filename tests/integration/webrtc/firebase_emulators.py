@@ -1,7 +1,7 @@
 """The Firebase emulators for the tests of WebRTC mode, and users signed in to
 them. The emulators need npx and Java 21 or later.
 
-The Auth emulator takes any Google ID token, so ``GOOGLE``, a stand-in for
+The Auth emulator takes any Google ID token, so ``FAKE_GOOGLE``, a stand-in for
 Google, signs the ID token of each sign-in.
 """
 
@@ -21,7 +21,7 @@ from syft.sync.connections.webrtc.firebase.auth import (
     FirebaseSession,
     firebase_session_path,
     load_refresh_token,
-    sign_in_with_google,
+    sign_in_and_save_key_bundle_proof,
 )
 from syft.sync.connections.webrtc.firebase.database import (
     RealtimeDatabase,
@@ -58,7 +58,7 @@ EMULATOR_CONFIG = WebRTCConfig(
     firebase_emulator_host=EMULATOR_HOST,
 )
 EMULATOR_PROJECT = FirebaseProject.from_config(EMULATOR_CONFIG)
-GOOGLE = FakeGoogle()
+FAKE_GOOGLE = FakeGoogle()
 
 
 @contextmanager
@@ -139,8 +139,8 @@ def clear_emulators() -> None:
 
 def google_consent(email: str, nonce: str) -> ConsentAnswer:
     """The answer to a Google consent of ``email`` on the emulators: the
-    redirect address holds an ID token of ``GOOGLE``."""
-    id_token = GOOGLE.id_token(email, nonce)
+    redirect address holds an ID token of ``FAKE_GOOGLE``."""
+    id_token = FAKE_GOOGLE.id_token(email, nonce)
     return ConsentAnswer(
         f"http://localhost#id_token={id_token}&providerId=google.com", ""
     )
@@ -148,11 +148,13 @@ def google_consent(email: str, nonce: str) -> ConsentAnswer:
 
 def sign_in(email: str, syftbox_folder: Path) -> FirebaseSession:
     """Sign ``email`` in to the emulators with the keys in ``syftbox_folder``,
-    and save its session and key attestation there."""
-    store = PeerStore.create(email, datasite_crypto_keys_path(syftbox_folder, email))
-    sign_in_with_google(
+    and save its session and key bundle proof there."""
+    peer_store = PeerStore.create(
+        email, datasite_crypto_keys_path(syftbox_folder, email)
+    )
+    sign_in_and_save_key_bundle_proof(
         EMULATOR_PROJECT,
-        store,
+        peer_store,
         syftbox_folder,
         lambda nonce: google_consent(email, nonce),
     )
