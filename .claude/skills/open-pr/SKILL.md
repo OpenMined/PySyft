@@ -20,8 +20,16 @@ allowed-tools: Bash(git:*), Bash(gh:*), Bash(pre-commit:*)
    - **Summary:** one bullet per use case the PR changes: when we do X, we previously did Y, now we
      do Z. Give each change a user sees its own bullet, and say what changes for the user.
    - **Guidelines:** keep one colour per line: 🟢 follows, 🟠 partly follows, 🔴 breaks. For 🟠
-     and 🔴, say why in one line and name the most important problem. Rate honestly; a reviewer
-     checks the ratings.
+     and 🔴, say why in one line and name the most important problem, except for Naming (below).
+     Rate honestly; a reviewer checks the ratings.
+   - **Naming:** go through the diff and list every name it adds or changes: files, classes,
+     functions, methods, parameters, attributes, constants, type aliases, variables, test helpers
+     and test names. Check each one against the naming rules in `guidelines.md`, and against the
+     names the code already uses: one thing gets one name, in the code, file names and docs. Under
+     the Naming line, put one bullet per wrong name, as `old_name` → `new_name`, with no
+     explanation. Names that share one problem, such as two names for one thing, share a bullet.
+     Rate 🔴 when one thing has two names or a function name hides what the function does, 🟠 for
+     other wrong names, and 🟢 when no name is wrong.
    - **Security:** how the PR changes the security properties, or "No change."
    - **Testing** and **Asana task:** fill them in. If you do not know the Asana task URL, ask.
 
