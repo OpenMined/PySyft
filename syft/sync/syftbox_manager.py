@@ -28,11 +28,7 @@ from syft.sync.connections.drive.drive_watcher_store import (
 from syft.sync.connections.drive.grdrive_config import GdriveConnectionConfig
 from syft.sync.connections.noop_watcher_store import NOOPWatcherStoreConnection
 from syft.sync.connections.protocols import Connections
-from syft.sync.connections.webrtc.firebase.auth import (
-    FirebaseSession,
-    firebase_session_path,
-    load_refresh_token,
-)
+from syft.sync.connections.webrtc.firebase.auth import FirebaseSession
 from syft.sync.connections.webrtc.firebase.database import FirebaseDatabaseClient
 from syft.sync.connections.webrtc.firebase.database_peering import (
     FirebaseDatabasePeeringConfig,
@@ -42,7 +38,6 @@ from syft.sync.connections.webrtc.firebase.database_signaling import (
     FirebaseSignaling,
 )
 from syft.sync.connections.webrtc.firebase.project import FirebaseProject
-from syft.sync.connections.webrtc.firebase.turn import TurnCredentialsClient
 from syft.sync.connections.webrtc.local_owner_store import (
     OWNER_STORE_PATH,
     LocalOwnerStoreConnection,
@@ -765,27 +760,15 @@ class SyftboxManager(BaseModelCallbackMixin):
         """The p2p and the peering connections of a client through the
         Firebase project of ``webrtc_config``, over the session that the login
         saved."""
-        # Imported here: aiortc is in the optional webrtc extra.
-        from syft.sync.connections.webrtc.real.aiortc_peer_connections import (
-            AiortcPeerConnections,
-        )
-
         project = FirebaseProject.from_config(webrtc_config)
-        session_path = firebase_session_path(config.syftbox_folder, project.project_id)
-        session = FirebaseSession(
-            project, session_path, load_refresh_token(session_path)
-        )
+        session = FirebaseSession.from_saved(project, config.syftbox_folder)
         database = FirebaseDatabaseClient(project, session)
-        stun_servers = [{"urls": url} for url in project.stun_urls]
-        has_turn_function = project.turn_function_url is not None
-        turn_client = (
-            TurnCredentialsClient(project.turn_function_url, session)
-            if has_turn_function and webrtc_config.turn_relay
-            else None
+        signaling = FirebaseSignaling.from_project(
+            project, session, database, webrtc_config.turn_relay
         )
-        signaling = FirebaseSignaling(database, stun_servers, turn_client)
-        p2p_con = WebRTCP2PConnection(config.email, config.syftbox_folder)
-        p2p_con.open(AiortcPeerConnections(signaling))
+        p2p_con = WebRTCP2PConnection.over_aiortc(
+            config.email, config.syftbox_folder, signaling
+        )
         peering_config = FirebaseDatabasePeeringConfig(
             config.email, config.syftbox_folder
         )

@@ -20,6 +20,7 @@ from syft.sync.connections.webrtc.message_queue import (
     QueuedMessage,
 )
 from syft.sync.connections.webrtc.peer_connections import PeerConnections
+from syft.sync.connections.webrtc.signaling.signaling import Signaling
 from syft.sync.sync.constants import CACHE_DIR
 
 WEBRTC_QUEUES_DIR = "webrtc"
@@ -62,6 +63,21 @@ class WebRTCP2PConnection(P2PConnection):
         self._lock = threading.RLock()
         self._receipt_arrived = threading.Condition(self._lock)
         self._peer_connections: PeerConnections | None = None
+
+    @classmethod
+    def over_aiortc(
+        cls, email: str, syftbox_folder: Path, signaling: Signaling
+    ) -> "WebRTCP2PConnection":
+        """Return a connection that reaches peers over aiortc, through
+        ``signaling``. It needs the ``webrtc`` extra."""
+        # Imported here: aiortc is in the optional webrtc extra.
+        from syft.sync.connections.webrtc.real.aiortc_peer_connections import (
+            AiortcPeerConnections,
+        )
+
+        p2p_con = cls(email, syftbox_folder)
+        p2p_con.open(AiortcPeerConnections(signaling))
+        return p2p_con
 
     def open(self, peer_connections: PeerConnections) -> None:
         """Reach peers through ``peer_connections`` from now on: aiortc, or

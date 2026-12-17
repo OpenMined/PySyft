@@ -92,7 +92,8 @@ def load_refresh_token(session_path: Path) -> str:
     """
     if not session_path.exists():
         raise FileNotFoundError(
-            f"No Firebase session in {session_path}. Log in with webrtc to sign in."
+            f"No Firebase session in {session_path}. Log in with webrtc_only=True "
+            "or webrtc_with_drive=True to sign in."
         )
     return json.loads(session_path.read_text())[REFRESH_TOKEN_KEY]
 
@@ -131,6 +132,19 @@ class FirebaseSession:
         # In time.time() seconds: the wall clock runs on while the machine
         # sleeps, and the token expires on it too.
         self._id_token_expiry = 0.0
+
+    @classmethod
+    def from_saved(
+        cls, project: FirebaseProject, syftbox_folder: Path
+    ) -> "FirebaseSession":
+        """Return the session that the login saved on this machine for
+        ``project``.
+
+        Raises:
+            FileNotFoundError: No login saved a session for ``project`` here.
+        """
+        session_path = firebase_session_path(syftbox_folder, project.project_id)
+        return cls(project, session_path, load_refresh_token(session_path))
 
     def id_token(self) -> str:
         """Return an ID token that works for at least

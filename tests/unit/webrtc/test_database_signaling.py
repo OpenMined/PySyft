@@ -10,7 +10,14 @@ from syft.sync.connections.webrtc.signaling.signaling import (
     IceServerSet,
     SignalHandlers,
 )
+from syft.sync.connections.webrtc.firebase.auth import FirebaseSession
+from syft.sync.connections.webrtc.firebase.project import (
+    PUBLIC_STUN_URL,
+    FirebaseProject,
+)
+from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
 from syft.sync.connections.webrtc.firebase.database import (
+    FirebaseDatabaseClient,
     FirebaseStreamEvent,
     email_key,
     email_of_key,
@@ -141,3 +148,28 @@ def test_relay_ice_servers_add_turn_credentials():
 
     expected_servers = [*STUN_SERVERS, *TURN_SERVERS.servers]
     assert ice_servers == IceServerSet(expected_servers, TURN_SERVERS.lifetime_seconds)
+
+
+def signaling_of_real_project(tmp_path, turn_relay: bool) -> FirebaseSignaling:
+    """The signaling of a real project, built with no network call."""
+    config = WebRTCConfig(firebase_project_id="syft-test", firebase_api_key="k")
+    project = FirebaseProject.from_config(config)
+    session = FirebaseSession(project, tmp_path / "session.json", "refresh-token")
+    database = FirebaseDatabaseClient(project, session)
+    return FirebaseSignaling.from_project(project, session, database, turn_relay)
+
+
+def test_signaling_without_turn_relay_has_no_relay(tmp_path):
+    assert signaling_of_real_project(tmp_path, turn_relay=False).has_relay() is False
+
+
+def test_signaling_with_turn_relay_has_relay(tmp_path):
+    assert signaling_of_real_project(tmp_path, turn_relay=True).has_relay() is True
+
+
+def test_signaling_of_real_project_uses_public_stun(tmp_path):
+    signaling = signaling_of_real_project(tmp_path, turn_relay=False)
+
+    ice_servers = asyncio.run(signaling.ice_servers("ds@example.com", relay=False))
+
+    assert ice_servers == IceServerSet([{"urls": PUBLIC_STUN_URL}], None)

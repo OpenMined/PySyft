@@ -22,6 +22,8 @@ from syft.sync.connections.webrtc.firebase.database import (
     email_key,
     email_of_key,
 )
+from syft.sync.connections.webrtc.firebase.auth import FirebaseSession
+from syft.sync.connections.webrtc.firebase.project import FirebaseProject
 from syft.sync.connections.webrtc.firebase.turn import TurnCredentialsClient
 from syft.sync.connections.webrtc.signaling.signaling import (
     IceServers,
@@ -169,6 +171,26 @@ class FirebaseSignaling(Signaling):
             ANSWER: self._handle_answer,
             REFUSE: self._handle_refuse,
         }
+
+    @classmethod
+    def from_project(
+        cls,
+        project: FirebaseProject,
+        session: FirebaseSession,
+        database: FirebaseDatabaseClient,
+        turn_relay: bool,
+    ) -> "FirebaseSignaling":
+        """Return the signaling of a client through ``project``, with the STUN
+        servers of the project. It has a TURN relay only if ``turn_relay`` is
+        True and the project has a TURN function."""
+        stun_servers = [{"urls": url} for url in project.stun_urls]
+        has_turn_function = project.turn_function_url is not None
+        turn_client = (
+            TurnCredentialsClient(project.turn_function_url, session)
+            if has_turn_function and turn_relay
+            else None
+        )
+        return cls(database, stun_servers, turn_client)
 
     async def listen_in_background(self, email: str, handlers: SignalHandlers) -> None:
         """Open the stream of the inbox of ``email``, in a new session.
