@@ -13,7 +13,7 @@ import os
 import shutil
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional, TypeVar
 from uuid import uuid4
 
 from pydantic import BaseModel
@@ -58,6 +58,13 @@ SUBMISSION_HASH_HEADER = "submission_hash"
 # The data owner's record of a job, in review/.
 OWNER_RECORD_FILENAME = "owner_record.json"
 
+# The data owner's record of which worker runs a job, in review/ with no grant.
+ASSIGNMENT_FILENAME = "assignment.json"
+
+# The worker_id and assigned_by a job gets when the main process runs it
+# in-line, with no worker.
+INLINE_WORKER_ID = "inline"
+
 
 class InvalidSubmissionError(ValueError):
     """The submission holds a symlink, or not the expected entries."""
@@ -78,6 +85,22 @@ class OwnerJobRecord(BaseModel):
     # Set when the DO turned an api call (a request) into this job. The runner
     # runs the job with that api's policies. Only the DO writes it.
     api_name: Optional[str] = None
+
+
+class JobAssignment(BaseModel):
+    """Names the one worker that runs a job, so no job runs twice.
+
+    Whoever creates the file first owns the job. In this version only the data
+    owner writes it, either the main node or an in-line run. It stays in
+    review/ with no grant, so the submitter never sees it.
+    """
+
+    worker_id: str
+    assigned_by: Literal["worker", "main", "inline"]
+    assigned_at: datetime
+    share_outputs: bool = False
+    share_logs: bool = False
+    finished_at: Optional[datetime] = None
 
 
 def _is_skipped(relative: Path) -> bool:
@@ -192,19 +215,23 @@ def copy_submission(source: Path, target: Path) -> None:
             shutil.copy2(path, destination)
 
 
-def read_owner_record(path: Path) -> Optional[OwnerJobRecord]:
-    """The record at ``path``, or None when absent or unreadable."""
+M = TypeVar("M", bound=BaseModel)
+
+
+def read_model_file(path: Path, model: type[M]) -> Optional[M]:
+    """The model at ``path``, or None when the file is absent or unreadable."""
     try:
-        return OwnerJobRecord.model_validate_json(path.read_text())
+        return model.model_validate_json(path.read_text())
     except (OSError, ValueError):
         return None
 
 
-def claim_owner_record(path: Path, record: OwnerJobRecord) -> bool:
-    """Create the record only if there is none; True when this call created it.
+def claim_model_file(path: Path, obj: BaseModel) -> bool:
+    """Create the file only if there is none; True when this call created it.
 
-    Two data owner processes can receive the same job at once. Only the one
-    that creates the record finishes the receipt.
+    The create is atomic (O_EXCL), so of two processes going for the same path,
+    only the one that creates the file wins. This needs a folder where only one
+    process can create a given file, which holds on a local disk.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -212,18 +239,18 @@ def claim_owner_record(path: Path, record: OwnerJobRecord) -> bool:
     except FileExistsError:
         return False
     with os.fdopen(fd, "w") as f:
-        f.write(record.model_dump_json())
+        f.write(obj.model_dump_json())
         f.flush()
         os.fsync(f.fileno())
     return True
 
 
-def write_owner_record(path: Path, record: OwnerJobRecord) -> None:
-    """Replace the record in one step, so a reader never sees half of it."""
+def replace_model_file(path: Path, obj: BaseModel) -> None:
+    """Replace the file in one step, so a reader never sees half of it."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
     try:
-        temporary.write_text(record.model_dump_json())
+        temporary.write_text(obj.model_dump_json())
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)

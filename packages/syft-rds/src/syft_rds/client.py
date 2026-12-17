@@ -757,7 +757,7 @@ class SyftRDSClient(BaseModel):
         )
         result.raise_on_skip(operation="run job")
         result.maybe_warn()
-        job_runner.run_job(
+        job_runner.run_job_by_name(
             job.name,
             job.submitted_by,
             stream_output=stream_output,

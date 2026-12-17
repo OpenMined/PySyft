@@ -130,7 +130,7 @@ class EmailApproveHandler:
         )
         self.state.mark_notified(state_key, "processed")
 
-        self.job_runner.run_job(
+        self.job_runner.run_job_by_name(
             job.name, job.submitted_by, share_outputs_with_submitter=True
         )
         print(f"[EmailApproveHandler] Approved job: {job_name}")
