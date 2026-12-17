@@ -1,4 +1,4 @@
-"""A DO and a DS in the combined_webrtc_drive mode: messages over real WebRTC on
+"""A DO and a DS in the webrtc_with_drive mode: messages over real WebRTC on
 this machine, peering through the Realtime Database on the Firebase emulators,
 and the stores and the collections on a mock Google Drive."""
 
@@ -30,19 +30,22 @@ COLLECTION_FILES = {"data.yaml": b"name: my_collection"}
 pytestmark = pytest.mark.usefixtures("firebase_emulators")
 
 
-def combined_config(config: SyftboxManagerConfig) -> SyftboxManagerConfig:
+def webrtc_with_drive_config(config: SyftboxManagerConfig) -> SyftboxManagerConfig:
     drive_config = GdriveConnectionConfig(email=config.email)
-    router = ConnectionRouterConfig.combined_webrtc_drive(EMULATOR_CONFIG, drive_config)
+    router = ConnectionRouterConfig.webrtc_with_drive(EMULATOR_CONFIG, drive_config)
     return config.model_copy(update={"connection_router_config": router})
 
 
 @pytest.fixture
-def combined_pair():
+def webrtc_with_drive_pair():
     """(ds_manager, do_manager), peered."""
     do_config, ds_config = SyftboxManager._mock_pair_configs(
         use_in_memory_cache=False, collection_specs=COLLECTION_SPECS
     )
-    do_config, ds_config = combined_config(do_config), combined_config(ds_config)
+    do_config, ds_config = (
+        webrtc_with_drive_config(do_config),
+        webrtc_with_drive_config(ds_config),
+    )
     sign_in(do_config.email, do_config.syftbox_folder)
     sign_in(ds_config.email, ds_config.syftbox_folder)
     do_drive, ds_drive = mock_drive_service.pair_with_mock_service(
@@ -50,11 +53,11 @@ def combined_pair():
     )
     ds_manager, do_manager = SyftboxManager._test_pair(
         do_config,
-        SyftboxManager._combined_webrtc_drive_connections(
+        SyftboxManager._webrtc_with_drive_connections(
             do_config, EMULATOR_CONFIG, do_drive
         ),
         ds_config,
-        SyftboxManager._combined_webrtc_drive_connections(
+        SyftboxManager._webrtc_with_drive_connections(
             ds_config, EMULATOR_CONFIG, ds_drive
         ),
         add_peers=True,
@@ -63,8 +66,8 @@ def combined_pair():
     close(ds_manager, do_manager)
 
 
-def test_job_over_webrtc_and_collection_over_drive(combined_pair):
-    ds_manager, do_manager = combined_pair
+def test_job_over_webrtc_and_collection_over_drive(webrtc_with_drive_pair):
+    ds_manager, do_manager = webrtc_with_drive_pair
     grant_job_inbox_access(do_manager, ds_manager.email)
     job_path = path_for_job(do_manager.email, ds_manager.email)
 
@@ -92,8 +95,8 @@ def publish_collection(do_manager: SyftboxManager, ds_email: str) -> None:
     router.owner_share_collection(*collection, [ds_email])
 
 
-def test_combined_client_with_other_drive_account_raises(combined_pair):
-    ds_manager, _ = combined_pair
+def test_webrtc_with_drive_checks_drive_account(webrtc_with_drive_pair):
+    ds_manager, _ = webrtc_with_drive_pair
     connections = ds_manager._connection_router.connections
     drive_service = drive_cached_client_of(connections).client.drive_service
     drive_service._current_user = "someone-else@gmail.com"

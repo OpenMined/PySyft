@@ -413,7 +413,7 @@ def test_connect_tries_relay_when_direct_attempt_does_not_open(monkeypatch):
         ds.close()
 
 
-def test_direct_connect_without_relay_names_webrtc_turn_relay(monkeypatch):
+def test_direct_connect_without_relay_names_relay_flag(monkeypatch):
     monkeypatch.setattr(
         "syft.sync.connections.webrtc.real.aiortc_peer_connections."
         "DIRECT_CONNECT_TIMEOUT_SECONDS",
@@ -429,7 +429,9 @@ def test_direct_connect_without_relay_names_webrtc_turn_relay(monkeypatch):
         do.maybe_connect_to_peers([])
         ds.accept_peers([DO])
 
-        with pytest.raises(ConnectionError, match="log in with webrtc_turn_relay=True"):
+        with pytest.raises(
+            ConnectionError, match="log in with use_webrtc_turn_relay=True"
+        ):
             ds.connect(DO)
     finally:
         do.close()

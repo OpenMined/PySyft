@@ -1,5 +1,5 @@
-"""The transport mode of a login: the flags select one mode, and the combined
-mode puts WebRTC and Google Drive in one router config."""
+"""The transport mode of a login: the flags select one mode, and the
+webrtc_with_drive mode puts WebRTC and Google Drive in one router config."""
 
 import pytest
 
@@ -15,27 +15,27 @@ API_KEY = "test-api-key"
 
 
 def test_login_with_no_mode_uses_drive():
-    assert login._transport_mode(False, False, False) == login.TransportMode.PURE_DRIVE
+    assert login._transport_mode(False, False, False) == login.TransportMode.DRIVE_ONLY
 
 
 def test_login_with_two_modes_raises():
-    with pytest.raises(ValueError, match="got pure_webrtc, combined_webrtc_drive"):
+    with pytest.raises(ValueError, match="got webrtc_only, webrtc_with_drive"):
         login._transport_mode(
-            pure_drive=False, pure_webrtc=True, combined_webrtc_drive=True
+            drive_only=False, webrtc_only=True, webrtc_with_drive=True
         )
 
 
-def test_combined_login_target_uses_webrtc_and_drive(tmp_path, monkeypatch):
+def test_webrtc_with_drive_login_target_uses_both(tmp_path, monkeypatch):
     monkeypatch.setattr(login, "check_env", lambda: Environment.JUPYTER)
     monkeypatch.setattr(login.settings, "firebase_project_id", PROJECT_ID)
     monkeypatch.setattr(login.settings, "firebase_api_key", API_KEY)
     token_path = tmp_path / "token.json"
 
     target = login._resolve_login_target(
-        EMAIL, token_path, login.TransportMode.COMBINED_WEBRTC_DRIVE, False
+        EMAIL, token_path, login.TransportMode.WEBRTC_WITH_DRIVE, False
     )
 
     webrtc = WebRTCConfig(firebase_project_id=PROJECT_ID, firebase_api_key=API_KEY)
     drive = GdriveConnectionConfig(email=EMAIL, token_path=token_path)
-    expected = ConnectionRouterConfig.combined_webrtc_drive(webrtc, drive)
+    expected = ConnectionRouterConfig.webrtc_with_drive(webrtc, drive)
     assert target.connection_router_config == expected

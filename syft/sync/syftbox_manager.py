@@ -169,7 +169,7 @@ def check_collections_transport(
     if collections_over_webrtc and collection_specs:
         raise ValueError(
             "Datasets do not go over WebRTC yet: pass no collection_specs with "
-            f"pure_webrtc, got {collection_specs}"
+            f"webrtc_only, got {collection_specs}"
         )
 
 
@@ -678,10 +678,10 @@ class SyftboxManager(BaseModelCallbackMixin):
             cached_client = DriveCachedClient.from_config(p2p_login)
             return SyftboxManager._drive_connections(cached_client)
         if one_login and isinstance(p2p_login, WebRTCConfig):
-            return SyftboxManager._pure_webrtc_connections(config, p2p_login)
-        if SyftboxManager._is_combined_webrtc_drive(connection_router_config):
+            return SyftboxManager._webrtc_only_connections(config, p2p_login)
+        if SyftboxManager._is_webrtc_with_drive(connection_router_config):
             cached_client = DriveCachedClient.from_config(store_login)
-            return SyftboxManager._combined_webrtc_drive_connections(
+            return SyftboxManager._webrtc_with_drive_connections(
                 config, p2p_login, cached_client
             )
         raise NotImplementedError(
@@ -689,17 +689,18 @@ class SyftboxManager(BaseModelCallbackMixin):
         )
 
     @staticmethod
-    def _is_combined_webrtc_drive(
+    def _is_webrtc_with_drive(
         connection_router_config: ConnectionRouterConfig,
     ) -> bool:
-        """Return whether ``connection_router_config`` is the combined mode:
-        WebRTC and Firebase for p2p and peering, Google Drive for the rest."""
+        """Return whether ``connection_router_config`` is the
+        ``webrtc_with_drive`` mode: WebRTC and Firebase for p2p and peering,
+        Google Drive for the rest."""
         p2p_login = connection_router_config.p2p_con
         store_login = connection_router_config.owner_store_con
-        combined = ConnectionRouterConfig.combined_webrtc_drive(p2p_login, store_login)
-        has_combined_shape = connection_router_config == combined
+        mode_config = ConnectionRouterConfig.webrtc_with_drive(p2p_login, store_login)
+        has_mode_shape = connection_router_config == mode_config
         return (
-            has_combined_shape
+            has_mode_shape
             and isinstance(p2p_login, WebRTCConfig)
             and isinstance(store_login, GdriveConnectionConfig)
         )
@@ -717,10 +718,10 @@ class SyftboxManager(BaseModelCallbackMixin):
         )
 
     @staticmethod
-    def _pure_webrtc_connections(
+    def _webrtc_only_connections(
         config: SyftboxManagerConfig, webrtc_config: WebRTCConfig
     ) -> Connections:
-        """The connections of the ``pure_webrtc`` mode: WebRTC and Firebase
+        """The connections of the ``webrtc_only`` mode: WebRTC and Firebase
         for p2p and peering, and no Google Drive."""
         p2p_con, peering_con = SyftboxManager._firebase_connections(
             config, webrtc_config
@@ -737,12 +738,12 @@ class SyftboxManager(BaseModelCallbackMixin):
         )
 
     @staticmethod
-    def _combined_webrtc_drive_connections(
+    def _webrtc_with_drive_connections(
         config: SyftboxManagerConfig,
         webrtc_config: WebRTCConfig,
         cached_client: DriveCachedClient,
     ) -> Connections:
-        """The connections of the ``combined_webrtc_drive`` mode: WebRTC and
+        """The connections of the ``webrtc_with_drive`` mode: WebRTC and
         Firebase for p2p and peering, and the Google Drive of ``cached_client``
         for the stores and the collections."""
         p2p_con, peering_con = SyftboxManager._firebase_connections(

@@ -12,7 +12,7 @@ class ConnectionRouterConfig(BaseModel):
     """The login each connection of the router uses.
     ``SyftboxManager.from_config`` builds the ``Connections`` from it: every
     connection over one Google Drive login or one WebRTC config, or the mix
-    of ``combined_webrtc_drive``."""
+    of ``webrtc_with_drive``."""
 
     p2p_con: ConnectionConfig
     owner_store_con: ConnectionConfig
@@ -26,7 +26,7 @@ class ConnectionRouterConfig(BaseModel):
         return cls(**{name: connection_config for name in CONNECTION_FIELDS})
 
     @classmethod
-    def combined_webrtc_drive(
+    def webrtc_with_drive(
         cls, webrtc_config: ConnectionConfig, drive_config: ConnectionConfig
     ) -> Self:
         """Messages over WebRTC and peering through Firebase, with

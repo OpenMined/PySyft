@@ -7,7 +7,7 @@ from syft.sync.connections.protocols import CollectionsConnection
 
 NOT_BUILT = (
     "Datasets do not go over WebRTC yet. To share datasets, log in with "
-    "pure_drive=True or combined_webrtc_drive=True."
+    "drive_only=True or webrtc_with_drive=True."
 )
 
 

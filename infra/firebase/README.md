@@ -17,7 +17,7 @@ other, they use a Firebase project:
 
 A client connects to a peer directly, with Google's public STUN server. The
 TURN relay is off by default, so that no client uses it by accident. A login
-with `webrtc_turn_relay=True` turns it on: when no direct channel opens within 10
+with `use_webrtc_turn_relay=True` turns it on: when no direct channel opens within 10
 seconds, the client connects again through the relay. The log says which path
 each connection uses.
 
@@ -72,11 +72,11 @@ export SYFT_FIREBASE_API_KEY=<web-api-key>
 ```python
 import syft as sy
 
-client = sy.login_do(email, pure_webrtc=True)
+client = sy.login_do(email, webrtc_only=True)
 ```
 
-`pure_webrtc=True` sends messages over WebRTC and peers through this project,
-with no Google Drive. `combined_webrtc_drive=True` does the same, but keeps
+`webrtc_only=True` sends messages over WebRTC and peers through this project,
+with no Google Drive. `webrtc_with_drive=True` does the same, but keeps
 the stores and the datasets on Google Drive, so it also needs a Drive login.
 
 The first login on a machine sends a sign-in link to the email. Copy the
@@ -98,7 +98,7 @@ export SYFT_FIREBASE_EMULATOR_HOST=127.0.0.1
 ```
 
 ```python
-client = sy.login_do(email, pure_webrtc=True)
+client = sy.login_do(email, webrtc_only=True)
 ```
 
 The emulators run no Cloud Function, so clients get no ICE servers. Peers on

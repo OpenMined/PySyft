@@ -14,7 +14,7 @@ def test_drive_login_target_holds_token_path(tmp_path, monkeypatch):
     token_path = tmp_path / "token.json"
 
     target = login._resolve_login_target(
-        EMAIL, token_path, login.TransportMode.PURE_DRIVE, webrtc_turn_relay=False
+        EMAIL, token_path, login.TransportMode.DRIVE_ONLY, use_webrtc_turn_relay=False
     )
 
     drive_config = GdriveConnectionConfig(email=EMAIL, token_path=token_path)

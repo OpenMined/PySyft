@@ -41,23 +41,23 @@ ds_client = login_ds(email="scientist@example.com", token_path="path/to/token.js
 ### Transport modes
 
 `login_do` and `login_ds` take one transport mode. Pass True to at most one
-of these flags. With none, the client uses `pure_drive`.
+of these flags. With none, the client uses `drive_only`.
 
 | Flag | Messages | Peering | Stores and datasets | Logins |
 |---|---|---|---|---|
-| `pure_drive` | Google Drive | Google Drive | Google Drive | Google Drive |
-| `pure_webrtc` | WebRTC | Firebase | Local disk. Datasets do not work yet. | Firebase |
-| `combined_webrtc_drive` | WebRTC | Firebase | Google Drive | Google Drive and Firebase |
+| `drive_only` | Google Drive | Google Drive | Google Drive | Google Drive |
+| `webrtc_only` | WebRTC | Firebase | Local disk. Datasets do not work yet. | Firebase |
+| `webrtc_with_drive` | WebRTC | Firebase | Google Drive | Google Drive and Firebase |
 
 ```python
 # WebRTC only, with no Google Drive
-do_client = login_do(email="owner@example.com", pure_webrtc=True)
+do_client = login_do(email="owner@example.com", webrtc_only=True)
 
 # WebRTC for messages, Google Drive for the stores and the datasets
 do_client = login_do(
     email="owner@example.com",
     token_path="path/to/token.json",
-    combined_webrtc_drive=True,
+    webrtc_with_drive=True,
 )
 ```
 
@@ -67,7 +67,7 @@ machine sends a sign-in link to the email; paste the link into the notebook.
 `infra/firebase/README.md` explains how to set up a project.
 
 In the two WebRTC modes, peers connect directly, with a public STUN server.
-`webrtc_turn_relay=True` lets them connect through the TURN relay of the
+`use_webrtc_turn_relay=True` lets them connect through the TURN relay of the
 project when no direct path works. The relay is off by default, so that no
 client uses it by accident.
 

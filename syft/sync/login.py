@@ -124,33 +124,33 @@ def _resolve_login_params(
 class TransportMode(Enum):
     """How a client reaches its peers. The login sets it from its flags."""
 
-    PURE_DRIVE = "pure_drive"
-    PURE_WEBRTC = "pure_webrtc"
-    COMBINED_WEBRTC_DRIVE = "combined_webrtc_drive"
+    DRIVE_ONLY = "drive_only"
+    WEBRTC_ONLY = "webrtc_only"
+    WEBRTC_WITH_DRIVE = "webrtc_with_drive"
 
 
 def _transport_mode(
-    pure_drive: bool, pure_webrtc: bool, combined_webrtc_drive: bool
+    drive_only: bool, webrtc_only: bool, webrtc_with_drive: bool
 ) -> TransportMode:
     """Return the transport mode that the login flags select. With no flag
-    set, it is ``PURE_DRIVE``.
+    set, it is ``DRIVE_ONLY``.
 
     Raises:
         ValueError: More than one flag is True.
     """
     is_set_by_mode = {
-        TransportMode.PURE_DRIVE: pure_drive,
-        TransportMode.PURE_WEBRTC: pure_webrtc,
-        TransportMode.COMBINED_WEBRTC_DRIVE: combined_webrtc_drive,
+        TransportMode.DRIVE_ONLY: drive_only,
+        TransportMode.WEBRTC_ONLY: webrtc_only,
+        TransportMode.WEBRTC_WITH_DRIVE: webrtc_with_drive,
     }
     chosen_modes = [mode for mode, is_set in is_set_by_mode.items() if is_set]
     if len(chosen_modes) > 1:
         chosen_names = ", ".join(mode.value for mode in chosen_modes)
         raise ValueError(
             "Log in with one transport mode only: pass True to one of "
-            f"pure_drive, pure_webrtc and combined_webrtc_drive, got {chosen_names}"
+            f"drive_only, webrtc_only and webrtc_with_drive, got {chosen_names}"
         )
-    return chosen_modes[0] if chosen_modes else TransportMode.PURE_DRIVE
+    return chosen_modes[0] if chosen_modes else TransportMode.DRIVE_ONLY
 
 
 @dataclass(frozen=True)
@@ -164,40 +164,40 @@ def _resolve_login_target(
     email: str | None,
     token_path: str | Path | None,
     mode: TransportMode,
-    webrtc_turn_relay: bool,
+    use_webrtc_turn_relay: bool,
 ) -> LoginTarget:
     """Resolve what a login connects to.
 
     Raises:
-        ValueError: ``mode`` is ``PURE_WEBRTC``, and ``email`` is None or
+        ValueError: ``mode`` is ``WEBRTC_ONLY``, and ``email`` is None or
             ``token_path`` is set. Or ``mode`` uses WebRTC, and a Firebase
-            setting is missing. Or ``webrtc_turn_relay`` is True, and ``mode``
-            is ``PURE_DRIVE``.
+            setting is missing. Or ``use_webrtc_turn_relay`` is True, and ``mode``
+            is ``DRIVE_ONLY``.
     """
-    if mode == TransportMode.PURE_DRIVE and webrtc_turn_relay:
+    if mode == TransportMode.DRIVE_ONLY and use_webrtc_turn_relay:
         raise ValueError(
-            "webrtc_turn_relay=True needs pure_webrtc or combined_webrtc_drive: "
+            "use_webrtc_turn_relay=True needs webrtc_only or webrtc_with_drive: "
             "a Google Drive login uses no TURN relay."
         )
-    if mode == TransportMode.PURE_WEBRTC:
+    if mode == TransportMode.WEBRTC_ONLY:
         if email is None:
-            raise ValueError("A pure_webrtc login needs an email.")
+            raise ValueError("A webrtc_only login needs an email.")
         if token_path is not None:
             raise ValueError(
-                f"A pure_webrtc login takes no token_path, got {token_path!r}"
+                f"A webrtc_only login takes no token_path, got {token_path!r}"
             )
         webrtc_router = ConnectionRouterConfig.one_connection(
-            _webrtc_config_from_settings(webrtc_turn_relay)
+            _webrtc_config_from_settings(use_webrtc_turn_relay)
         )
         return LoginTarget(lowercase_email(email), webrtc_router)
     email, token_path = _resolve_login_params(email, token_path)
     drive_config = GdriveConnectionConfig(email=email, token_path=token_path)
-    if mode == TransportMode.PURE_DRIVE:
+    if mode == TransportMode.DRIVE_ONLY:
         return LoginTarget(email, ConnectionRouterConfig.one_connection(drive_config))
-    combined_router = ConnectionRouterConfig.combined_webrtc_drive(
-        _webrtc_config_from_settings(webrtc_turn_relay), drive_config
+    webrtc_with_drive_router = ConnectionRouterConfig.webrtc_with_drive(
+        _webrtc_config_from_settings(use_webrtc_turn_relay), drive_config
     )
-    return LoginTarget(email, combined_router)
+    return LoginTarget(email, webrtc_with_drive_router)
 
 
 def _maybe_check_drive_versions(target: LoginTarget) -> bool:
@@ -206,8 +206,8 @@ def _maybe_check_drive_versions(target: LoginTarget) -> bool:
 
     Returns:
         Whether a version mismatch kept the data, so the state needs a repair.
-        False when the peering goes through Firebase, as in ``pure_webrtc``
-        and ``combined_webrtc_drive``: those modes have no version check.
+        False when the peering goes through Firebase, as in ``webrtc_only``
+        and ``webrtc_with_drive``: those modes have no version check.
     """
     peering_login = target.connection_router_config.peering_con
     if not isinstance(peering_login, GdriveConnectionConfig):
@@ -285,10 +285,10 @@ def login(
     | None = None,  # None: value is determined by the role
     encryption: bool | None = None,  # True: required; None: the datasite's policy
     key_file: str | Path | None = None,  # crypto_keys.json of an earlier session
-    pure_drive: bool = False,
-    pure_webrtc: bool = False,
-    combined_webrtc_drive: bool = False,
-    webrtc_turn_relay: bool = False,
+    drive_only: bool = False,
+    webrtc_only: bool = False,
+    webrtc_with_drive: bool = False,
+    use_webrtc_turn_relay: bool = False,
 ):
     """Log in as a DS, and return the client: the same as ``login_ds()``."""
     return login_ds(
@@ -299,10 +299,10 @@ def login(
         skip_peer_on_patch_version_diff=skip_peer_on_patch_version_diff,
         encryption=encryption,
         key_file=key_file,
-        pure_drive=pure_drive,
-        pure_webrtc=pure_webrtc,
-        combined_webrtc_drive=combined_webrtc_drive,
-        webrtc_turn_relay=webrtc_turn_relay,
+        drive_only=drive_only,
+        webrtc_only=webrtc_only,
+        webrtc_with_drive=webrtc_with_drive,
+        use_webrtc_turn_relay=use_webrtc_turn_relay,
     )
 
 
@@ -315,10 +315,10 @@ def login_ds(
     | None = None,  # None: value is determined by the role
     encryption: bool | None = None,  # True: required; None: the datasite's policy
     key_file: str | Path | None = None,  # crypto_keys.json of an earlier session
-    pure_drive: bool = False,
-    pure_webrtc: bool = False,
-    combined_webrtc_drive: bool = False,
-    webrtc_turn_relay: bool = False,
+    drive_only: bool = False,
+    webrtc_only: bool = False,
+    webrtc_with_drive: bool = False,
+    use_webrtc_turn_relay: bool = False,
 ):
     """Log in as a DS, and return the client.
 
@@ -328,17 +328,17 @@ def login_ds(
     login on a machine sends a sign-in link to the email.
 
     Args:
-        pure_drive: Sync over Google Drive only.
-        pure_webrtc: Sync over WebRTC and Firebase, with no Google Drive.
+        drive_only: Sync over Google Drive only.
+        webrtc_only: Sync over WebRTC and Firebase, with no Google Drive.
             Datasets do not work in this mode yet.
-        combined_webrtc_drive: Send messages over WebRTC and Firebase, and
+        webrtc_with_drive: Send messages over WebRTC and Firebase, and
             keep the stores and the datasets on Google Drive.
-        webrtc_turn_relay: In the WebRTC modes, connect through the TURN
+        use_webrtc_turn_relay: In the WebRTC modes, connect through the TURN
             relay of the Firebase project when no direct path works. Off by
             default, so that no client uses the relay by accident.
     """
-    mode = _transport_mode(pure_drive, pure_webrtc, combined_webrtc_drive)
-    target = _resolve_login_target(email, token_path, mode, webrtc_turn_relay)
+    mode = _transport_mode(drive_only, webrtc_only, webrtc_with_drive)
+    target = _resolve_login_target(email, token_path, mode, use_webrtc_turn_relay)
     repair_pending = _maybe_check_drive_versions(target)
     config = _manager_config(
         target,
@@ -362,10 +362,10 @@ def login_do(
     | None = None,  # None: value is determined by the role
     encryption: bool | None = None,  # True: required; None: the datasite's policy
     key_file: str | Path | None = None,  # crypto_keys.json of an earlier session
-    pure_drive: bool = False,
-    pure_webrtc: bool = False,
-    combined_webrtc_drive: bool = False,
-    webrtc_turn_relay: bool = False,
+    drive_only: bool = False,
+    webrtc_only: bool = False,
+    webrtc_with_drive: bool = False,
+    use_webrtc_turn_relay: bool = False,
 ):
     """Log in as a DO, and return the client.
 
@@ -375,17 +375,17 @@ def login_do(
     login on a machine sends a sign-in link to the email.
 
     Args:
-        pure_drive: Sync over Google Drive only.
-        pure_webrtc: Sync over WebRTC and Firebase, with no Google Drive.
+        drive_only: Sync over Google Drive only.
+        webrtc_only: Sync over WebRTC and Firebase, with no Google Drive.
             Datasets do not work in this mode yet.
-        combined_webrtc_drive: Send messages over WebRTC and Firebase, and
+        webrtc_with_drive: Send messages over WebRTC and Firebase, and
             keep the stores and the datasets on Google Drive.
-        webrtc_turn_relay: In the WebRTC modes, connect through the TURN
+        use_webrtc_turn_relay: In the WebRTC modes, connect through the TURN
             relay of the Firebase project when no direct path works. Off by
             default, so that no client uses the relay by accident.
     """
-    mode = _transport_mode(pure_drive, pure_webrtc, combined_webrtc_drive)
-    target = _resolve_login_target(email, token_path, mode, webrtc_turn_relay)
+    mode = _transport_mode(drive_only, webrtc_only, webrtc_with_drive)
+    target = _resolve_login_target(email, token_path, mode, use_webrtc_turn_relay)
     repair_pending = _maybe_check_drive_versions(target)
     config = _manager_config(
         target,

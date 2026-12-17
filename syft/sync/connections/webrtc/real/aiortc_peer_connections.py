@@ -312,7 +312,7 @@ class AiortcPeerConnections(PeerConnections):
                     f"No direct channel to {peer} opened in "
                     f"{DIRECT_CONNECT_TIMEOUT_SECONDS} s, and the TURN relay is "
                     "off. To connect through the relay, log in with "
-                    "webrtc_turn_relay=True."
+                    "use_webrtc_turn_relay=True."
                 ) from err
             logger.info(
                 "No direct channel to %s opened in %s s; trying the TURN relay",

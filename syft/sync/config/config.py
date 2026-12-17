@@ -7,7 +7,7 @@ class SyftboxSettings(BaseSettings):
 
     dev_mode: bool = Field(default=False)
     token_path: str | None = Field(default=None)
-    # The Firebase project for a login with pure_webrtc or combined_webrtc_drive.
+    # The Firebase project for a login with webrtc_only or webrtc_with_drive.
     # The project owner gives both values to its users.
     firebase_project_id: str | None = Field(default=None)
     firebase_api_key: str | None = Field(default=None)

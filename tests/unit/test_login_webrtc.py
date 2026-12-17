@@ -1,4 +1,4 @@
-"""Login with pure_webrtc: the Firebase project comes from the settings, and no
+"""Login with webrtc_only: the Firebase project comes from the settings, and no
 Google login or Drive check runs."""
 
 from pathlib import Path
@@ -14,7 +14,7 @@ from syft.sync.syftbox_manager import SyftboxManagerConfig
 EMAIL = "do@example.com"
 PROJECT_ID = "syft-test"
 API_KEY = "test-api-key"
-PURE_WEBRTC = login.TransportMode.PURE_WEBRTC
+WEBRTC_ONLY = login.TransportMode.WEBRTC_ONLY
 
 
 def test_webrtc_login_reads_firebase_settings(monkeypatch):
@@ -22,7 +22,7 @@ def test_webrtc_login_reads_firebase_settings(monkeypatch):
     monkeypatch.setattr(login.settings, "firebase_api_key", API_KEY)
 
     target = login._resolve_login_target(
-        EMAIL, None, PURE_WEBRTC, webrtc_turn_relay=False
+        EMAIL, None, WEBRTC_ONLY, use_webrtc_turn_relay=False
     )
 
     webrtc = WebRTCConfig(firebase_project_id=PROJECT_ID, firebase_api_key=API_KEY)
@@ -36,7 +36,7 @@ def test_webrtc_login_reads_emulator_host_setting(monkeypatch):
     monkeypatch.setattr(login.settings, "firebase_emulator_host", "127.0.0.1")
 
     target = login._resolve_login_target(
-        EMAIL, None, PURE_WEBRTC, webrtc_turn_relay=False
+        EMAIL, None, WEBRTC_ONLY, use_webrtc_turn_relay=False
     )
 
     assert target.connection_router_config.p2p_con.firebase_emulator_host == (
@@ -57,21 +57,23 @@ def test_webrtc_login_runs_no_drive_version_check(monkeypatch):
     assert login._maybe_check_drive_versions(target) is False
 
 
-def test_webrtc_turn_relay_turns_relay_on(monkeypatch):
+def test_use_webrtc_turn_relay_turns_relay_on(monkeypatch):
     monkeypatch.setattr(login.settings, "firebase_project_id", PROJECT_ID)
     monkeypatch.setattr(login.settings, "firebase_api_key", API_KEY)
 
     target = login._resolve_login_target(
-        EMAIL, None, PURE_WEBRTC, webrtc_turn_relay=True
+        EMAIL, None, WEBRTC_ONLY, use_webrtc_turn_relay=True
     )
 
     assert target.connection_router_config.p2p_con.turn_relay is True
 
 
-def test_webrtc_turn_relay_with_pure_drive_raises():
-    with pytest.raises(ValueError, match="webrtc_turn_relay=True needs pure_webrtc"):
+def test_use_webrtc_turn_relay_with_drive_only_raises():
+    with pytest.raises(
+        ValueError, match="use_webrtc_turn_relay=True needs webrtc_only"
+    ):
         login._resolve_login_target(
-            EMAIL, None, login.TransportMode.PURE_DRIVE, webrtc_turn_relay=True
+            EMAIL, None, login.TransportMode.DRIVE_ONLY, use_webrtc_turn_relay=True
         )
 
 
@@ -80,7 +82,9 @@ def test_webrtc_login_without_firebase_project_raises(monkeypatch):
     monkeypatch.setattr(login.settings, "firebase_api_key", API_KEY)
 
     with pytest.raises(ValueError, match="SYFT_FIREBASE_PROJECT_ID"):
-        login._resolve_login_target(EMAIL, None, PURE_WEBRTC, webrtc_turn_relay=False)
+        login._resolve_login_target(
+            EMAIL, None, WEBRTC_ONLY, use_webrtc_turn_relay=False
+        )
 
 
 def test_webrtc_login_with_token_path_raises(monkeypatch):
@@ -89,7 +93,7 @@ def test_webrtc_login_with_token_path_raises(monkeypatch):
 
     with pytest.raises(ValueError, match="token_path"):
         login._resolve_login_target(
-            EMAIL, "token.json", PURE_WEBRTC, webrtc_turn_relay=False
+            EMAIL, "token.json", WEBRTC_ONLY, use_webrtc_turn_relay=False
         )
 
 
