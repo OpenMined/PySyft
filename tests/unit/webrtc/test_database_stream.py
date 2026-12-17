@@ -12,7 +12,7 @@ END_SECONDS = 5
 class UnreachableDatabase:
     """A database whose ID token cannot be refreshed."""
 
-    def url(self, path: str) -> str:
+    def authenticated_url(self, path: str) -> str:
         raise ConnectionUnavailableError("securetoken.googleapis.com cannot be reached")
 
 
@@ -22,7 +22,7 @@ class RevokingDatabase:
     def __init__(self):
         self.expired_tokens = 0
 
-    def url(self, path: str) -> str:
+    def authenticated_url(self, path: str) -> str:
         return "http://127.0.0.1:9/unused.json"
 
     def expire_id_token(self) -> None:

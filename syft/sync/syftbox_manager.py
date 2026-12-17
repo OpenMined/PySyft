@@ -26,8 +26,8 @@ from syft.sync.connections.drive.drive_watcher_store import (
     DriveWatcherStoreConnection,
 )
 from syft.sync.connections.drive.grdrive_config import GdriveConnectionConfig
-from syft.sync.connections.noop_owner_store import NOOPOwnerStoreConnection
-from syft.sync.connections.noop_watcher_store import NOOPWatcherStoreConnection
+from syft.sync.connections.noop_owner_store import NoopOwnerStoreConnection
+from syft.sync.connections.noop_watcher_store import NoopWatcherStoreConnection
 from syft.sync.connections.protocols import Connections
 from syft.sync.connections.webrtc.firebase.auth import FirebaseSession
 from syft.sync.connections.webrtc.firebase.database import FirebaseDatabaseClient
@@ -754,8 +754,8 @@ class SyftboxManager(BaseModelCallbackMixin):
         )
         return Connections(
             p2p_con=p2p_con,
-            owner_store_con=NOOPOwnerStoreConnection(),
-            watcher_store_con=NOOPWatcherStoreConnection(),
+            owner_store_con=NoopOwnerStoreConnection(),
+            watcher_store_con=NoopWatcherStoreConnection(),
             collections_con=WebRTCCollectionsConnection(),
             peering_con=peering_con,
             platform=WebRTCPlatform(),

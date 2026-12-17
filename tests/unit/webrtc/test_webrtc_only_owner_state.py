@@ -3,7 +3,7 @@
 import pytest
 
 from syft.sync.connections.config import ConnectionRouterConfig
-from syft.sync.connections.noop_owner_store import NOOPOwnerStoreConnection
+from syft.sync.connections.noop_owner_store import NoopOwnerStoreConnection
 from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
 from syft.sync.syftbox_manager import SyftboxManager, SyftboxManagerConfig
 
@@ -35,7 +35,7 @@ def test_do_without_owner_store_restarts_from_local_caches():
         do_config, ds_config
     )
     do_connections = do_connections.model_copy(
-        update={"owner_store_con": NOOPOwnerStoreConnection()}
+        update={"owner_store_con": NoopOwnerStoreConnection()}
     )
     ds_manager, do_manager = SyftboxManager._test_pair(
         do_config, do_connections, ds_config, ds_connections, add_peers=True

@@ -11,7 +11,7 @@ from typing import BinaryIO
 from syft.sync.connections.protocols import WatcherStoreConnection
 
 
-class NOOPWatcherStoreConnection(WatcherStoreConnection):
+class NoopWatcherStoreConnection(WatcherStoreConnection):
     """``WatcherStoreConnection`` that keeps nothing besides the local copy."""
 
     def put_checkpoint(self, peer: str, source: BinaryIO) -> None:

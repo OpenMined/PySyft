@@ -77,21 +77,21 @@ class FirebaseDatabaseClient:
 
     def get(self, path: str) -> Any:
         """Return the data at ``path``, or None if nothing is there."""
-        return request_json("GET", self.url(path))
+        return request_json("GET", self.authenticated_url(path))
 
     def put(self, path: str, value: Any) -> None:
-        request_json("PUT", self.url(path), value)
+        request_json("PUT", self.authenticated_url(path), value)
 
     def update(self, values: dict[str, Any]) -> None:
         """Write each path in ``values`` at once, or none of them."""
-        request_json("PATCH", self.url(""), values)
+        request_json("PATCH", self.authenticated_url(""), values)
 
     def post(self, path: str, value: Any) -> str:
         """Add ``value`` as a new child of ``path``, and return its key."""
-        return request_json("POST", self.url(path), value)["name"]
+        return request_json("POST", self.authenticated_url(path), value)["name"]
 
     def delete(self, path: str) -> None:
-        request_json("DELETE", self.url(path))
+        request_json("DELETE", self.authenticated_url(path))
 
     def expire_id_token(self) -> None:
         """Make the next call get a new ID token."""
@@ -109,7 +109,7 @@ class FirebaseDatabaseClient:
         stream.start()
         return stream
 
-    def url(self, path: str) -> str:
+    def authenticated_url(self, path: str) -> str:
         """Return the REST URL of ``path``, with a fresh ID token."""
         query = {"auth": self._session.id_token()}
         if self._project.database_namespace is not None:
@@ -197,7 +197,7 @@ class FirebaseDatabaseStream:
         FirebaseRequestError: The database refuses the stream.
         ConnectionError: The database redirects the stream too often.
         """
-        url = self._database.url(self._path)
+        url = self._database.authenticated_url(self._path)
         for _ in range(MAX_REDIRECTS):
             response = self._request_stream(url)
             if response.status not in REDIRECT_STATUSES:

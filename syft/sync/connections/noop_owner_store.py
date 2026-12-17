@@ -9,7 +9,7 @@ Drive.
 from syft.sync.connections.protocols import OwnerStoreConnection
 
 
-class NOOPOwnerStoreConnection(OwnerStoreConnection):
+class NoopOwnerStoreConnection(OwnerStoreConnection):
     """``OwnerStoreConnection`` that keeps nothing."""
 
     def append_event(self, name: str, data: bytes) -> str:
