@@ -53,3 +53,14 @@ def test_validate_peer_ready_accepts_live_peer_and_rejects_wrong_email():
     assert ds.validate_peer_ready(do1.email).email == do1.email
     with pytest.raises(PeerSetupError, match="not a peer"):
         ds.validate_peer_ready("wrong@test.com")
+
+
+def test_enclave_mode_does_not_handle_syftbox_resets():
+    # No client records SyftBox ids, so none removes an enclave that booted
+    # again with a new SyftBox.
+    clients = SyftEnclaveClient.quad_with_mock_drive_service_connection()
+
+    assert not any(c._rds.peer_manager.handles_syftbox_resets for c in clients)
+    peers = [p for c in clients for p in c._rds.peer_manager.approved_peers]
+    assert peers
+    assert all(p.recorded_syftbox_id is None for p in peers)

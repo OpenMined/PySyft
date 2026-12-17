@@ -13,7 +13,13 @@ from syft.sync.version.version_info import VersionInfo
 from syft_migration import MigrationError
 
 # Frozen on purpose. A change here means a change to the published version file.
-V0_FIELDS = {"canonical_name", "version", "version_info", "encryption_policy"}
+V0_FIELDS = {
+    "canonical_name",
+    "version",
+    "version_info",
+    "encryption_policy",
+    "syftbox_id",
+}
 
 
 def test_v0_fields_are_frozen():
@@ -21,6 +27,18 @@ def test_v0_fields_are_frozen():
         "PeerInfoV0 changed. Peers read this object, so a removed or renamed "
         "field stops them from parsing the version file of this client."
     )
+
+
+def test_file_without_syftbox_id_loads():
+    # syft 0.10.2 wrote the file without the id.
+    data = json.loads(
+        PeerInfo(
+            version_info=VersionInfo.current(),
+            encryption_policy=EncryptionPolicy.OPTIONAL,
+        ).to_json()
+    )
+    del data["syftbox_id"]
+    assert PeerInfo.from_json(json.dumps(data)).syftbox_id is None
 
 
 def test_bare_version_info_not_read_as_peer_info():

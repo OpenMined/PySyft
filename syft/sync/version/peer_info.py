@@ -5,6 +5,7 @@ PeerInfo model: what a client publishes to its peers in SYFT_version.json.
 from __future__ import annotations
 
 import json
+from typing import Optional
 
 from syft_migration import MigratableObject
 
@@ -29,6 +30,9 @@ class PeerInfoV0(MigratableObject, registry=client_registry):
     version_info: VersionInfo
     # Peers read it to select encryption for the pair.
     encryption_policy: EncryptionPolicy
+    # A random id a SyftBox keeps until it is deleted, so peers notice a new
+    # SyftBox. None in a file of an earlier release.
+    syftbox_id: Optional[str] = None
 
     def to_json(self) -> str:
         """Serialize to JSON string."""
