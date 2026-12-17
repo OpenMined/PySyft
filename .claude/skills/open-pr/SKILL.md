@@ -50,7 +50,9 @@ naming rules in `dev-guidelines/guidelines.md`, and give it these steps:
    name, and list a name once, however often it appears.
 2. Compare each function and method with its body. Read the body, write down in a few words what
    it does, such as "fetches the keys over the network" or "also checks the algorithm", and check
-   that the name says it.
+   that the name says it. A name that ends in `_of` or `_for`, such as `record_of()`, names the
+   result and not what the function does: check it the same way. This also holds for a parameter,
+   attribute or type alias that holds a function, such as `signing_key_of`.
 3. Check every name on the list against the naming rules, and against the names the code already
    uses: one thing gets one name, in the code, file names and docs. A name that copies a pattern
    the code already uses is still wrong when it breaks a rule.
