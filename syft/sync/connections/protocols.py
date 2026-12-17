@@ -87,6 +87,10 @@ class P2PConnection(RouterConnection, ABC):
         are any. Drive does no work in the background, so here it does
         nothing."""
 
+    def close(self) -> None:
+        """Close the channels to peers. Drive keeps no channel open, so here
+        it does nothing."""
+
     @abstractmethod
     def send(
         self, peer: str, msg_id: str, data: bytes, kind: MessageKind

@@ -1522,6 +1522,19 @@ class SyftboxManager(BaseModelCallbackMixin):
             except Exception:
                 pass
 
+    def close(self) -> None:
+        """Close the channels to peers of this client, and its listen on the
+        signaling, in the WebRTC modes. A Drive client keeps nothing open.
+
+        A later login of the same email in this process closes the earlier
+        client by itself.
+
+        Raises:
+            ConnectionError: The signaling fails to close. The channels close
+                all the same.
+        """
+        self._connection_router.close()
+
     def delete_syftbox(
         self, verbose: bool = True, broadcast_delete_events: bool = True
     ):

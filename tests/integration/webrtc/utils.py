@@ -17,7 +17,7 @@ def flush(*managers: SyftboxManager) -> None:
 
 def close(*managers: SyftboxManager) -> None:
     for manager in managers:
-        p2p_of(manager).close()
+        manager.close()
 
 
 def accept_and_connect_to_peers(

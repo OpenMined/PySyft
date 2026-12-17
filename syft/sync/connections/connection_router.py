@@ -292,6 +292,10 @@ class ConnectionRouter(BaseModel):
         last call, if there are any."""
         self.connections.p2p_con.maybe_raise_background_errors()
 
+    def close(self) -> None:
+        """Close the channels to peers of the p2p connection."""
+        self.connections.p2p_con.close()
+
     def add_peer(self, peer_email: str, verbose: bool = True) -> Peer:
         platform = self.connections.platform
 

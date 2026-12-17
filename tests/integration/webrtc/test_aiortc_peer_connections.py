@@ -541,3 +541,16 @@ def test_direct_connect_cancels_reconnect_of_relayed_connection(monkeypatch):
     finally:
         do.close()
         ds.close()
+
+
+def test_second_connection_of_email_closes_first(tmp_path, capsys):
+    signaling = LocalSignaling()
+    first = WebRTCP2PConnection.over_aiortc(DO, tmp_path / "first", signaling)
+    second = WebRTCP2PConnection.over_aiortc(DO, tmp_path / "second", signaling)
+    try:
+        with pytest.raises(ConnectionError, match="not open"):
+            first.accept_peers([DS])
+        assert f"Closed the earlier WebRTC client of {DO}" in capsys.readouterr().out
+    finally:
+        first.close()
+        second.close()

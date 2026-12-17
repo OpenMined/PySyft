@@ -193,6 +193,13 @@ Sync local state with Google Drive.
 client.sync()
 ```
 
+### `client.close()`
+
+Close the channels to peers and the listen on the Firebase project, in the
+WebRTC modes. A Drive client keeps nothing open. A second login of the same
+email in one process closes the earlier client by itself, as when a notebook
+runs a login cell again.
+
 ---
 
 ## Datasets

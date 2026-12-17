@@ -336,6 +336,11 @@ class SyftRDSClient(BaseModel):
     def load_peers(self, *args: Any, **kwargs: Any) -> Any:
         return self.sync_engine.load_peers(*args, **kwargs)
 
+    def close(self) -> None:
+        """Close the channels to peers of this client, in the WebRTC modes. See
+        ``SyftboxManager.close``."""
+        self.sync_engine.close()
+
     def validate_peer_ready(self, *args: Any, **kwargs: Any) -> Any:
         return self.sync_engine.validate_peer_ready(*args, **kwargs)
 
