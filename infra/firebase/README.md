@@ -19,9 +19,10 @@ other, they use a Firebase project:
 
 A client connects to a peer directly, with Google's public STUN server. The
 TURN relay is off by default, so that no client uses it by accident. A login
-with `use_webrtc_turn_relay=True` turns it on: when no direct channel opens within 10
-seconds, the client connects again through the relay. The log says which path
-each connection uses.
+with `use_webrtc_turn_relay=True` turns it on. Of two peers, the one whose email
+sorts first starts the connection, and only its flag counts, so both peers should
+pass it. When no direct channel opens within 10 seconds, that peer connects again
+through the relay, and its log says which path each connection uses.
 
 No server or VM of your own takes part.
 

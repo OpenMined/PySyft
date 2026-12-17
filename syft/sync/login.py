@@ -335,7 +335,9 @@ def login_ds(
             keep the stores and the datasets on Google Drive.
         use_webrtc_turn_relay: In the WebRTC modes, connect through the TURN
             relay of the Firebase project when no direct path works. Off by
-            default, so that no client uses the relay by accident.
+            default, so that no client uses the relay by accident. Of two
+            peers, the one whose email sorts first starts the connection, and
+            only its flag counts. So both peers should pass True.
     """
     mode = _transport_mode(drive_only, webrtc_only, webrtc_with_drive)
     target = _resolve_login_target(email, token_path, mode, use_webrtc_turn_relay)
@@ -382,7 +384,9 @@ def login_do(
             keep the stores and the datasets on Google Drive.
         use_webrtc_turn_relay: In the WebRTC modes, connect through the TURN
             relay of the Firebase project when no direct path works. Off by
-            default, so that no client uses the relay by accident.
+            default, so that no client uses the relay by accident. Of two
+            peers, the one whose email sorts first starts the connection, and
+            only its flag counts. So both peers should pass True.
     """
     mode = _transport_mode(drive_only, webrtc_only, webrtc_with_drive)
     target = _resolve_login_target(email, token_path, mode, use_webrtc_turn_relay)

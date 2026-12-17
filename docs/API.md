@@ -46,7 +46,7 @@ of these flags. With none, the client uses `drive_only`.
 | Flag | Messages | Peering | Stores and datasets | Logins |
 |---|---|---|---|---|
 | `drive_only` | Google Drive | Google Drive | Google Drive | Google Drive |
-| `webrtc_only` | WebRTC | Firebase | Local disk. Datasets do not work yet. | Firebase |
+| `webrtc_only` | WebRTC | Firebase | Local disk, with no owner state. Datasets do not work yet. | Firebase |
 | `webrtc_with_drive` | WebRTC | Firebase | Google Drive | Google Drive and Firebase |
 
 ```python
@@ -69,7 +69,8 @@ machine sends a sign-in link to the email; paste the link into the notebook.
 In the two WebRTC modes, peers connect directly, with a public STUN server.
 `use_webrtc_turn_relay=True` lets them connect through the TURN relay of the
 project when no direct path works. The relay is off by default, so that no
-client uses it by accident.
+client uses it by accident. Of two peers, the one whose email sorts first
+starts the connection, and only its flag counts. So both peers should pass it.
 
 ---
 
