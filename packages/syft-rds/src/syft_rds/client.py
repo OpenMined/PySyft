@@ -24,9 +24,11 @@ from syft_datasets.dataset_manager import (
 from syft.sync.utils.pre_submit_scan import run_pre_submit_check
 from syft.sync.version.peer_manager import CompatAction
 from syft_job.client import JobClient
+from syft_job.config import SyftJobConfig
 from syft_job.job import JobInfo
 from syft_job.job_runner import SyftJobRunner
 from syft_job.read_permissions import ReadPermissions, warn_if_submitter_not_named
+from syft_workers import JobDispatcher
 from syft_datasets.dataset_manager import SHARE_WITH_ANY, SyftDatasetManager
 from syft_datasets.dataset_ref import DatasetNotFoundError
 from syft_datasets.migrations.registry import DATASET_PROTOCOL_VERSION
@@ -122,6 +124,25 @@ def _peer_schema_lookup(
     return lambda email: peer_store.protocol_schema(email, protocol_name)
 
 
+def _build_do_job_runner(
+    job_config: SyftJobConfig, has_do_role: bool
+) -> SyftJobRunner | None:
+    """The DO's job runner, or None when the client has no DO role.
+
+    When ``job_config.execution_mode == "workers"``, the runner hands its
+    approved jobs to a syft-workers dispatcher instead of running them in its
+    own process; ``"inline"`` (the default) runs them in-process as before.
+    """
+    if not has_do_role:
+        return None
+    runner = SyftJobRunner.from_config(job_config)
+    if job_config.execution_mode == "workers":
+        runner.dispatcher = JobDispatcher.for_syftbox(
+            job_config.syftbox_folder, runner.manager
+        )
+    return runner
+
+
 def _print_call_result(job: Any) -> None:
     """Report how the job of a blocking api call ended, and why a policy stopped it."""
     print(f"Job '{job.name}' finished with status: {job.status}")
@@ -176,9 +197,7 @@ class SyftRDSClient(BaseModel):
             config.job,
             peer_schema=_peer_schema_lookup(sync_engine, "syft-job"),
         )
-        job_runner = (
-            SyftJobRunner.from_config(config.job) if config.sync.has_do_role else None
-        )
+        job_runner = _build_do_job_runner(config.job, config.sync.has_do_role)
         # The dataset manager looks up peer schemas as the job client does. It
         # selects a layout for each peer, and the transport carries one
         # collection for each layout.
@@ -215,9 +234,7 @@ class SyftRDSClient(BaseModel):
                     config.job,
                     peer_schema=_peer_schema_lookup(mgr, "syft-job"),
                 ),
-                job_runner=(
-                    SyftJobRunner.from_config(config.job) if mgr.has_do_role else None
-                ),
+                job_runner=_build_do_job_runner(config.job, mgr.has_do_role),
                 dataset_manager=SyftDatasetManager.from_config(
                     config.dataset,
                     peer_schema=_peer_schema_lookup(mgr, "syft-dataset"),

@@ -1,6 +1,7 @@
 import os
 import re
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -12,6 +13,27 @@ PROTOCOL_DIR_RE = re.compile(r"^v\d+$")
 
 # "true" lets a job keep the permission files that it writes into outputs/.
 ALLOW_OUTPUT_PERMISSION_FILES_ENV = "SYFT_JOB_ALLOW_OUTPUT_PERMISSION_FILES"
+
+# Where the main node runs approved jobs: "inline" in its own process, or
+# "workers" handed off to syft-workers worker processes.
+EXECUTION_MODE_ENV = "SYFT_JOB_EXECUTION_MODE"
+ExecutionMode = Literal["inline", "workers"]
+
+
+def execution_mode_from_env() -> ExecutionMode:
+    """Read EXECUTION_MODE_ENV. Unset means "inline".
+
+    Raises:
+        ValueError: If the value is not "inline" or "workers".
+    """
+    value = os.environ.get(EXECUTION_MODE_ENV)
+    if value is None:
+        return "inline"
+    if value.lower() not in ("inline", "workers"):
+        raise ValueError(
+            f"{EXECUTION_MODE_ENV} must be 'inline' or 'workers', got {value!r}"
+        )
+    return value.lower()  # type: ignore[return-value]
 
 
 def output_permission_files_allowed() -> bool:
@@ -51,6 +73,13 @@ class SyftJobConfig(BaseModel):
     allow_output_permission_files: bool = Field(
         default_factory=output_permission_files_allowed,
         description="Whether a job keeps the permission files it writes into outputs/",
+    )
+    execution_mode: ExecutionMode = Field(
+        default_factory=execution_mode_from_env,
+        description=(
+            "Where the main node runs approved jobs: 'inline' (default) in its "
+            "own process, or 'workers' handed off to syft-workers processes"
+        ),
     )
 
     @property

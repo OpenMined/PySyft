@@ -4642,6 +4642,7 @@ dependencies = [
     { name = "syft" },
     { name = "syft-dataset" },
     { name = "syft-job" },
+    { name = "syft-workers" },
 ]
 
 [package.metadata]
@@ -4649,6 +4650,7 @@ requires-dist = [
     { name = "syft", editable = "." },
     { name = "syft-dataset", editable = "packages/syft-datasets" },
     { name = "syft-job", editable = "packages/syft-job" },
+    { name = "syft-workers", editable = "packages/syft-workers" },
 ]
 
 [[package]]

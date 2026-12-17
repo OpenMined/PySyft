@@ -58,6 +58,18 @@ def _worker(do_config: SyftJobConfig, **kwargs) -> JobWorker:
     return JobWorker(config, do_config, **kwargs)
 
 
+def test_dispatcher_for_syftbox_builds_claim_dispatcher(tmp_path):
+    """for_syftbox builds a claim dispatcher that reuses the given storage."""
+    syftbox = tmp_path / "SyftBox"
+    syftbox.mkdir()
+    storage = JobStorage(
+        config=SyftJobConfig(syftbox_folder=syftbox, current_user_email=DO_EMAIL)
+    )
+    dispatcher = JobDispatcher.for_syftbox(syftbox, storage)
+    assert dispatcher.registry.storage is storage
+    assert dispatcher.registry.config.syftbox_folder == syftbox
+
+
 def _jobs(do_config: SyftJobConfig) -> list:
     return JobClient(config=do_config).jobs
 
