@@ -280,7 +280,7 @@ class ConnectionRouter(BaseModel):
     # =========================================================================
 
     def accept_peers(self, peer_emails: list[str]) -> None:
-        """Accept messages only from ``peer_emails``, the approved peers."""
+        """Accept new channels only from ``peer_emails``, the approved peers."""
         self.connections.p2p_con.accept_peers(peer_emails)
 
     def maybe_connect_to_peers(self, peer_emails: list[str]) -> None:

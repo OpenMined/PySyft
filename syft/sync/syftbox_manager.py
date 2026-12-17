@@ -747,8 +747,10 @@ class SyftboxManager(BaseModelCallbackMixin):
     ) -> Connections:
         """The connections of the ``webrtc_only`` mode: WebRTC and Firebase
         for p2p and peering, and no Google Drive."""
-        p2p_con, peering_con = SyftboxManager._firebase_connections(
-            config, webrtc_config
+        p2p_con, peering_con = (
+            SyftboxManager._webrtc_p2p_and_firebase_peering_connections(
+                config, webrtc_config
+            )
         )
         return Connections(
             p2p_con=p2p_con,
@@ -768,8 +770,10 @@ class SyftboxManager(BaseModelCallbackMixin):
         """The connections of the ``webrtc_with_drive`` mode: WebRTC and
         Firebase for p2p and peering, and the Google Drive of ``cached_client``
         for the stores and the collections."""
-        p2p_con, peering_con = SyftboxManager._firebase_connections(
-            config, webrtc_config
+        p2p_con, peering_con = (
+            SyftboxManager._webrtc_p2p_and_firebase_peering_connections(
+                config, webrtc_config
+            )
         )
         return Connections(
             p2p_con=p2p_con,
@@ -781,7 +785,7 @@ class SyftboxManager(BaseModelCallbackMixin):
         )
 
     @staticmethod
-    def _firebase_connections(
+    def _webrtc_p2p_and_firebase_peering_connections(
         config: SyftboxManagerConfig, webrtc_config: WebRTCConfig
     ) -> tuple[WebRTCP2PConnection, FirebaseDatabasePeeringConnection]:
         """The p2p and the peering connections of a client through the

@@ -47,7 +47,12 @@ def peer_list_path(owner: str) -> str:
 
 
 def peer_list_entry(stored: dict) -> dict:
-    """Return the peer list entry of ``stored``, with its key bundle as a dict."""
+    """Return the peer list entry of ``stored``, with its key bundle as a dict.
+
+    Returns:
+        ``{"state": str, "public_encryption_bundle": dict}``, with no bundle
+        key when ``stored`` has none.
+    """
     entry = {STATE_FIELD: stored[STATE_FIELD]}
     if BUNDLE_FIELD in stored:
         entry[BUNDLE_FIELD] = json.loads(stored[BUNDLE_FIELD])
@@ -118,19 +123,25 @@ class FirebaseDatabasePeeringConnection(PeeringConnection):
         """Do nothing: each lookup reads the database, so there is no cache."""
 
     def read_peer_registry(self, force_download: bool = False) -> dict:
-        """Return the peer list in peers/{me}, keyed by email in lower case.
+        """Return the peer list in peers/{me}.
 
-        Each call reads the database, so ``force_download`` changes nothing.
+        Maps each peer email in lower case to ``{"state": str,
+        "public_encryption_bundle": dict}``, and ``_meta`` to ``{"version":
+        int}``. Each call reads the database, so ``force_download`` changes
+        nothing.
         """
         stored = self._database.get(peer_list_path(self._config.email))
         if stored is None:
             return {}
-        return {
-            key if key == PEERS_META_KEY else email_of_key(key): (
-                value if key == PEERS_META_KEY else peer_list_entry(value)
-            )
+        # peer email -> {"state", "public_encryption_bundle"}
+        peer_list = {
+            email_of_key(key): peer_list_entry(value)
             for key, value in stored.items()
+            if key != PEERS_META_KEY
         }
+        if PEERS_META_KEY in stored:
+            peer_list[PEERS_META_KEY] = stored[PEERS_META_KEY]
+        return peer_list
 
     def update_peer_registry(
         self, peer: str, state: str, public_encryption_bundle: dict | None = None

@@ -35,7 +35,7 @@ class FirebaseProject:
     database_namespace: str | None
     # None on the emulators, because they run no Cloud Function.
     turn_function_url: str | None
-    # The STUN servers of the clients. None on the emulators, so that their
+    # The STUN servers of the clients. Empty on the emulators, so that their
     # tests need no internet access.
     stun_urls: tuple[str, ...]
 

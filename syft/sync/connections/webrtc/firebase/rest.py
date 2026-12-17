@@ -50,17 +50,6 @@ def request_json(method: str, url: str, body: Any = None) -> Any:
     return send_request(request)
 
 
-def get_json(url: str, id_token: str) -> Any:
-    """GET ``url`` as the user of ``id_token``, and return the JSON answer.
-
-    Raises:
-        FirebaseRequestError: The API answers with an error status.
-        ConnectionUnavailableError: The API cannot be reached.
-    """
-    headers = {"Authorization": f"Bearer {id_token}"}
-    return send_request(urllib.request.Request(url, headers=headers))
-
-
 def send_request(request: urllib.request.Request) -> Any:
     # The query can hold an ID token, so no message shows it.
     url = without_query(request.full_url)

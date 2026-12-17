@@ -113,7 +113,7 @@ class AiortcPeerConnections(PeerConnections):
         self._connect_tasks: dict[str, asyncio.Task] = {}
         # peer email -> the task that opens a new connection to it before the
         # TURN credentials expire
-        self._refresh_tasks: dict[str, asyncio.Task] = {}
+        self._reconnect_tasks: dict[str, asyncio.Task] = {}
         # peer email in lower case -> the session of its last hello
         self._peer_sessions: dict[str, str] = {}
         # The tasks that say hello, until they end.
@@ -344,20 +344,24 @@ class AiortcPeerConnections(PeerConnections):
         await rtc.setRemoteDescription(RTCSessionDescription(answer, "answer"))
         await opened.wait()
         if ice_servers.lifetime_seconds is not None:
-            self._schedule_refresh(peer, ice_servers.lifetime_seconds)
+            self._schedule_reconnect(peer, ice_servers.lifetime_seconds)
 
-    def _schedule_refresh(self, peer: str, lifetime_seconds: float) -> None:
+    def _schedule_reconnect(self, peer: str, lifetime_seconds: float) -> None:
         """Open a new connection to ``peer`` before the TURN credentials of
         this one expire."""
-        if peer in self._refresh_tasks:
-            self._refresh_tasks.pop(peer).cancel()
+        if peer in self._reconnect_tasks:
+            self._reconnect_tasks.pop(peer).cancel()
         delay = lifetime_seconds * CREDENTIALS_REFRESH_FRACTION
-        self._refresh_tasks[peer] = asyncio.create_task(self._refresh(peer, delay))
+        self._reconnect_tasks[peer] = asyncio.create_task(
+            self._reconnect_before_credentials_expire(peer, delay)
+        )
 
-    async def _refresh(self, peer: str, delay: float) -> None:
+    async def _reconnect_before_credentials_expire(
+        self, peer: str, delay: float
+    ) -> None:
         await asyncio.sleep(delay)
-        # The connect schedules the next refresh; this task is no longer it.
-        self._refresh_tasks.pop(peer)
+        # The connect schedules the next reconnect; this task is no longer it.
+        self._reconnect_tasks.pop(peer)
         self._maybe_start_connect(peer)
 
     async def _answer(self, sender: str, offer: str) -> str:
@@ -436,7 +440,7 @@ class AiortcPeerConnections(PeerConnections):
     async def _close_signaling_and_rtc_connections(self) -> None:
         tasks = [
             *self._connect_tasks.values(),
-            *self._refresh_tasks.values(),
+            *self._reconnect_tasks.values(),
             *self._hello_tasks,
         ]
         for task in tasks:
