@@ -26,6 +26,7 @@ from syft.sync.connections.drive.drive_watcher_store import (
     DriveWatcherStoreConnection,
 )
 from syft.sync.connections.drive.grdrive_config import GdriveConnectionConfig
+from syft.sync.connections.noop_owner_store import NOOPOwnerStoreConnection
 from syft.sync.connections.noop_watcher_store import NOOPWatcherStoreConnection
 from syft.sync.connections.protocols import Connections
 from syft.sync.connections.webrtc.firebase.auth import FirebaseSession
@@ -38,10 +39,6 @@ from syft.sync.connections.webrtc.firebase.database_signaling import (
     FirebaseSignaling,
 )
 from syft.sync.connections.webrtc.firebase.project import FirebaseProject
-from syft.sync.connections.webrtc.local_owner_store import (
-    OWNER_STORE_PATH,
-    LocalOwnerStoreConnection,
-)
 from syft.sync.connections.webrtc.mock.fake_peer_connections import (
     FakeNetwork,
     FakePeerConnections,
@@ -148,6 +145,30 @@ def default_collection_variants(
     return [layout.variant for layout in spec.layouts]
 
 
+def resolve_persist_owner_state(
+    connection_router_config: ConnectionRouterConfig, persist_owner_state: bool | None
+) -> bool:
+    """Return whether the DO keeps its owner state. With None, it does unless
+    the owner store is WebRTC: a webrtc_only DO keeps no owner state, and
+    restarts from its local caches.
+
+    Raises:
+        ValueError: ``persist_owner_state`` is True, and the owner store is
+            WebRTC.
+    """
+    owner_store_over_webrtc = isinstance(
+        connection_router_config.owner_store_con, WebRTCConfig
+    )
+    if persist_owner_state is None:
+        return not owner_store_over_webrtc
+    if persist_owner_state and owner_store_over_webrtc:
+        raise ValueError(
+            "A webrtc_only client keeps no owner state: pass no "
+            "persist_owner_state, or False, got True"
+        )
+    return persist_owner_state
+
+
 def check_collections_transport(
     connection_router_config: ConnectionRouterConfig,
     collection_specs: list["CollectionSyncSpec"],
@@ -210,7 +231,8 @@ class SyftboxManagerConfig(BaseModel):
         has_ds_role: bool = False,
         has_do_role: bool = False,
         encryption: bool | None = None,
-        persist_owner_state: bool = True,
+        # None: by the mode. A webrtc_only client keeps no owner state.
+        persist_owner_state: bool | None = None,
         persist_watcher_state: bool = True,
         freeze_private_datasets: bool = True,
         skip_peer_on_patch_version_diff: Optional[
@@ -235,9 +257,12 @@ class SyftboxManagerConfig(BaseModel):
         )
         collection_variants = default_collection_variants(collection_specs)
         check_collections_transport(connection_router_config, collection_specs)
+        keeps_owner_state = resolve_persist_owner_state(
+            connection_router_config, persist_owner_state
+        )
         datasite_owner_syncer_config = DatasiteOwnerSyncerConfig(
             email=email,
-            persist_owner_state=persist_owner_state,
+            persist_owner_state=keeps_owner_state,
             syftbox_folder=syftbox_folder,
             collections_folder=collections_folder,
             collection_specs=collection_specs,
@@ -277,7 +302,7 @@ class SyftboxManagerConfig(BaseModel):
             has_ds_role=has_ds_role,
             has_do_role=has_do_role,
             use_in_memory_cache=False,
-            persist_owner_state=persist_owner_state,
+            persist_owner_state=keeps_owner_state,
             datasite_owner_syncer_config=datasite_owner_syncer_config,
             datasite_watcher_syncer_config=datasite_watcher_syncer_config,
             peer_manager_config=peer_manager_config,
@@ -292,7 +317,8 @@ class SyftboxManagerConfig(BaseModel):
         has_ds_role: bool = False,
         has_do_role: bool = False,
         encryption: bool | None = None,
-        persist_owner_state: bool = True,
+        # None: by the mode. A webrtc_only client keeps no owner state.
+        persist_owner_state: bool | None = None,
         persist_watcher_state: bool = True,
         freeze_private_datasets: bool = True,
         skip_peer_on_patch_version_diff: Optional[
@@ -318,9 +344,12 @@ class SyftboxManagerConfig(BaseModel):
         collection_variants = default_collection_variants(collection_specs)
 
         check_collections_transport(connection_router_config, collection_specs)
+        keeps_owner_state = resolve_persist_owner_state(
+            connection_router_config, persist_owner_state
+        )
         datasite_owner_syncer_config = DatasiteOwnerSyncerConfig(
             email=email,
-            persist_owner_state=persist_owner_state,
+            persist_owner_state=keeps_owner_state,
             syftbox_folder=syftbox_folder,
             collections_folder=collections_folder,
             collection_specs=collection_specs,
@@ -360,7 +389,7 @@ class SyftboxManagerConfig(BaseModel):
             has_ds_role=has_ds_role,
             has_do_role=has_do_role,
             use_in_memory_cache=False,
-            persist_owner_state=persist_owner_state,
+            persist_owner_state=keeps_owner_state,
             datasite_owner_syncer_config=datasite_owner_syncer_config,
             datasite_watcher_syncer_config=datasite_watcher_syncer_config,
             peer_manager_config=peer_manager_config,
@@ -723,9 +752,7 @@ class SyftboxManager(BaseModelCallbackMixin):
         )
         return Connections(
             p2p_con=p2p_con,
-            owner_store_con=LocalOwnerStoreConnection(
-                config.syftbox_folder / OWNER_STORE_PATH
-            ),
+            owner_store_con=NOOPOwnerStoreConnection(),
             watcher_store_con=NOOPWatcherStoreConnection(),
             collections_con=WebRTCCollectionsConnection(),
             peering_con=peering_con,
