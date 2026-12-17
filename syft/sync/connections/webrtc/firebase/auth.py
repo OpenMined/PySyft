@@ -3,6 +3,7 @@ tokens that the Firebase REST APIs need."""
 
 import json
 import os
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -22,6 +23,13 @@ SESSION_FILE_MODE = 0o600
 ID_TOKEN_MARGIN_SECONDS = 300
 OOB_CODE_PARAMETER = "oobCode"
 REFRESH_TOKEN_KEY = "refresh_token"
+# The token endpoint refuses a refresh token with one of these error codes, as
+# when the user was deleted or disabled.
+REFUSED_SESSION_CODES = frozenset(
+    {"TOKEN_EXPIRED", "USER_DISABLED", "USER_NOT_FOUND", "INVALID_REFRESH_TOKEN"}
+)
+# The error code in a Google API error: {"error": {"message": "CODE", ...}}
+ERROR_CODE_PATTERN = re.compile(r'"message"\s*:\s*"([A-Z_]+)')
 
 
 def firebase_session_path(syftbox_folder: Path, project_id: str) -> Path:
@@ -103,13 +111,16 @@ def session_is_refused(project: FirebaseProject, session_path: Path) -> bool:
     does when the user was deleted or disabled.
 
     Raises:
-        ConnectionError: Firebase fails for another reason.
+        ConnectionError: Firebase fails for another reason, such as a wrong
+            API key.
     """
     refresh_token = load_refresh_token(session_path)
     try:
         FirebaseSession(project, session_path, refresh_token).id_token()
     except FirebaseRequestError as err:
-        if err.status == HTTPStatus.BAD_REQUEST:
+        error_code = ERROR_CODE_PATTERN.search(err.reason)
+        refused_code = error_code is not None and error_code[1] in REFUSED_SESSION_CODES
+        if err.status == HTTPStatus.BAD_REQUEST and refused_code:
             return True
         raise
     else:

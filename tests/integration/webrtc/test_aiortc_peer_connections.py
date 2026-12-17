@@ -14,6 +14,7 @@ from aiortc import RTCDataChannel, RTCSctpTransport
 
 from syft.sync.connections.types import MessageKind
 from syft.sync.connections.webrtc.real.aiortc_peer_connections import (
+    MORE_CHUNKS,
     AiortcPeerConnections,
 )
 from syft.sync.connections.webrtc.signaling.local_signaling import LocalSignaling
@@ -29,6 +30,8 @@ SLOW_LISTEN_SECONDS = 1.0
 CONNECT_SECONDS = 10
 SHORT_LIFETIME_SECONDS = 1.0
 SHORT_DIRECT_CONNECT_TIMEOUT_SECONDS = 1.0
+# Long enough for a reconnect after SHORT_LIFETIME_SECONDS to start.
+RECONNECT_WAIT_SECONDS = 2 * SHORT_LIFETIME_SECONDS
 # aioice closes a connection after 6 failed consent checks, 5 s apart. Each
 # check waits 0.5 s for its response.
 FAST_CONSENT_INTERVAL_SECONDS = 0.1
@@ -153,6 +156,15 @@ class Network:
 
 def ignore(*args: object) -> None:
     pass
+
+
+async def send_raw_chunks(
+    connections: AiortcPeerConnections, peer: str, chunks: list[bytes]
+) -> None:
+    """Send ``chunks`` on the channel to ``peer`` as they are, as a peer
+    with a bug does."""
+    for chunk in chunks:
+        connections._channels[peer].send(chunk)
 
 
 @pytest.fixture
@@ -474,6 +486,58 @@ def test_direct_connect_without_relay_names_relay_flag(monkeypatch):
             ConnectionError, match="log in with use_webrtc_turn_relay=True"
         ):
             ds.connect(DO)
+    finally:
+        do.close()
+        ds.close()
+
+
+def test_bad_chunk_drops_incomplete_frame_and_keeps_channel():
+    signaling = LocalSignaling()
+    do = AiortcPeerConnections(signaling)
+    ds = AiortcPeerConnections(signaling)
+    opened_on_ds: queue.Queue[str] = queue.Queue()
+    frames_on_do: queue.Queue[tuple[str, bytes]] = queue.Queue()
+    do.open(DO, ignore, lambda *frame: frames_on_do.put(frame))
+    ds.open(DS, opened_on_ds.put, ignore)
+    try:
+        accept_and_connect_to_peers(do, [DS])
+        accept_and_connect_to_peers(ds, [DO])
+        assert opened_on_ds.get(timeout=CONNECT_SECONDS) == DO
+
+        ds._run(send_raw_chunks(ds, DO, [MORE_CHUNKS + b"partial", b"\x07bad"]))
+        ds.send(DO, b"hello")
+
+        assert frames_on_do.get(timeout=CONNECT_SECONDS) == (DS, b"hello")
+    finally:
+        do.close()
+        ds.close()
+
+
+def test_direct_connect_cancels_reconnect_of_relayed_connection(monkeypatch):
+    monkeypatch.setattr(
+        "syft.sync.connections.webrtc.real.aiortc_peer_connections."
+        "DIRECT_CONNECT_TIMEOUT_SECONDS",
+        SHORT_DIRECT_CONNECT_TIMEOUT_SECONDS,
+    )
+    signaling = ExpiringRelaySignaling()
+    do = AiortcPeerConnections(signaling)
+    ds = AiortcPeerConnections(signaling)
+    do.open(DO, ignore, ignore)
+    ds.open(DS, ignore, ignore)
+    try:
+        do.accept_peers([DS])
+        do.maybe_connect_to_peers([])
+        ds.accept_peers([DO])
+        ds.connect(DO)
+
+        # Only the first offer is dropped, so this one connects directly.
+        ds.connect(DO)
+        time.sleep(RECONNECT_WAIT_SECONDS)
+
+        relay_flags_of_ds = [
+            relay for email, relay in signaling.relay_requests if email == DS
+        ]
+        assert relay_flags_of_ds == [False, True, False]
     finally:
         do.close()
         ds.close()

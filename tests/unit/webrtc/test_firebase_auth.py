@@ -2,6 +2,7 @@
 session file."""
 
 import stat
+from http import HTTPStatus
 
 import pytest
 
@@ -12,6 +13,7 @@ from syft.sync.connections.webrtc.firebase.auth import (
     save_refresh_token,
 )
 from syft.sync.connections.webrtc.firebase.project import FirebaseProject
+from syft.sync.connections.webrtc.firebase.rest import FirebaseRequestError
 from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
 
 PROJECT = FirebaseProject.from_config(
@@ -22,6 +24,11 @@ PROJECT = FirebaseProject.from_config(
     )
 )
 TOKEN_LIFETIME_SECONDS = 3600
+# The answer of the token endpoint to a wrong API key.
+WRONG_API_KEY_REASON = (
+    '{"error": {"code": 400, "message": "API key not valid. Please pass a '
+    'valid API key.", "status": "INVALID_ARGUMENT"}}'
+)
 SIGN_IN_LINK = (
     "https://syft-test.firebaseapp.com/__/auth/action?apiKey=key&mode=signIn"
     "&oobCode=one-time-code&continueUrl=https://syft-test.firebaseapp.com&lang=en"
@@ -65,3 +72,15 @@ def test_session_gets_new_token_after_machine_sleeps(tmp_path, monkeypatch):
     now[0] += 2 * TOKEN_LIFETIME_SECONDS
 
     assert session.id_token() == "token-2"
+
+
+def test_wrong_api_key_is_no_refused_session(tmp_path, monkeypatch):
+    def refuse_api_key(url: str, body: dict) -> dict:
+        raise FirebaseRequestError(url, HTTPStatus.BAD_REQUEST, WRONG_API_KEY_REASON)
+
+    monkeypatch.setattr(auth, "post_json", refuse_api_key)
+    session_path = tmp_path / "session.json"
+    save_refresh_token(session_path, "refresh-token")
+
+    with pytest.raises(FirebaseRequestError, match="API key not valid"):
+        auth.session_is_refused(PROJECT, session_path)

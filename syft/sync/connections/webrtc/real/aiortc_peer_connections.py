@@ -259,7 +259,7 @@ class AiortcPeerConnections(PeerConnections):
         try:
             await self.signaling.say_hello(self.email, peers)
         except ConnectionError as err:
-            error = ConnectionError(f"Could not say hello to {peers}: {err!r}")
+            error = ConnectionError(f"Could not say hello: {err}")
             self._background_errors.append(error)
 
     async def _connect_in_background(
@@ -352,14 +352,15 @@ class AiortcPeerConnections(PeerConnections):
         answer = await self.signaling.offer(self.email, peer, offer)
         await rtc.setRemoteDescription(RTCSessionDescription(answer, "answer"))
         await opened.wait()
+        # The new connection replaces the old one, and so its reconnect.
+        if peer in self._reconnect_tasks:
+            self._reconnect_tasks.pop(peer).cancel()
         if ice_servers.lifetime_seconds is not None:
             self._schedule_reconnect(peer, ice_servers.lifetime_seconds)
 
     def _schedule_reconnect(self, peer: str, lifetime_seconds: float) -> None:
         """Open a new connection to ``peer`` before the TURN credentials of
         this one expire."""
-        if peer in self._reconnect_tasks:
-            self._reconnect_tasks.pop(peer).cancel()
         delay = lifetime_seconds * CREDENTIALS_REFRESH_FRACTION
         self._reconnect_tasks[peer] = asyncio.create_task(
             self._reconnect_before_credentials_expire(peer, delay)
@@ -423,18 +424,22 @@ class AiortcPeerConnections(PeerConnections):
     def _handle_chunk(self, peer: str, chunk: bytes) -> None:
         """Add ``chunk`` to the incomplete frame of ``peer``.
 
-        After the last chunk, give the complete frame to ``on_frame``.
-
-        Raises:
-            ValueError: ``chunk`` starts with neither ``MORE_CHUNKS`` nor
-                ``LAST_CHUNK``.
+        After the last chunk, give the complete frame to ``on_frame``. A chunk
+        that starts with neither ``MORE_CHUNKS`` nor ``LAST_CHUNK`` is dropped,
+        with the incomplete frame before it.
         """
         flag, payload = chunk[:1], chunk[1:]
         if flag not in (MORE_CHUNKS, LAST_CHUNK):
-            raise ValueError(
-                f"A chunk from {peer} must start with {MORE_CHUNKS!r} or "
-                f"{LAST_CHUNK!r}, but it starts with {flag!r}"
+            # Logged, not raised: raised here it would close the connection
+            # inside aiortc.
+            logger.error(
+                "Dropped a chunk from %s that starts with %r, and the "
+                "incomplete frame before it",
+                peer,
+                flag,
             )
+            self._partial_frames[peer] = bytearray()
+            return
         self._partial_frames[peer] += payload
         if flag == LAST_CHUNK:
             frame = bytes(self._partial_frames[peer])

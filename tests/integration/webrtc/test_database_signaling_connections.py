@@ -23,6 +23,8 @@ DO = "do@example.com"
 DS = "ds@example.com"
 # Sorts before the DO, so this DS sends the offer to the DO.
 OFFERING_DS = "ann@example.com"
+# A user who accepts no one.
+STRANGER = "stranger@example.com"
 TIMEOUT_SECONDS = 20
 # A login opens the connections, then loads its peers and sets them.
 LOGIN_GAP_SECONDS = 1
@@ -252,3 +254,37 @@ def test_failed_answer_reaches_on_answer_failed(tmp_path):
 
     [failure] = failures
     assert DO in str(failure) and "TURN function is down" in str(failure)
+
+
+def test_refused_hello_does_not_stop_later_hellos(tmp_path):
+    do_signaling = signaling_of(DO, [], tmp_path)
+    ds_signaling = signaling_of(DS, [DO], tmp_path)
+    hellos_on_ds: list[str] = []
+
+    async def answer(sender: str, sdp: str) -> str:
+        return sdp
+
+    async def say_hello_to_stranger_and_ds() -> None:
+        hello_reached_ds = asyncio.Event()
+
+        def record_hello(sender: str, session_id: str) -> None:
+            hellos_on_ds.append(sender)
+            hello_reached_ds.set()
+
+        await ds_signaling.listen_in_background(
+            DS, SignalHandlers(answer, record_hello, ignore, ignore)
+        )
+        await do_signaling.listen_in_background(
+            DO, SignalHandlers(answer, ignore, ignore, ignore)
+        )
+        try:
+            with pytest.raises(ConnectionError, match=STRANGER):
+                await do_signaling.say_hello(DO, [STRANGER, DS])
+            await asyncio.wait_for(hello_reached_ds.wait(), TIMEOUT_SECONDS)
+        finally:
+            await do_signaling.close(DO)
+            await ds_signaling.close(DS)
+
+    asyncio.run(say_hello_to_stranger_and_ds())
+
+    assert hellos_on_ds == [DO]

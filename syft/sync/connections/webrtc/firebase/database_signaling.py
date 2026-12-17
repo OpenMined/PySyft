@@ -227,14 +227,28 @@ class FirebaseSignaling(Signaling):
         return self._turn_client is not None
 
     async def say_hello(self, email: str, peers: list[str]) -> None:
-        """Raises:
-        ConnectionError: The database refuses a hello, as it does to a peer
-            that did not accept ``email``, or cannot be reached.
+        """Say hello to each of ``peers``. A failed hello does not stop the
+        hellos to the other peers.
+
+        Raises:
+            ConnectionError: The database refuses a hello, as it does to a peer
+                that did not accept ``email``, or cannot be reached. The error
+                names each peer that got no hello.
         """
         hello = {TYPE_FIELD: HELLO, SESSION_ID_FIELD: self._inbox_session.session_id}
+        # peer email -> why its hello failed
+        errors_by_peer: dict[str, ConnectionError] = {}
         for peer in peers:
             hello_path = f"{signal_path(peer, self._inbox_session.email)}/{HELLO_SLOT}"
-            await self._call_database(self._database.put, hello_path, hello)
+            try:
+                await self._call_database(self._database.put, hello_path, hello)
+            except ConnectionError as err:
+                errors_by_peer[peer] = err
+        if errors_by_peer:
+            reasons = "; ".join(
+                f"{peer}: {err}" for peer, err in errors_by_peer.items()
+            )
+            raise ConnectionError(f"No hello reached {reasons}")
 
     async def offer(self, sender: str, receiver: str, sdp: str) -> str:
         """Send the offer, and wait for the reply of ``receiver``.

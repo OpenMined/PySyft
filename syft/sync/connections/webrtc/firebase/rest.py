@@ -16,6 +16,8 @@ class FirebaseRequestError(ConnectionError):
     def __init__(self, url: str, status: int, reason: str):
         super().__init__(f"{url} answered {status}: {reason}")
         self.status = status
+        # The body of the answer, such as a JSON error.
+        self.reason = reason
 
 
 def post_json(url: str, body: Any, id_token: str | None = None) -> Any:
