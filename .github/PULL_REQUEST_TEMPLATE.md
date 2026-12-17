@@ -14,6 +14,8 @@ If you change something users see directly, add a bullet that says what changes 
 Rate this PR against dev-guidelines/guidelines.md. Keep one colour per line:
 🟢 follows the guideline, 🟠 partly follows it, 🔴 breaks it.
 For 🟠 and 🔴, say why in one line and point to the most important problem.
+For Naming, list up to three wrong names instead, as `old_name` → `new_name`,
+and put the rest in a "Naming, continued" section at the end.
 Keep it short.
 -->
 
