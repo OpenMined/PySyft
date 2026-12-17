@@ -64,6 +64,12 @@
           }
         }
       }
+    },
+    "peers": {
+      "$owner": {
+        ".read": "auth != null && auth.token.email_verified == true && auth.token.email.toLowerCase().replace('.', ',') == $owner",
+        ".write": "auth != null && auth.token.email_verified == true && auth.token.email.toLowerCase().replace('.', ',') == $owner"
+      }
     }
   }
 }

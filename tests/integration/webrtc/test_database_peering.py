@@ -35,7 +35,7 @@ pytestmark = pytest.mark.usefixtures("firebase_emulators")
 def database_peering(
     email: str, syftbox_folder: Path
 ) -> FirebaseDatabasePeeringConnection:
-    config = FirebaseDatabasePeeringConfig(email, syftbox_folder)
+    config = FirebaseDatabasePeeringConfig(email)
     return FirebaseDatabasePeeringConnection(config, database_of(email, syftbox_folder))
 
 
@@ -95,20 +95,35 @@ def test_unreachable_database_raises_connection_unavailable(tmp_path):
     project = replace(EMULATOR_PROJECT, database_url=f"http://{EMULATOR_HOST}:{port}")
     database = FirebaseDatabaseClient(project, sign_in(DO, tmp_path))
     peering = FirebaseDatabasePeeringConnection(
-        FirebaseDatabasePeeringConfig(DO, tmp_path), database
+        FirebaseDatabasePeeringConfig(DO), database
     )
 
     with pytest.raises(ConnectionUnavailableError):
         peering.incoming_peer_requests()
 
 
-def test_incoming_request_keeps_peer_list_spelling(tmp_path):
-    ds = database_peering(DS, tmp_path / "ds")
-    ds.update_peer_registry(DO.upper(), PeerState.REQUESTED_BY_ME.value)
+def test_peer_list_is_online(tmp_path):
+    bundle = {"identity_key": {"kty": "OKP", "x": "abc"}}
+    database_peering(DO, tmp_path / "laptop").update_peer_registry(
+        DS, PeerState.ACCEPTED.value, bundle
+    )
 
-    database_peering(DO, tmp_path / "do").open_channels(DS)
+    other_machine = database_peering(DO, tmp_path / "desktop")
 
-    assert ds.incoming_peer_requests() == [DO.upper()]
+    peer_list = other_machine.read_peer_registry()
+    assert peer_list[DS] == {
+        "state": PeerState.ACCEPTED.value,
+        "public_encryption_bundle": bundle,
+    }
+
+
+def test_delete_peer_registry_clears_peer_list(tmp_path):
+    do = database_peering(DO, tmp_path / "do")
+    do.update_peer_registry(DS, PeerState.ACCEPTED.value)
+
+    do.delete_peer_registry()
+
+    assert do.read_peer_registry() == {}
 
 
 def test_unreadable_peer_info_raises_unreadable_error(tmp_path):

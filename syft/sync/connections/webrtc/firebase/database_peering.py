@@ -1,12 +1,13 @@
-"""Peering through the Realtime Database: peer requests, acl/, key bundles and
-peer info.
+"""Peering through the Realtime Database: peer requests, acl/, the peer list,
+key bundles and peer info.
 
 infra/firebase/database.rules.json has the paths and who may read and write them.
-The peer list stays on local disk.
+The peer list is in peers/{owner}, as SYFT_peers.json is on Drive: only its owner
+reads and writes it.
 """
 
+import json
 from dataclasses import dataclass
-from pathlib import Path
 
 from syft_migration import MigrationError
 
@@ -18,15 +19,16 @@ from syft.sync.connections.webrtc.firebase.database import (
     email_of_key,
 )
 from syft.sync.peers.peer import PeerState
-from syft.sync.sync.caches.persisted_dict import PersistedDict
-from syft.sync.sync.constants import CACHE_DIR
+from syft.sync.utils.syftbox_utils import lowercase_email
 from syft.sync.version.exceptions import UnreadablePeerInfoError
 from syft.sync.version.peer_info import PeerInfo
 
-# The peer list, under the syftbox folder.
-PEER_REGISTRY_PATH = Path(CACHE_DIR) / "webrtc" / "SYFT_peers.json"
 # A request from a peer in one of these states needs no decision.
 DECIDED_STATES = (PeerState.ACCEPTED.value, PeerState.REJECTED.value)
+STATE_FIELD = "state"
+# The pinned key bundle of a peer, as JSON text: a database key cannot hold
+# every character that a bundle holds.
+BUNDLE_FIELD = "public_encryption_bundle"
 
 
 def requests_path(receiver: str) -> str:
@@ -37,6 +39,19 @@ def requests_path(receiver: str) -> str:
 def acl_path(owner: str) -> str:
     """Return the node of the peers that ``owner`` accepts."""
     return f"acl/{email_key(owner)}"
+
+
+def peer_list_path(owner: str) -> str:
+    """Return the node of the peer list of ``owner``."""
+    return f"peers/{email_key(owner)}"
+
+
+def peer_list_entry(stored: dict) -> dict:
+    """Return the peer list entry of ``stored``, with its key bundle as a dict."""
+    entry = {STATE_FIELD: stored[STATE_FIELD]}
+    if BUNDLE_FIELD in stored:
+        entry[BUNDLE_FIELD] = json.loads(stored[BUNDLE_FIELD])
+    return entry
 
 
 def key_bundle_path(email: str) -> str:
@@ -52,7 +67,6 @@ def peer_info_path(owner: str, reader: str) -> str:
 class FirebaseDatabasePeeringConfig:
     # The email of this client. Peers see it as spelled here.
     email: str
-    syftbox_folder: Path
 
     def __post_init__(self) -> None:
         if not self.email:
@@ -68,7 +82,6 @@ class FirebaseDatabasePeeringConnection(PeeringConnection):
     ):
         self._config = config
         self._database = database
-        self._registry = PersistedDict(path=config.syftbox_folder / PEER_REGISTRY_PATH)
 
     def whoami(self) -> str:
         return self._config.email
@@ -87,44 +100,56 @@ class FirebaseDatabasePeeringConnection(PeeringConnection):
         )
 
     def incoming_peer_requests(self) -> list[str]:
-        """Return the emails that asked to peer, and have no decision yet.
-
-        An email that is in the peer list comes back as the peer list spells it.
-        """
+        """Return the emails, in lower case, that asked to peer and have no
+        decision yet."""
         requests = self._database.get(requests_path(self._config.email))
-        senders = [] if requests is None else list(requests.values())
-        registry = dict(self._registry.items())
-        # email in lower case -> the email as the peer list spells it
-        spellings = {email.lower(): email for email in registry}
-        emails = [spellings.get(sender.lower(), sender) for sender in senders]
+        senders = (
+            [] if requests is None else [lowercase_email(s) for s in requests.values()]
+        )
+        registry = self.read_peer_registry()
         return [
-            email
-            for email in emails
-            if email not in registry or registry[email]["state"] not in DECIDED_STATES
+            sender
+            for sender in senders
+            if sender not in registry
+            or registry[sender][STATE_FIELD] not in DECIDED_STATES
         ]
 
     def update_cache_from_changes_feed(self) -> None:
         """Do nothing: each lookup reads the database, so there is no cache."""
 
     def read_peer_registry(self, force_download: bool = False) -> dict:
-        """Return the peer list on local disk.
+        """Return the peer list in peers/{me}, keyed by email in lower case.
 
-        Each call reads the file, so ``force_download`` changes nothing.
+        Each call reads the database, so ``force_download`` changes nothing.
         """
-        return dict(self._registry.items())
+        stored = self._database.get(peer_list_path(self._config.email))
+        if stored is None:
+            return {}
+        return {
+            key if key == PEERS_META_KEY else email_of_key(key): (
+                value if key == PEERS_META_KEY else peer_list_entry(value)
+            )
+            for key, value in stored.items()
+        }
 
     def update_peer_registry(
         self, peer: str, state: str, public_encryption_bundle: dict | None = None
     ) -> None:
-        def update(entry: dict | None) -> dict:
-            new_entry = {} if entry is None else dict(entry)
-            new_entry["state"] = state
-            if public_encryption_bundle is not None:
-                new_entry["public_encryption_bundle"] = public_encryption_bundle
-            return new_entry
+        """Record the state of ``peer``, and its key bundle when given, in one
+        write."""
+        peer_list = peer_list_path(self._config.email)
+        entry = f"{peer_list}/{email_key(peer)}"
+        updates = {
+            f"{entry}/{STATE_FIELD}": state,
+            f"{peer_list}/{PEERS_META_KEY}": {"version": SYFT_PEERS_VERSION},
+        }
+        if public_encryption_bundle is not None:
+            updates[f"{entry}/{BUNDLE_FIELD}"] = json.dumps(public_encryption_bundle)
+        self._database.update(updates)
 
-        self._registry.update_entry(peer, update)
-        self._registry.set(PEERS_META_KEY, {"version": SYFT_PEERS_VERSION})
+    def delete_peer_registry(self) -> None:
+        """Delete the peer list of this client, in peers/{me}."""
+        self._database.delete(peer_list_path(self._config.email))
 
     def publish_key_bundle(self, peer: str, bundle_json: str) -> None:
         """Publish the key bundle of this client, the same for every peer."""

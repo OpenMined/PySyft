@@ -305,7 +305,7 @@ class ConnectionRouter(BaseModel):
         return Peer(email=peer_email, platforms=[platform])
 
     def get_all_peers_from_json(self, force_download: bool = False) -> List[Peer]:
-        """Get all peers from SYFT_peers.json with their stored state."""
+        """Get all peers from the peer list with their stored state."""
         peers_data = self.connections.peering_con.read_peer_registry(
             force_download=force_download
         )
@@ -350,6 +350,10 @@ class ConnectionRouter(BaseModel):
             )
             for peer_email in peer_emails
         ]
+
+    def delete_peer_registry(self) -> None:
+        """Delete the peer list of this account."""
+        self.connections.peering_con.delete_peer_registry()
 
     def update_peer_state(
         self,

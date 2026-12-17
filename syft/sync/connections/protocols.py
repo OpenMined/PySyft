@@ -352,7 +352,7 @@ class PeeringConnection(RouterConnection, ABC):
         as the channels, version documents, key bundles and datasets that peers
         shared, so the lookups find them at once."""
 
-    # -- peer list (SYFT_peers.json) -------------------------------------------
+    # -- peer list -------------------------------------------------------------
     @abstractmethod
     def read_peer_registry(self, force_download: bool = False) -> dict:
         """My record of every peer and its state, keyed by email."""
@@ -362,6 +362,10 @@ class PeeringConnection(RouterConnection, ABC):
         self, peer: str, state: str, public_encryption_bundle: dict | None = None
     ) -> None:
         """Record ``peer``'s state, and its key bundle when given."""
+
+    def delete_peer_registry(self) -> None:
+        """Delete the peer list of this account. On Drive, ``delete_all`` of the
+        owner store deletes it with every other file, so here it does nothing."""
 
     # -- key bundles -----------------------------------------------------------
     @abstractmethod

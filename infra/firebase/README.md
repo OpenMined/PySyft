@@ -4,7 +4,9 @@ In WebRTC mode, syft clients send their messages peer to peer. To find each
 other, they use a Firebase project:
 
 - The Realtime Database holds the peer requests, the list of peers that each
-  user accepts (`acl/`), the key bundles, the peer info, and the signals: a
+  user accepts (`acl/`), the peer list of each user with its decisions and
+  pinned key bundles (`peers/`, readable only by its owner), the key bundles,
+  the peer info, and the signals: a
   hello when a client comes online, and the offers and answers of WebRTC.
   Each client reads its own signals as one stream. `database.rules.json`
   controls who reads and writes each path: a client can send signals only to

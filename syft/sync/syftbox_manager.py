@@ -796,9 +796,7 @@ class SyftboxManager(BaseModelCallbackMixin):
         p2p_con = WebRTCP2PConnection.over_aiortc(
             config.email, config.syftbox_folder, signaling
         )
-        peering_config = FirebaseDatabasePeeringConfig(
-            config.email, config.syftbox_folder
-        )
+        peering_config = FirebaseDatabasePeeringConfig(config.email)
         return p2p_con, FirebaseDatabasePeeringConnection(peering_config, database)
 
     @classmethod
@@ -1524,7 +1522,8 @@ class SyftboxManager(BaseModelCallbackMixin):
         self, verbose: bool = True, broadcast_delete_events: bool = True
     ):
         """
-        Delete all SyftBox state: Google Drive files, local caches, and local folder.
+        Delete all SyftBox state: Google Drive files, the peer list in Firebase in
+        the WebRTC modes, local caches, and local folder.
 
         Drive moves a file that loses its folder to the root of its owner. We use
         two strategies to ensure complete cleanup:
@@ -1545,6 +1544,7 @@ class SyftboxManager(BaseModelCallbackMixin):
 
         start = time.time()
         deleted = self._connection_router.delete_all()
+        self._connection_router.delete_peer_registry()
         if verbose:
             print(f"Deleted {deleted} files/folders in {time.time() - start:.2f}s")
 

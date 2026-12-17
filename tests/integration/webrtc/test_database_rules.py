@@ -11,6 +11,7 @@ from syft.sync.connections.webrtc.firebase.database_peering import (
     acl_path,
     key_bundle_path,
     peer_info_path,
+    peer_list_path,
     requests_path,
 )
 from syft.sync.connections.webrtc.firebase.database_signaling import (
@@ -89,6 +90,18 @@ def test_acl_is_written_only_by_owner(tmp_path):
     alice.put(entry, True)
 
     assert_refused(lambda: bob.put(entry, True))
+
+
+def test_peer_list_is_read_and_written_only_by_owner(tmp_path):
+    alice = database_of(ALICE, tmp_path / "alice")
+    bob = database_of(BOB, tmp_path / "bob")
+    entry = f"{peer_list_path(ALICE)}/{email_key(BOB)}/state"
+
+    alice.put(entry, "accepted")
+
+    assert alice.get(entry) == "accepted"
+    assert_refused(lambda: bob.get(entry))
+    assert_refused(lambda: bob.put(entry, "rejected"))
 
 
 def test_signal_needs_acceptance_of_receiver(tmp_path):
