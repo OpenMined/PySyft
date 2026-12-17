@@ -6,6 +6,7 @@ import pytest
 
 from syft.sync.connections.config import ConnectionRouterConfig
 from syft.sync.connections.drive import mock_drive_service
+from syft.sync.connections.drive.drive_cached_client import DriveCachedClient
 from syft.sync.connections.drive.drive_connections import drive_cached_client_of
 from syft.sync.connections.drive.grdrive_config import GdriveConnectionConfig
 from syft.sync.login import _verify_token_matches_email
@@ -37,8 +38,9 @@ def webrtc_with_drive_config(config: SyftboxManagerConfig) -> SyftboxManagerConf
 
 
 @pytest.fixture
-def webrtc_with_drive_pair():
-    """(ds_manager, do_manager), peered."""
+def webrtc_with_drive_pair(monkeypatch):
+    """(ds_manager, do_manager), peered, each built from its config, with a mock
+    Drive in place of Google Drive."""
     do_config, ds_config = SyftboxManager._mock_pair_configs(
         use_in_memory_cache=False, collection_specs=COLLECTION_SPECS
     )
@@ -51,15 +53,17 @@ def webrtc_with_drive_pair():
     do_drive, ds_drive = mock_drive_service.pair_with_mock_service(
         do_config.email, ds_config.email
     )
+    drive_by_email = {do_config.email: do_drive, ds_config.email: ds_drive}
+    monkeypatch.setattr(
+        DriveCachedClient,
+        "from_config",
+        classmethod(lambda cls, drive_config: drive_by_email[drive_config.email]),
+    )
     ds_manager, do_manager = SyftboxManager._test_pair(
         do_config,
-        SyftboxManager._webrtc_with_drive_connections(
-            do_config, EMULATOR_CONFIG, do_drive
-        ),
+        SyftboxManager._connections_from_config(do_config),
         ds_config,
-        SyftboxManager._webrtc_with_drive_connections(
-            ds_config, EMULATOR_CONFIG, ds_drive
-        ),
+        SyftboxManager._connections_from_config(ds_config),
         add_peers=True,
     )
     yield ds_manager, do_manager

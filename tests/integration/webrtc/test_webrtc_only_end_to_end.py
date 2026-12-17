@@ -7,9 +7,13 @@ import time
 import pytest
 
 from syft.sync.connections.config import ConnectionRouterConfig
+from syft.sync.connections.webrtc.firebase.database_peering import (
+    peer_registry_path,
+)
 from syft.sync.syftbox_manager import SyftboxManager
 from tests.integration.webrtc.firebase_emulators import (
     EMULATOR_CONFIG,
+    database_of,
     end_stream,
     sign_in,
 )
@@ -104,3 +108,14 @@ def test_sync_finishes_pass_before_it_reports_ended_session(webrtc_only_pair):
         do_manager.sync()
 
     assert (do_manager.syftbox_folder / job_path).read_text() == "Hello, world!"
+
+
+def test_delete_syftbox_deletes_peer_list_in_firebase(webrtc_only_pair, tmp_path):
+    ds_manager, do_manager = webrtc_only_pair
+    database = database_of(do_manager.email, tmp_path)
+    peer_list = peer_registry_path(do_manager.email)
+    assert database.get(peer_list) is not None
+
+    do_manager.delete_syftbox(broadcast_delete_events=False)
+
+    assert database.get(peer_list) is None

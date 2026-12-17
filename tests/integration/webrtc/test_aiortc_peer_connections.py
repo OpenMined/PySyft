@@ -1,6 +1,7 @@
 """Two WebRTCP2PConnections over a real aiortc channel on this machine."""
 
 import asyncio
+import logging
 import os
 import queue
 import threading
@@ -28,6 +29,7 @@ PROPOSAL = MessageKind.PROPOSED_CHANGES
 EVENTS = MessageKind.FILE_EVENTS
 SLOW_LISTEN_SECONDS = 1.0
 CONNECT_SECONDS = 10
+AIORTC_LOGGER = "syft.sync.connections.webrtc.real.aiortc_peer_connections"
 SHORT_LIFETIME_SECONDS = 1.0
 SHORT_DIRECT_CONNECT_TIMEOUT_SECONDS = 1.0
 # Long enough for a reconnect after SHORT_LIFETIME_SECONDS to start.
@@ -424,7 +426,8 @@ def test_connected_peer_gets_no_hello_on_connect_to_peers():
         ds.close()
 
 
-def test_connect_tries_relay_when_direct_attempt_does_not_open(monkeypatch):
+def test_connect_tries_relay_when_direct_attempt_does_not_open(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger=AIORTC_LOGGER)
     monkeypatch.setattr(
         "syft.sync.connections.webrtc.real.aiortc_peer_connections."
         "DIRECT_CONNECT_TIMEOUT_SECONDS",
@@ -448,6 +451,12 @@ def test_connect_tries_relay_when_direct_attempt_does_not_open(monkeypatch):
             relay for email, relay in signaling.relay_requests if email == DS
         ]
         assert relay_flags_of_ds == [False, True]
+        # The answering side asks for no relay, though its signaling has one.
+        relay_flags_of_do = [
+            relay for email, relay in signaling.relay_requests if email == DO
+        ]
+        assert relay_flags_of_do == [False]
+        assert f"Connected to {DO} with the TURN relay" in caplog.text
     finally:
         do.close()
         ds.close()
@@ -530,7 +539,8 @@ def test_bad_chunk_drops_incomplete_frame_and_keeps_channel():
         ds.close()
 
 
-def test_direct_connect_cancels_reconnect_of_relayed_connection(monkeypatch):
+def test_direct_connect_cancels_reconnect_of_relayed_connection(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger=AIORTC_LOGGER)
     monkeypatch.setattr(
         "syft.sync.connections.webrtc.real.aiortc_peer_connections."
         "DIRECT_CONNECT_TIMEOUT_SECONDS",
@@ -555,6 +565,7 @@ def test_direct_connect_cancels_reconnect_of_relayed_connection(monkeypatch):
             relay for email, relay in signaling.relay_requests if email == DS
         ]
         assert relay_flags_of_ds == [False, True, False]
+        assert f"Connected to {DO} directly" in caplog.text
     finally:
         do.close()
         ds.close()
