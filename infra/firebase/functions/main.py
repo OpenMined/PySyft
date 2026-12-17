@@ -4,7 +4,7 @@ import json
 import logging
 
 from cloudflare_turn import CloudflareTurnConfig, generate_ice_servers
-from firebase_admin import auth, initialize_app
+from firebase_admin import auth, db, initialize_app
 from firebase_functions import https_fn
 from firebase_functions.params import SecretParam
 
@@ -28,7 +28,8 @@ def turn_credentials(request: https_fn.Request) -> https_fn.Response:
     credentials.
 
     The request must carry the Firebase ID token of a user with a verified
-    email, as ``Authorization: Bearer <token>``.
+    email, as ``Authorization: Bearer <token>``. Only a user who accepts a peer
+    in ``acl/`` gets credentials, because only a peer connection needs them.
     """
     header = request.headers.get("Authorization", "")
     if not header.startswith(BEARER_PREFIX):
@@ -42,6 +43,10 @@ def turn_credentials(request: https_fn.Request) -> https_fn.Response:
         return error_response(401, "The Firebase ID token is not valid")
     if token.get("email_verified") is not True:
         return error_response(403, "The email of the user is not verified")
+    if not accepts_peer(token["email"]):
+        return error_response(
+            403, "Only a user who accepts a peer gets TURN credentials"
+        )
     config = CloudflareTurnConfig(
         key_id=CLOUDFLARE_TURN_KEY_ID.value,
         api_token=CLOUDFLARE_TURN_KEY_API_TOKEN.value,
@@ -54,6 +59,19 @@ def turn_credentials(request: https_fn.Request) -> https_fn.Response:
         }
     )
     return https_fn.Response(body, status=200, content_type="application/json")
+
+
+def accepts_peer(email: str) -> bool:
+    """Return whether the user of ``email`` accepts at least one peer in
+    ``acl/``, as a syft client does for each peer it connects to."""
+    accepted_peers = db.reference(f"acl/{email_key(email)}").get()
+    return accepted_peers is not None and True in accepted_peers.values()
+
+
+def email_key(email: str) -> str:
+    """Return the database key of ``email``, as syft's ``email_key`` and the
+    database rules write it. The function does not ship syft."""
+    return email.lower().replace(".", ",")
 
 
 def error_response(status: int, reason: str) -> https_fn.Response:

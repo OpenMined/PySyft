@@ -13,9 +13,10 @@ other, they use a Firebase project:
   a user who accepted it.
 - Firebase Authentication proves the email of each user, with a sign-in link
   that it sends to the email. A user needs no Google account.
-- The Cloud Function `turn_credentials` gives signed-in users TURN
-  credentials from Cloudflare that work for 4 hours. TURN relays the traffic
-  of two peers that cannot connect directly.
+- The Cloud Function `turn_credentials` gives TURN credentials from
+  Cloudflare, which work for 4 hours, to each signed-in user who accepts at
+  least one peer. TURN relays the traffic of two peers that cannot connect
+  directly.
 
 A client connects to a peer directly, with Google's public STUN server. The
 TURN relay is off by default, so that no client uses it by accident. A login
