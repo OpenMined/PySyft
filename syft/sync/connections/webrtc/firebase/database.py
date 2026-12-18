@@ -172,8 +172,11 @@ class FirebaseDatabaseStream:
                 )
 
     def _read_until_token_expires(self) -> None:
-        """Raises:
-        ConnectionError: Firebase cancels or ends the stream.
+        """Open the stream, and give each change to ``on_event`` until Firebase
+        revokes the ID token.
+
+        Raises:
+            ConnectionError: Firebase cancels or ends the stream.
         """
         response = self._open()
         if self._closing:
@@ -193,9 +196,11 @@ class FirebaseDatabaseStream:
             raise ConnectionError("Firebase closed the stream")
 
     def _open(self) -> http.client.HTTPResponse:
-        """Raises:
-        FirebaseRequestError: The database refuses the stream.
-        ConnectionError: The database redirects the stream too often.
+        """Open the stream, and follow its redirects.
+
+        Raises:
+            FirebaseRequestError: The database refuses the stream.
+            ConnectionError: The database redirects the stream too often.
         """
         url = self._database.authenticated_url(self._path)
         for _ in range(MAX_REDIRECTS):
@@ -234,8 +239,10 @@ class FirebaseDatabaseStream:
 def checked_stream(
     response: http.client.HTTPResponse, url: str
 ) -> http.client.HTTPResponse:
-    """Raises:
-    FirebaseRequestError: ``response`` has an error status.
+    """Return ``response``, the open stream.
+
+    Raises:
+        FirebaseRequestError: ``response`` has an error status.
     """
     if response.status != 200:
         reason = response.read().decode(errors="replace")
@@ -244,8 +251,10 @@ def checked_stream(
 
 
 def redirect_location(response: http.client.HTTPResponse) -> str:
-    """Raises:
-    ConnectionError: ``response`` has no Location.
+    """Return the URL that the redirect ``response`` points to.
+
+    Raises:
+        ConnectionError: ``response`` has no Location.
     """
     location = response.getheader("Location")
     if location is None:
