@@ -150,26 +150,6 @@ def test_ended_signaling_session_signs_in_again_and_is_reported(tmp_path):
         ds.close()
 
 
-def test_peer_reached_with_other_capitals(tmp_path):
-    do_signaling, ds_signaling = signalings_of_peers(DO, DS, tmp_path)
-    do = AiortcPeerConnections(do_signaling)
-    ds = AiortcPeerConnections(ds_signaling)
-    opened_on_ds: queue.Queue[str] = queue.Queue()
-    frames_on_do: queue.Queue[tuple[str, bytes]] = queue.Queue()
-    do.open(DO, ignore, lambda *frame: frames_on_do.put(frame))
-    ds.open(DS, opened_on_ds.put, ignore)
-    try:
-        accept_and_connect_to_peers(do, [DS])
-        accept_and_connect_to_peers(ds, [DO.upper()])
-
-        assert opened_on_ds.get(timeout=TIMEOUT_SECONDS) == DO.upper()
-        ds.send(DO.upper(), b"hello")
-        assert frames_on_do.get(timeout=TIMEOUT_SECONDS) == (DS, b"hello")
-    finally:
-        do.close()
-        ds.close()
-
-
 def test_refused_offer_reaches_offerer(tmp_path):
     do_signaling, ds_signaling = signalings_of_peers(DO, DS, tmp_path)
 

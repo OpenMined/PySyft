@@ -68,6 +68,21 @@ class ListenThenWaitSignaling(LocalSignaling):
         await super().close(email)
 
 
+class MalformedTurnSignaling(LocalSignaling):
+    """LocalSignaling whose ICE servers for DO come back malformed, as from a
+    TURN function with a bug."""
+
+    def __init__(self):
+        super().__init__()
+        self.ice_servers_failed = threading.Event()
+
+    async def ice_servers(self, email: str, relay: bool) -> IceServerSet:
+        if email == DO:
+            self.ice_servers_failed.set()
+            raise KeyError("ice_servers")
+        return await super().ice_servers(email, relay)
+
+
 class CountingSignaling(LocalSignaling):
     """LocalSignaling that counts the requests for ICE servers."""
 
@@ -594,3 +609,23 @@ def test_close_during_first_listen_closes_signaling():
     ds.close()
 
     assert signaling.closed_emails == [DS]
+
+
+def test_unexpected_connect_failure_reaches_background_errors():
+    signaling = MalformedTurnSignaling()
+    do = AiortcPeerConnections(signaling)
+    ds = AiortcPeerConnections(signaling)
+    do.open(DO, ignore, ignore)
+    ds.open(DS, ignore, ignore)
+    try:
+        accept_and_connect_to_peers(do, [DS])
+        accept_and_connect_to_peers(ds, [DO])
+        assert signaling.ice_servers_failed.wait(CONNECT_SECONDS)
+
+        with pytest.raises(
+            ConnectionError, match=f"Could not connect to {DS}: KeyError"
+        ):
+            do.maybe_raise_background_errors()
+    finally:
+        do.close()
+        ds.close()

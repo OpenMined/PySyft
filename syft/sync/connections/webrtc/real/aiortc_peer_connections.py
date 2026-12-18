@@ -104,9 +104,10 @@ class AiortcPeerConnections(PeerConnections):
         self._channels: dict[str, RTCDataChannel] = {}
         # peer email -> the received chunks of its incomplete frame
         self._partial_frames: dict[str, bytearray] = {}
-        # peer email in lower case -> the peer email as accept_peers spells it.
-        # The signaling reports each email as its owner spells it.
-        self._accepted_peers_by_lower_email: dict[str, str] = {}
+        # The emails of the peers this client exchanges frames with. Syft
+        # writes each email in lower case where it reads it, so they compare
+        # exactly.
+        self._accepted_peers: set[str] = set()
         # peer email -> the task that connects to it after its hello, until the
         # task ends. This dict keeps a strong reference to each task, because
         # asyncio keeps only a weak one.
@@ -114,7 +115,7 @@ class AiortcPeerConnections(PeerConnections):
         # peer email -> the task that opens a new connection to it before the
         # TURN credentials expire
         self._reconnect_tasks: dict[str, asyncio.Task] = {}
-        # peer email in lower case -> the session id of its last hello
+        # peer email -> the session id of its last hello
         self._peer_session_ids: dict[str, str] = {}
         # The tasks that say hello, until they end.
         self._hello_tasks: set[asyncio.Task] = set()
@@ -204,7 +205,7 @@ class AiortcPeerConnections(PeerConnections):
         return channel is not None and channel.readyState == "open"
 
     async def _accept_peers(self, peers: list[str]) -> None:
-        self._accepted_peers_by_lower_email = {peer.lower(): peer for peer in peers}
+        self._accepted_peers = set(peers)
 
     async def _maybe_connect_to_peers(self, peers: list[str]) -> None:
         await self._maybe_listen_in_background()
@@ -220,14 +221,13 @@ class AiortcPeerConnections(PeerConnections):
                 f"WebRTC failed in the background: {reasons}"
             ) from errors[0]
 
-    def _on_hello(self, reported_email: str, session_id: str) -> None:
+    def _on_hello(self, peer: str, session_id: str) -> None:
         """Connect to a peer that said hello: offer, or say hello back so that
         the peer offers."""
-        if reported_email.lower() not in self._accepted_peers_by_lower_email:
+        if peer not in self._accepted_peers:
             return
-        peer = self._accepted_peers_by_lower_email[reported_email.lower()]
-        last_session_id = self._peer_session_ids.get(peer.lower())
-        self._peer_session_ids[peer.lower()] = session_id
+        last_session_id = self._peer_session_ids.get(peer)
+        self._peer_session_ids[peer] = session_id
         # The peer says hello again at each maybe_connect_to_peers. A hello in
         # the same session to an open channel needs nothing.
         if self._has_open_channel(peer) and session_id == last_session_id:
@@ -238,7 +238,7 @@ class AiortcPeerConnections(PeerConnections):
             self._start_hello([peer])
 
     def _sends_offer_to(self, peer: str) -> bool:
-        return self.email.lower() < peer.lower()
+        return self.email < peer
 
     def _maybe_start_connect(
         self, peer: str, connect: Callable[[str], Awaitable[None]]
@@ -246,9 +246,27 @@ class AiortcPeerConnections(PeerConnections):
         """Run ``connect(peer)`` in the background, unless a connect to
         ``peer`` is on the way."""
         if peer not in self._connect_tasks:
-            task = asyncio.create_task(self._connect_in_background(peer, connect))
+            task = asyncio.create_task(
+                asyncio.wait_for(connect(peer), CONNECT_TIMEOUT_SECONDS)
+            )
             self._connect_tasks[peer] = task
             task.add_done_callback(lambda _: self._connect_tasks.pop(peer))
+            task.add_done_callback(
+                lambda done: self._maybe_report_failed_connect(done, peer)
+            )
+
+    def _maybe_report_failed_connect(
+        self, connect_task: asyncio.Task, peer: str
+    ) -> None:
+        """Keep the reason for ``maybe_raise_background_errors`` if
+        ``connect_task`` failed. The next hello of the peer starts a new
+        connection."""
+        if connect_task.cancelled() or connect_task.exception() is None:
+            return
+        error = ConnectionError(
+            f"Could not connect to {peer}: {connect_task.exception()!r}"
+        )
+        self._background_errors.append(error)
 
     def _start_hello(self, peers: list[str]) -> None:
         task = asyncio.create_task(self._say_hello(peers))
@@ -260,16 +278,6 @@ class AiortcPeerConnections(PeerConnections):
             await self.signaling.say_hello(self.email, peers)
         except ConnectionError as err:
             error = ConnectionError(f"Could not say hello: {err}")
-            self._background_errors.append(error)
-
-    async def _connect_in_background(
-        self, peer: str, connect: Callable[[str], Awaitable[None]]
-    ) -> None:
-        try:
-            await asyncio.wait_for(connect(peer), CONNECT_TIMEOUT_SECONDS)
-        except (ConnectionError, TimeoutError) as err:
-            # The next hello of the peer starts a new connection.
-            error = ConnectionError(f"Could not connect to {peer}: {err!r}")
             self._background_errors.append(error)
 
     def _on_signaling_closed(self, error: ConnectionError) -> None:
@@ -382,18 +390,17 @@ class AiortcPeerConnections(PeerConnections):
         Raises:
             ConnectionRefusedError: ``sender`` is not a peer of this client.
         """
-        if sender.lower() not in self._accepted_peers_by_lower_email:
+        if sender not in self._accepted_peers:
             raise ConnectionRefusedError(f"{sender} is not a peer of {self.email}")
-        peer = self._accepted_peers_by_lower_email[sender.lower()]
         # The offering side adds the relay when a direct path fails.
         ice_servers = await self.signaling.ice_servers(self.email, relay=False)
-        rtc = await self._new_rtc_connection(peer, ice_servers.servers)
+        rtc = await self._new_rtc_connection(sender, ice_servers.servers)
 
         # aiortc hands over the channel already open.
         @rtc.on("datachannel")
         def on_datachannel(channel: RTCDataChannel) -> None:
-            self._use_channel(peer, channel)
-            self._on_open(peer)
+            self._use_channel(sender, channel)
+            self._on_open(sender)
 
         await rtc.setRemoteDescription(RTCSessionDescription(offer, "offer"))
         await rtc.setLocalDescription(await rtc.createAnswer())
