@@ -1341,6 +1341,10 @@ class SyftboxManager(BaseModelCallbackMixin):
         them that has none, and sets up the watcher state of each new syncable
         peer, restoring the state it saved when the DS saves its state.
 
+        Each sync runs this, so it also reconnects: over WebRTC, nothing else
+        opens a channel again after it drops, or after its peer comes back
+        online.
+
         Args:
             force_download: If True, re-fetch SYFT_peers.json from Drive
                 instead of using the cached copy.
