@@ -6,6 +6,8 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
+from syft.sync.connections.config import ConnectionRouterConfig
+from syft.sync.connections.drive.grdrive_config import GdriveConnectionConfig
 from syft_bg.common.config import get_default_paths
 from syft_bg.common.orchestrator import BaseOrchestrator
 from syft_bg.common.state import JsonStateManager
@@ -52,15 +54,23 @@ class SyncOrchestrator(BaseOrchestrator):
         if check_env() == Environment.COLAB:
             rds_config = SyftRDSClientConfig.for_colab(
                 email=config.do_email,
+                connection_router_config=ConnectionRouterConfig.one_connection(
+                    GdriveConnectionConfig(email=config.do_email)
+                ),
                 has_do_role=True,
                 skip_peer_on_patch_version_diff=config.skip_peer_on_patch_version_diff,
                 force_ignore_peer_version=config.force_ignore_peer_version,
             )
         else:
+            drive_config = GdriveConnectionConfig(
+                email=config.do_email, token_path=config.drive_token_path
+            )
             rds_config = SyftRDSClientConfig.for_jupyter(
                 email=config.do_email,
+                connection_router_config=ConnectionRouterConfig.one_connection(
+                    drive_config
+                ),
                 has_do_role=True,
-                token_path=config.drive_token_path,
                 skip_peer_on_patch_version_diff=config.skip_peer_on_patch_version_diff,
                 force_ignore_peer_version=config.force_ignore_peer_version,
             )

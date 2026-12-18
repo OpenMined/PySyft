@@ -9,6 +9,7 @@ import threading
 from collections import defaultdict
 from collections.abc import Container
 from pathlib import Path
+from typing import ClassVar
 
 from pydantic import BaseModel, ConfigDict
 
@@ -20,6 +21,7 @@ from syft.sync.connections.webrtc.message_queue import (
     QueuedMessage,
 )
 from syft.sync.connections.webrtc.peer_connections import PeerConnections
+from syft.sync.connections.webrtc.signaling.signaling import Signaling
 from syft.sync.sync.constants import CACHE_DIR
 
 WEBRTC_QUEUES_DIR = "webrtc"
@@ -50,6 +52,10 @@ class WebRTCP2PConnection(P2PConnection):
     loop thread, so they and ``send`` hold ``_lock``.
     """
 
+    # email -> the open connection over aiortc of that email in this process. A
+    # second one would listen on the same inbox and answer the same offers.
+    _open_aiortc_connection_by_email: ClassVar[dict[str, "WebRTCP2PConnection"]] = {}
+
     def __init__(self, email: str, syftbox_folder: Path):
         self.email = email
         self._folder = Path(syftbox_folder) / CACHE_DIR / WEBRTC_QUEUES_DIR
@@ -63,6 +69,33 @@ class WebRTCP2PConnection(P2PConnection):
         self._receipt_arrived = threading.Condition(self._lock)
         self._peer_connections: PeerConnections | None = None
 
+    @classmethod
+    def open_over_aiortc(
+        cls, email: str, syftbox_folder: Path, signaling: Signaling
+    ) -> "WebRTCP2PConnection":
+        """Return a connection that reaches peers over aiortc, through
+        ``signaling``. It needs the ``webrtc`` extra.
+
+        It first closes the earlier connection of ``email`` in this process, as
+        when a notebook runs a login cell again.
+
+        Raises:
+            ConnectionError: The signaling of the earlier connection fails to
+                close. That connection closes all the same.
+        """
+        # Imported here: aiortc is in the optional webrtc extra.
+        from syft.sync.connections.webrtc.real.aiortc_peer_connections import (
+            AiortcPeerConnections,
+        )
+
+        if email in cls._open_aiortc_connection_by_email:
+            cls._open_aiortc_connection_by_email[email].close()
+            print(f"Closed the earlier WebRTC client of {email} in this process.")
+        p2p_con = cls(email, syftbox_folder)
+        p2p_con.open(AiortcPeerConnections(signaling))
+        cls._open_aiortc_connection_by_email[email] = p2p_con
+        return p2p_con
+
     def open(self, peer_connections: PeerConnections) -> None:
         """Reach peers through ``peer_connections`` from now on: aiortc, or
         ``FakePeerConnections`` in tests."""
@@ -71,11 +104,41 @@ class WebRTCP2PConnection(P2PConnection):
 
     def connect(self, peer: str) -> None:
         """Open a channel to ``peer``; return once it is open."""
-        self._peer_connections.connect(peer)
+        self._require_open_peer_connections().connect(peer)
+
+    def accept_peers(self, peers: list[str]) -> None:
+        self._require_open_peer_connections().accept_peers(peers)
+
+    def maybe_connect_to_peers(self, peers: list[str]) -> None:
+        self._require_open_peer_connections().maybe_connect_to_peers(peers)
+
+    def maybe_raise_background_errors(self) -> None:
+        self._require_open_peer_connections().maybe_raise_background_errors()
+
+    def _require_open_peer_connections(self) -> PeerConnections:
+        """Return the peer connections of this connection.
+
+        Raises:
+            ConnectionError: This connection is closed, as after a later login
+                of the same email.
+        """
+        if self._peer_connections is None:
+            raise ConnectionError(
+                f"The WebRTC connection of {self.email} is not open. A later "
+                f"login of {self.email}, or close(), closed it."
+            )
+        return self._peer_connections
 
     def close(self) -> None:
         """Close the peer connections. Unconfirmed messages stay in the outgoing
-        queues."""
+        queues.
+
+        Raises:
+            ConnectionError: The signaling fails to close. The peer connections
+                close all the same.
+        """
+        if self._open_aiortc_connection_by_email.get(self.email) is self:
+            del self._open_aiortc_connection_by_email[self.email]
         with self._lock:
             self._caught_up.clear()
         if self._peer_connections is not None:
@@ -119,14 +182,23 @@ class WebRTCP2PConnection(P2PConnection):
             delivered, self._delivered = self._delivered, []
         return delivered
 
+    def wait_for_receipts(self, timeout: float) -> list[str]:
+        """Wait up to ``timeout`` seconds until every queued message has a
+        receipt from its peer, and return the peers whose queued messages still
+        have none."""
+        with self._lock:
+            self._receipt_arrived.wait_for(self._all_delivered, timeout)
+            return self._peers_without_receipts()
+
     def wait_until_delivered(self, timeout: float = DELIVERY_TIMEOUT_SECONDS) -> None:
         """Wait until every queued message has a receipt from its peer. Raises
         ``TimeoutError`` if some still have none after ``timeout`` seconds."""
-        with self._lock:
-            if not self._receipt_arrived.wait_for(self._all_delivered, timeout):
-                raise TimeoutError(
-                    f"{self.email}: messages without a receipt after {timeout}s"
-                )
+        peers_without_receipts = self.wait_for_receipts(timeout)
+        if peers_without_receipts:
+            raise TimeoutError(
+                f"{self.email}: messages to {peers_without_receipts} without a "
+                f"receipt after {timeout}s"
+            )
 
     def receive(
         self,
@@ -165,11 +237,17 @@ class WebRTCP2PConnection(P2PConnection):
             self._peer_connections.send(peer, frame.model_dump_json().encode())
 
     def _all_delivered(self) -> bool:
+        return not self._peers_without_receipts()
+
+    def _peers_without_receipts(self) -> list[str]:
         outgoing = self._folder / OUTGOING_DIR
         if not outgoing.exists():
-            return True
-        queues = [MessageQueue(p) for p in outgoing.iterdir() if p.is_dir()]
-        return all(queue.is_empty() for queue in queues)
+            return []
+        return sorted(
+            queue_dir.name
+            for queue_dir in outgoing.iterdir()
+            if queue_dir.is_dir() and not MessageQueue(queue_dir).is_empty()
+        )
 
     def _outgoing(self, peer: str) -> MessageQueue:
         return MessageQueue(self._folder / OUTGOING_DIR / peer)

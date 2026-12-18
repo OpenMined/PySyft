@@ -1,5 +1,5 @@
-from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class SyftboxSettings(BaseSettings):
@@ -7,6 +7,13 @@ class SyftboxSettings(BaseSettings):
 
     dev_mode: bool = Field(default=False)
     token_path: str | None = Field(default=None)
+    # The Firebase project for a login with webrtc_only or webrtc_with_drive.
+    # The project owner gives both values to its users.
+    firebase_project_id: str | None = Field(default=None)
+    firebase_api_key: str | None = Field(default=None)
+    # The host of the Firebase emulators that replace the project, for
+    # development. None for the real project.
+    firebase_emulator_host: str | None = Field(default=None)
 
 
 settings = SyftboxSettings()
