@@ -12,7 +12,7 @@ from syft.sync.connections.webrtc.signaling.signaling import (
 
 
 @dataclass(frozen=True)
-class Listener:
+class SignalingSession:
     handlers: SignalHandlers
     # A new id at each listen_in_background.
     session_id: str
@@ -29,17 +29,17 @@ class LocalSignaling(Signaling):
 
     def __init__(self):
         # email -> its listener
-        self._listeners: dict[str, Listener] = {}
+        self._listeners: dict[str, SignalingSession] = {}
 
     async def listen_in_background(self, email: str, handlers: SignalHandlers) -> None:
         """A session in one process ends only at ``close``, so ``on_closed``
         never runs. A failed answer goes to the offerer as an error, so
         ``on_answer_failed`` never runs."""
-        self._listeners[email] = Listener(
+        self._listeners[email] = SignalingSession(
             handlers, uuid.uuid4().hex, asyncio.get_running_loop()
         )
 
-    async def ice_servers(self, email: str, relay: bool) -> IceServerSet:
+    async def fetch_ice_servers(self, email: str, relay: bool) -> IceServerSet:
         # Peers in one process reach each other with no STUN or TURN server.
         return IceServerSet([], None)
 

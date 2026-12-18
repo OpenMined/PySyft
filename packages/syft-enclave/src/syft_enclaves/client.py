@@ -865,10 +865,10 @@ class SyftEnclaveClient:
                 and cannot read state saved with an older key.
         """
         drive_config = GdriveConnectionConfig(email=email, token_path=token_path)
-        drive_router = ConnectionRouterConfig.one_connection(drive_config)
+        drive_router_config = ConnectionRouterConfig.one_connection(drive_config)
         config = SyftRDSClientConfig.for_jupyter(
             email=email,
-            connection_router_config=drive_router,
+            connection_router_config=drive_router_config,
             has_ds_role=True,
             has_do_role=True,
             encryption=True,

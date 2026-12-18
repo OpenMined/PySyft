@@ -15,33 +15,33 @@ from syft.sync.connections.webrtc.firebase.database_signaling import (
     SESSION_ID_FIELD,
     TYPE_FIELD,
     inbox_path,
-    signal_path,
+    sender_signals_path,
 )
-from tests.integration.webrtc.firebase_emulators import database_of
+from tests.integration.webrtc.firebase_emulators import sign_in_database
 
 DO = "do@example.com"
 DS = "ds@example.com"
-HELLO_SIGNAL = {TYPE_FIELD: HELLO, SESSION_ID_FIELD: "s1"}
-EVENT_SECONDS = 5
+HELLO_FIELDS = {TYPE_FIELD: HELLO, SESSION_ID_FIELD: "s1"}
+EVENT_TIMEOUT_SECONDS = 5
 # Far below the read timeout of the stream, which a blocked close waits for.
-CLOSE_SECONDS = 5
+MAX_CLOSE_SECONDS = 5
 
 pytestmark = pytest.mark.usefixtures("firebase_emulators")
 
 
 def test_stream_delivers_new_signal_and_closes_at_once(tmp_path):
-    do = database_of(DO, tmp_path / "do")
-    ds = database_of(DS, tmp_path / "ds")
+    do = sign_in_database(DO, tmp_path / "do")
+    ds = sign_in_database(DS, tmp_path / "ds")
     do.put(f"acl/{email_key(DO)}/{email_key(DS)}", True)
     events: queue.Queue[FirebaseStreamEvent | OSError] = queue.Queue()
     stream = do.stream(inbox_path(DO), events.put, events.put)
-    assert events.get(timeout=EVENT_SECONDS).data is None
+    assert events.get(timeout=EVENT_TIMEOUT_SECONDS).data is None
 
-    ds.put(f"{signal_path(DO, DS)}/{HELLO_SLOT}", HELLO_SIGNAL)
-    added = events.get(timeout=EVENT_SECONDS)
+    ds.put(f"{sender_signals_path(DO, DS)}/{HELLO_SLOT}", HELLO_FIELDS)
+    added = events.get(timeout=EVENT_TIMEOUT_SECONDS)
     started = time.monotonic()
     stream.close()
 
     assert added.path == f"/{email_key(DS)}/{HELLO_SLOT}"
-    assert added.data == HELLO_SIGNAL
-    assert time.monotonic() - started < CLOSE_SECONDS
+    assert added.data == HELLO_FIELDS
+    assert time.monotonic() - started < MAX_CLOSE_SECONDS

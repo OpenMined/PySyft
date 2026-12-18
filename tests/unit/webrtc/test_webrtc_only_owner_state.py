@@ -8,13 +8,15 @@ from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
 from syft.sync.syftbox_manager import SyftboxManager, SyftboxManagerConfig
 
 EMAIL = "do@example.com"
-WEBRTC_ONLY = ConnectionRouterConfig.one_connection(
+WEBRTC_ONLY_ROUTER_CONFIG = ConnectionRouterConfig.one_connection(
     WebRTCConfig(firebase_project_id="syft-test", firebase_api_key="k")
 )
 
 
 def test_webrtc_only_config_keeps_no_owner_state():
-    config = SyftboxManagerConfig.for_jupyter(EMAIL, WEBRTC_ONLY, has_do_role=True)
+    config = SyftboxManagerConfig.for_jupyter(
+        EMAIL, WEBRTC_ONLY_ROUTER_CONFIG, has_do_role=True
+    )
 
     assert config.persist_owner_state is False
     assert config.datasite_owner_syncer_config.persist_owner_state is False
@@ -23,7 +25,7 @@ def test_webrtc_only_config_keeps_no_owner_state():
 def test_webrtc_only_config_with_owner_state_raises():
     with pytest.raises(ValueError, match="keeps no owner state"):
         SyftboxManagerConfig.for_jupyter(
-            EMAIL, WEBRTC_ONLY, has_do_role=True, persist_owner_state=True
+            EMAIL, WEBRTC_ONLY_ROUTER_CONFIG, has_do_role=True, persist_owner_state=True
         )
 
 

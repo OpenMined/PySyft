@@ -23,7 +23,7 @@ class WebRTCConfig(ConnectionConfig):
     firebase_emulator_host: str | None = None
     # True lets peers connect through the TURN relay when no direct path
     # works. Off by default, so that no client uses the relay by accident.
-    turn_relay: bool = False
+    use_turn_relay: bool = False
 
     @field_validator("firebase_project_id", "firebase_api_key")
     @classmethod

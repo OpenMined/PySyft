@@ -31,7 +31,7 @@ STATE_FIELD = "state"
 BUNDLE_FIELD = "public_encryption_bundle"
 
 
-def requests_path(receiver: str) -> str:
+def peer_requests_path(receiver: str) -> str:
     """Return the node of the requests to peer with ``receiver``."""
     return f"requests/{email_key(receiver)}"
 
@@ -99,7 +99,7 @@ class FirebaseDatabasePeeringConnection(PeeringConnection):
         me = self._config.email
         self._database.update(
             {
-                f"{requests_path(peer)}/{email_key(me)}": me,
+                f"{peer_requests_path(peer)}/{email_key(me)}": me,
                 f"{acl_path(me)}/{email_key(peer)}": True,
             }
         )
@@ -107,16 +107,16 @@ class FirebaseDatabasePeeringConnection(PeeringConnection):
     def incoming_peer_requests(self) -> list[str]:
         """Return the emails, in lower case, that asked to peer and have no
         decision yet."""
-        requests = self._database.get(requests_path(self._config.email))
+        requests = self._database.get(peer_requests_path(self._config.email))
         senders = (
             [] if requests is None else [lowercase_email(s) for s in requests.values()]
         )
-        registry = self.read_peer_registry()
+        peer_registry = self.read_peer_registry()
         return [
             sender
             for sender in senders
-            if sender not in registry
-            or registry[sender][STATE_FIELD] not in DECIDED_STATES
+            if sender not in peer_registry
+            or peer_registry[sender][STATE_FIELD] not in DECIDED_STATES
         ]
 
     def read_peer_registry(self, force_download: bool = False) -> dict:
@@ -146,13 +146,15 @@ class FirebaseDatabasePeeringConnection(PeeringConnection):
         """Record the state of ``peer``, and its key bundle when given, in one
         write."""
         registry_path = peer_registry_path(self._config.email)
-        entry = f"{registry_path}/{email_key(peer)}"
+        entry_path = f"{registry_path}/{email_key(peer)}"
         updates = {
-            f"{entry}/{STATE_FIELD}": state,
+            f"{entry_path}/{STATE_FIELD}": state,
             f"{registry_path}/{PEERS_META_KEY}": {"version": SYFT_PEERS_VERSION},
         }
         if public_encryption_bundle is not None:
-            updates[f"{entry}/{BUNDLE_FIELD}"] = json.dumps(public_encryption_bundle)
+            updates[f"{entry_path}/{BUNDLE_FIELD}"] = json.dumps(
+                public_encryption_bundle
+            )
         self._database.update(updates)
 
     def delete_peer_registry(self) -> None:
@@ -175,12 +177,14 @@ class FirebaseDatabasePeeringConnection(PeeringConnection):
     def publish_peer_info(self, peer_info: PeerInfo) -> None:
         """Write ``peer_info`` for this client, and for each peer it accepts."""
         me = self._config.email
-        accepted = self._database.get(acl_path(me))
-        readers = (
-            [] if accepted is None else [key for key, ok in accepted.items() if ok]
+        accepted_peers = self._database.get(acl_path(me))
+        reader_keys = (
+            []
+            if accepted_peers is None
+            else [key for key, ok in accepted_peers.items() if ok]
         )
         paths = [peer_info_path(me, me)] + [
-            peer_info_path(me, email_of_key(reader)) for reader in readers
+            peer_info_path(me, email_of_key(reader)) for reader in reader_keys
         ]
         self._write_peer_info(paths, peer_info)
 

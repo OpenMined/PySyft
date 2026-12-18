@@ -29,7 +29,7 @@ from syft.sync.utils.syftbox_utils import check_env, get_email_colab, lowercase_
 def _verify_token_matches_email(client: SyftboxManager) -> None:
     """Raise if the account of a login of ``client`` is not the email that
     login was called with."""
-    for actual in _login_accounts(client):
+    for actual in _fetch_login_emails(client):
         if lowercase_email(actual) != client.email:
             raise ValueError(
                 f"Token/email mismatch: login was called with email={client.email!r} "
@@ -38,7 +38,7 @@ def _verify_token_matches_email(client: SyftboxManager) -> None:
             )
 
 
-def _login_accounts(client: SyftboxManager) -> list[str]:
+def _fetch_login_emails(client: SyftboxManager) -> list[str]:
     """Return the account of each login of ``client``: the peering login, and
     the Google Drive login of the stores when the peering goes through
     Firebase."""
@@ -186,18 +186,18 @@ def _resolve_login_target(
             raise ValueError(
                 f"A webrtc_only login takes no token_path, got {token_path!r}"
             )
-        webrtc_router = ConnectionRouterConfig.one_connection(
+        webrtc_router_config = ConnectionRouterConfig.one_connection(
             _webrtc_config_from_settings(use_webrtc_turn_relay)
         )
-        return LoginTarget(lowercase_email(email), webrtc_router)
+        return LoginTarget(lowercase_email(email), webrtc_router_config)
     email, token_path = _resolve_login_params(email, token_path)
     drive_config = GdriveConnectionConfig(email=email, token_path=token_path)
     if mode == TransportMode.DRIVE_ONLY:
         return LoginTarget(email, ConnectionRouterConfig.one_connection(drive_config))
-    webrtc_with_drive_router = ConnectionRouterConfig.webrtc_with_drive(
+    webrtc_with_drive_router_config = ConnectionRouterConfig.webrtc_with_drive(
         _webrtc_config_from_settings(use_webrtc_turn_relay), drive_config
     )
-    return LoginTarget(email, webrtc_with_drive_router)
+    return LoginTarget(email, webrtc_with_drive_router_config)
 
 
 def _maybe_check_drive_versions(target: LoginTarget) -> bool:
@@ -217,9 +217,9 @@ def _maybe_check_drive_versions(target: LoginTarget) -> bool:
     )
 
 
-def _webrtc_config_from_settings(turn_relay: bool) -> WebRTCConfig:
+def _webrtc_config_from_settings(use_turn_relay: bool) -> WebRTCConfig:
     """Return the Firebase project in the settings, with the TURN relay on if
-    ``turn_relay``.
+    ``use_turn_relay``.
 
     Raises:
         ValueError: A Firebase setting is missing.
@@ -238,7 +238,7 @@ def _webrtc_config_from_settings(turn_relay: bool) -> WebRTCConfig:
         firebase_project_id=settings.firebase_project_id,
         firebase_api_key=settings.firebase_api_key,
         firebase_emulator_host=settings.firebase_emulator_host,
-        turn_relay=turn_relay,
+        use_turn_relay=use_turn_relay,
     )
 
 

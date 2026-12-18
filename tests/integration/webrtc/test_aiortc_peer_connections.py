@@ -15,7 +15,7 @@ from aiortc import RTCDataChannel, RTCSctpTransport
 
 from syft.sync.connections.types import MessageKind
 from syft.sync.connections.webrtc.real.aiortc_peer_connections import (
-    MORE_CHUNKS,
+    MORE_CHUNKS_MARKER,
     AiortcPeerConnections,
 )
 from syft.sync.connections.webrtc.signaling.local_signaling import LocalSignaling
@@ -28,7 +28,7 @@ DS = "ds@example.com"
 PROPOSAL = MessageKind.PROPOSED_CHANGES
 EVENTS = MessageKind.FILE_EVENTS
 SLOW_LISTEN_SECONDS = 1.0
-CONNECT_SECONDS = 10
+CONNECT_WAIT_SECONDS = 10
 AIORTC_LOGGER = "syft.sync.connections.webrtc.real.aiortc_peer_connections"
 SHORT_LIFETIME_SECONDS = 1.0
 SHORT_DIRECT_CONNECT_TIMEOUT_SECONDS = 1.0
@@ -76,11 +76,11 @@ class MalformedTurnSignaling(LocalSignaling):
         super().__init__()
         self.ice_servers_failed = threading.Event()
 
-    async def ice_servers(self, email: str, relay: bool) -> IceServerSet:
+    async def fetch_ice_servers(self, email: str, relay: bool) -> IceServerSet:
         if email == DO:
             self.ice_servers_failed.set()
             raise KeyError("ice_servers")
-        return await super().ice_servers(email, relay)
+        return await super().fetch_ice_servers(email, relay)
 
 
 class CountingSignaling(LocalSignaling):
@@ -88,11 +88,11 @@ class CountingSignaling(LocalSignaling):
 
     def __init__(self):
         super().__init__()
-        self.ice_server_requests = 0
+        self.ice_server_request_count = 0
 
-    async def ice_servers(self, email: str, relay: bool) -> IceServerSet:
-        self.ice_server_requests += 1
-        return await super().ice_servers(email, relay)
+    async def fetch_ice_servers(self, email: str, relay: bool) -> IceServerSet:
+        self.ice_server_request_count += 1
+        return await super().fetch_ice_servers(email, relay)
 
 
 class FailingCloseSignaling(LocalSignaling):
@@ -124,7 +124,7 @@ class RecordingSignaling(LocalSignaling):
 class ExpiringSignaling(LocalSignaling):
     """LocalSignaling whose ICE servers expire after a moment."""
 
-    async def ice_servers(self, email: str, relay: bool) -> IceServerSet:
+    async def fetch_ice_servers(self, email: str, relay: bool) -> IceServerSet:
         return IceServerSet([], SHORT_LIFETIME_SECONDS)
 
 
@@ -135,15 +135,15 @@ class RelaySignaling(LocalSignaling):
 
     def __init__(self):
         super().__init__()
-        self.relay_requests: list[tuple[str, bool]] = []
+        self.ice_server_requests: list[tuple[str, bool]] = []
         self.dropped_first_offer = False
 
     def has_relay(self) -> bool:
         return True
 
-    async def ice_servers(self, email: str, relay: bool) -> IceServerSet:
-        self.relay_requests.append((email, relay))
-        return await super().ice_servers(email, relay)
+    async def fetch_ice_servers(self, email: str, relay: bool) -> IceServerSet:
+        self.ice_server_requests.append((email, relay))
+        return await super().fetch_ice_servers(email, relay)
 
     async def offer(self, sender: str, receiver: str, sdp: str) -> str:
         if not self.dropped_first_offer:
@@ -162,10 +162,10 @@ class DirectOnlySignaling(RelaySignaling):
 class ExpiringRelaySignaling(RelaySignaling):
     """RelaySignaling whose TURN credentials expire after a moment."""
 
-    async def ice_servers(self, email: str, relay: bool) -> IceServerSet:
-        ice_servers = await super().ice_servers(email, relay)
+    async def fetch_ice_servers(self, email: str, relay: bool) -> IceServerSet:
+        ice_server_set = await super().fetch_ice_servers(email, relay)
         lifetime_seconds = SHORT_LIFETIME_SECONDS if relay else None
-        return IceServerSet(ice_servers.servers, lifetime_seconds)
+        return IceServerSet(ice_server_set.servers, lifetime_seconds)
 
 
 class Network:
@@ -262,7 +262,7 @@ def test_large_message_arrives_whole(open_pair):
     assert message.data == data
 
 
-def test_channel_messages_stay_within_max_message_size(open_pair, monkeypatch):
+def test_chunks_stay_within_max_chunk_size(open_pair, monkeypatch):
     # The aiortc receiver needs quadratic time for a message above the maximum size.
     sizes: list[int] = []
     send = RTCDataChannel.send
@@ -281,7 +281,7 @@ def test_channel_messages_stay_within_max_message_size(open_pair, monkeypatch):
     assert max(sizes) <= RTCSctpTransport.getCapabilities().maxMessageSize
 
 
-def test_do_refuses_offer_from_peer_it_did_not_accept(open_pair):
+def test_do_refuses_offer_from_unaccepted_peer(open_pair):
     do, ds = open_pair
     do.accept_peers([])
 
@@ -313,7 +313,7 @@ def test_each_peer_connection_gets_new_ice_servers(tmp_path):
         ds.connect(DO)
 
         # Each connect makes a new peer connection on each side.
-        assert signaling.ice_server_requests == 4
+        assert signaling.ice_server_request_count == 4
     finally:
         do.close()
         ds.close()
@@ -341,7 +341,7 @@ def test_lower_email_sends_offer_after_hellos():
         accept_and_connect_to_peers(do, [DS])
         accept_and_connect_to_peers(ds, [DO])
 
-        assert ds_opened.wait(CONNECT_SECONDS)
+        assert ds_opened.wait(CONNECT_WAIT_SECONDS)
         assert signaling.offerers == [min(DO, DS)]
     finally:
         do.close()
@@ -359,14 +359,14 @@ def test_offering_side_connects_again_before_credentials_expire():
         accept_and_connect_to_peers(do, [DS])
         accept_and_connect_to_peers(ds, [DO])
 
-        assert opened_on_ds.get(timeout=CONNECT_SECONDS) == DO
-        assert opened_on_ds.get(timeout=CONNECT_SECONDS) == DO
+        assert opened_on_ds.get(timeout=CONNECT_WAIT_SECONDS) == DO
+        assert opened_on_ds.get(timeout=CONNECT_WAIT_SECONDS) == DO
     finally:
         do.close()
         ds.close()
 
 
-def test_peer_that_signs_in_again_gets_new_channel():
+def test_restarted_peer_gets_new_channel():
     signaling = LocalSignaling()
     do = AiortcPeerConnections(signaling)
     first_ds = AiortcPeerConnections(signaling)
@@ -375,14 +375,14 @@ def test_peer_that_signs_in_again_gets_new_channel():
     first_ds.open(DS, lambda peer: first_opened.set(), ignore)
     accept_and_connect_to_peers(do, [DS])
     accept_and_connect_to_peers(first_ds, [DO])
-    assert first_opened.wait(CONNECT_SECONDS)
+    assert first_opened.wait(CONNECT_WAIT_SECONDS)
     first_ds.close()
     second_ds = AiortcPeerConnections(signaling)
     second_ds.open(DS, lambda peer: second_opened.set(), ignore)
     try:
         accept_and_connect_to_peers(second_ds, [DO])
 
-        assert second_opened.wait(CONNECT_SECONDS)
+        assert second_opened.wait(CONNECT_WAIT_SECONDS)
     finally:
         do.close()
         second_ds.close()
@@ -402,7 +402,7 @@ def test_lost_channel_opens_again_at_next_connect_to_peers(monkeypatch):
     try:
         accept_and_connect_to_peers(do, [DS])
         accept_and_connect_to_peers(ds, [DO])
-        assert opened_on_ds.get(timeout=CONNECT_SECONDS) == DO
+        assert opened_on_ds.get(timeout=CONNECT_WAIT_SECONDS) == DO
         network.down = True
         time.sleep(CHANNEL_END_SECONDS)
         network.down = False
@@ -411,9 +411,9 @@ def test_lost_channel_opens_again_at_next_connect_to_peers(monkeypatch):
         accept_and_connect_to_peers(do, [DS])
         accept_and_connect_to_peers(ds, [DO])
 
-        assert opened_on_ds.get(timeout=CONNECT_SECONDS) == DO
+        assert opened_on_ds.get(timeout=CONNECT_WAIT_SECONDS) == DO
         ds.send(DO, b"hello")
-        assert frames_on_do.get(timeout=CONNECT_SECONDS) == (DS, b"hello")
+        assert frames_on_do.get(timeout=CONNECT_WAIT_SECONDS) == (DS, b"hello")
     finally:
         do.close()
         ds.close()
@@ -429,7 +429,9 @@ def test_connected_peer_gets_no_hello_on_connect_to_peers():
     try:
         accept_and_connect_to_peers(do, [DS])
         accept_and_connect_to_peers(ds, [DO])
-        assert do_opened.wait(CONNECT_SECONDS) and ds_opened.wait(CONNECT_SECONDS)
+        assert do_opened.wait(CONNECT_WAIT_SECONDS) and ds_opened.wait(
+            CONNECT_WAIT_SECONDS
+        )
         signaling.hellos.clear()
 
         accept_and_connect_to_peers(do, [DS])
@@ -461,14 +463,14 @@ def test_connect_tries_relay_when_direct_attempt_does_not_open(monkeypatch, capl
 
         ds.connect(DO)
 
-        assert opened_on_do.get(timeout=CONNECT_SECONDS) == DS
+        assert opened_on_do.get(timeout=CONNECT_WAIT_SECONDS) == DS
         relay_flags_of_ds = [
-            relay for email, relay in signaling.relay_requests if email == DS
+            relay for email, relay in signaling.ice_server_requests if email == DS
         ]
         assert relay_flags_of_ds == [False, True]
         # The answering side asks for no relay, though its signaling has one.
         relay_flags_of_do = [
-            relay for email, relay in signaling.relay_requests if email == DO
+            relay for email, relay in signaling.ice_server_requests if email == DO
         ]
         assert relay_flags_of_do == [False]
         assert f"Connected to {DO} with the TURN relay" in caplog.text
@@ -496,10 +498,10 @@ def test_reconnect_before_credentials_expire_skips_direct_attempt(monkeypatch):
 
         ds.connect(DO)
 
-        assert opened_on_do.get(timeout=CONNECT_SECONDS) == DS
-        assert opened_on_do.get(timeout=CONNECT_SECONDS) == DS
+        assert opened_on_do.get(timeout=CONNECT_WAIT_SECONDS) == DS
+        assert opened_on_do.get(timeout=CONNECT_WAIT_SECONDS) == DS
         relay_flags_of_ds = [
-            relay for email, relay in signaling.relay_requests if email == DS
+            relay for email, relay in signaling.ice_server_requests if email == DS
         ]
         assert relay_flags_of_ds[:3] == [False, True, True]
     finally:
@@ -543,12 +545,12 @@ def test_bad_chunk_drops_incomplete_frame_and_keeps_channel():
     try:
         accept_and_connect_to_peers(do, [DS])
         accept_and_connect_to_peers(ds, [DO])
-        assert opened_on_ds.get(timeout=CONNECT_SECONDS) == DO
+        assert opened_on_ds.get(timeout=CONNECT_WAIT_SECONDS) == DO
 
-        ds._run(send_raw_chunks(ds, DO, [MORE_CHUNKS + b"partial", b"\x07bad"]))
+        ds._run(send_raw_chunks(ds, DO, [MORE_CHUNKS_MARKER + b"partial", b"\x07bad"]))
         ds.send(DO, b"hello")
 
-        assert frames_on_do.get(timeout=CONNECT_SECONDS) == (DS, b"hello")
+        assert frames_on_do.get(timeout=CONNECT_WAIT_SECONDS) == (DS, b"hello")
     finally:
         do.close()
         ds.close()
@@ -577,7 +579,7 @@ def test_direct_connect_cancels_reconnect_of_relayed_connection(monkeypatch, cap
         time.sleep(RECONNECT_WAIT_SECONDS)
 
         relay_flags_of_ds = [
-            relay for email, relay in signaling.relay_requests if email == DS
+            relay for email, relay in signaling.ice_server_requests if email == DS
         ]
         assert relay_flags_of_ds == [False, True, False]
         assert f"Connected to {DO} directly" in caplog.text
@@ -588,8 +590,8 @@ def test_direct_connect_cancels_reconnect_of_relayed_connection(monkeypatch, cap
 
 def test_second_connection_of_email_closes_first(tmp_path, capsys):
     signaling = LocalSignaling()
-    first = WebRTCP2PConnection.over_aiortc(DO, tmp_path / "first", signaling)
-    second = WebRTCP2PConnection.over_aiortc(DO, tmp_path / "second", signaling)
+    first = WebRTCP2PConnection.open_over_aiortc(DO, tmp_path / "first", signaling)
+    second = WebRTCP2PConnection.open_over_aiortc(DO, tmp_path / "second", signaling)
     try:
         with pytest.raises(ConnectionError, match="not open"):
             first.accept_peers([DS])
@@ -620,7 +622,7 @@ def test_unexpected_connect_failure_reaches_background_errors():
     try:
         accept_and_connect_to_peers(do, [DS])
         accept_and_connect_to_peers(ds, [DO])
-        assert signaling.ice_servers_failed.wait(CONNECT_SECONDS)
+        assert signaling.ice_servers_failed.wait(CONNECT_WAIT_SECONDS)
 
         with pytest.raises(
             ConnectionError, match=f"Could not connect to {DS}: KeyError"

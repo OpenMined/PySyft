@@ -26,12 +26,12 @@ STREAM_READ_TIMEOUT_SECONDS = 90
 MAX_REDIRECTS = 5
 REDIRECT_STATUSES = (301, 302, 307, 308)
 # Firebase ends a stream with this event when its ID token expires.
-AUTH_REVOKED = "auth_revoked"
-KEEP_ALIVE = "keep-alive"
+AUTH_REVOKED_EVENT = "auth_revoked"
+KEEP_ALIVE_EVENT = "keep-alive"
 # "put" replaces the data at a path; "patch" updates its children.
-PUT = "put"
-PATCH = "patch"
-CHANGE_EVENTS = (PUT, PATCH)
+PUT_EVENT = "put"
+PATCH_EVENT = "patch"
+CHANGE_EVENTS = (PUT_EVENT, PATCH_EVENT)
 
 
 def email_key(email: str) -> str:
@@ -57,7 +57,7 @@ def email_of_key(key: str) -> str:
 
 @dataclass(frozen=True)
 class FirebaseStreamEvent:
-    # PUT or PATCH.
+    # PUT_EVENT or PATCH_EVENT.
     kind: str
     # The path under the streamed path; "/" is the streamed path itself.
     path: str
@@ -187,10 +187,10 @@ class FirebaseDatabaseStream:
                 self._on_event(
                     FirebaseStreamEvent(kind, change["path"], change["data"])
                 )
-            elif kind == AUTH_REVOKED:
+            elif kind == AUTH_REVOKED_EVENT:
                 self._database.expire_id_token()
                 return
-            elif kind != KEEP_ALIVE:
+            elif kind != KEEP_ALIVE_EVENT:
                 raise ConnectionError(f"Firebase sent {kind!r}: {data}")
         if not self._closing:
             raise ConnectionError("Firebase closed the stream")
@@ -245,8 +245,8 @@ def checked_stream(
         FirebaseRequestError: ``response`` has an error status.
     """
     if response.status != 200:
-        reason = response.read().decode(errors="replace")
-        raise FirebaseRequestError(without_query(url), response.status, reason)
+        body = response.read().decode(errors="replace")
+        raise FirebaseRequestError(without_query(url), response.status, body)
     return response
 
 

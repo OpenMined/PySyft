@@ -70,7 +70,7 @@ class WebRTCP2PConnection(P2PConnection):
         self._peer_connections: PeerConnections | None = None
 
     @classmethod
-    def over_aiortc(
+    def open_over_aiortc(
         cls, email: str, syftbox_folder: Path, signaling: Signaling
     ) -> "WebRTCP2PConnection":
         """Return a connection that reaches peers over aiortc, through
@@ -104,18 +104,18 @@ class WebRTCP2PConnection(P2PConnection):
 
     def connect(self, peer: str) -> None:
         """Open a channel to ``peer``; return once it is open."""
-        self._open_peer_connections().connect(peer)
+        self._require_open_peer_connections().connect(peer)
 
     def accept_peers(self, peers: list[str]) -> None:
-        self._open_peer_connections().accept_peers(peers)
+        self._require_open_peer_connections().accept_peers(peers)
 
     def maybe_connect_to_peers(self, peers: list[str]) -> None:
-        self._open_peer_connections().maybe_connect_to_peers(peers)
+        self._require_open_peer_connections().maybe_connect_to_peers(peers)
 
     def maybe_raise_background_errors(self) -> None:
-        self._open_peer_connections().maybe_raise_background_errors()
+        self._require_open_peer_connections().maybe_raise_background_errors()
 
-    def _open_peer_connections(self) -> PeerConnections:
+    def _require_open_peer_connections(self) -> PeerConnections:
         """Return the peer connections of this connection.
 
         Raises:
@@ -188,7 +188,7 @@ class WebRTCP2PConnection(P2PConnection):
         have none."""
         with self._lock:
             self._receipt_arrived.wait_for(self._all_delivered, timeout)
-            return self._peers_with_unconfirmed_messages()
+            return self._peers_without_receipts()
 
     def wait_until_delivered(self, timeout: float = DELIVERY_TIMEOUT_SECONDS) -> None:
         """Wait until every queued message has a receipt from its peer. Raises
@@ -237,9 +237,9 @@ class WebRTCP2PConnection(P2PConnection):
             self._peer_connections.send(peer, frame.model_dump_json().encode())
 
     def _all_delivered(self) -> bool:
-        return not self._peers_with_unconfirmed_messages()
+        return not self._peers_without_receipts()
 
-    def _peers_with_unconfirmed_messages(self) -> list[str]:
+    def _peers_without_receipts(self) -> list[str]:
         outgoing = self._folder / OUTGOING_DIR
         if not outgoing.exists():
             return []

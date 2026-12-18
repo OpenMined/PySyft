@@ -14,8 +14,8 @@ from syft.sync.connections.webrtc.real.aiortc_peer_connections import (
 )
 from tests.integration.webrtc.firebase_emulators import (
     end_stream,
-    signaling_of,
-    signalings_of_peers,
+    sign_in_signaling_with_peers,
+    sign_in_peer_signalings,
 )
 from tests.integration.webrtc.utils import accept_and_connect_to_peers
 
@@ -58,7 +58,7 @@ def open_recording(
 
 
 def test_peers_connect_after_hellos(tmp_path):
-    do_signaling, ds_signaling = signalings_of_peers(DO, DS, tmp_path)
+    do_signaling, ds_signaling = sign_in_peer_signalings(DO, DS, tmp_path)
     do = AiortcPeerConnections(do_signaling)
     ds = AiortcPeerConnections(ds_signaling)
     do_opened, ds_opened = threading.Event(), threading.Event()
@@ -78,10 +78,12 @@ def test_peers_connect_after_hellos(tmp_path):
 
 
 def test_do_exchanges_frames_with_two_dss_at_once(tmp_path):
-    peers_of = {DO: [OFFERING_DS, DS], OFFERING_DS: [DO], DS: [DO]}
+    peers_by_email = {DO: [OFFERING_DS, DS], OFFERING_DS: [DO], DS: [DO]}
     clients = {
-        email: AiortcPeerConnections(signaling_of(email, peers, tmp_path))
-        for email, peers in peers_of.items()
+        email: AiortcPeerConnections(
+            sign_in_signaling_with_peers(email, peers, tmp_path)
+        )
+        for email, peers in peers_by_email.items()
     }
     opened: queue.Queue[tuple[str, str]] = queue.Queue()
     frames: queue.Queue[tuple[str, str, bytes]] = queue.Queue()
@@ -89,7 +91,7 @@ def test_do_exchanges_frames_with_two_dss_at_once(tmp_path):
         open_recording(client, email, opened, frames)
     try:
         for email, client in clients.items():
-            accept_and_connect_to_peers(client, peers_of[email])
+            accept_and_connect_to_peers(client, peers_by_email[email])
         channels = {opened.get(timeout=TIMEOUT_SECONDS) for _ in range(4)}
         assert channels == {(DO, OFFERING_DS), (DO, DS), (OFFERING_DS, DO), (DS, DO)}
 
@@ -109,8 +111,8 @@ def test_do_exchanges_frames_with_two_dss_at_once(tmp_path):
             client.close()
 
 
-def test_peer_that_signs_in_later_gets_connected(tmp_path):
-    do_signaling, ds_signaling = signalings_of_peers(DO, DS, tmp_path)
+def test_peer_listening_later_gets_connected(tmp_path):
+    do_signaling, ds_signaling = sign_in_peer_signalings(DO, DS, tmp_path)
     do = AiortcPeerConnections(do_signaling)
     ds = AiortcPeerConnections(ds_signaling)
     ds_opened = threading.Event()
@@ -127,8 +129,8 @@ def test_peer_that_signs_in_later_gets_connected(tmp_path):
         ds.close()
 
 
-def test_ended_signaling_session_signs_in_again_and_is_reported(tmp_path):
-    do_signaling, ds_signaling = signalings_of_peers(DO, DS, tmp_path)
+def test_ended_signaling_session_listens_again_and_is_reported(tmp_path):
+    do_signaling, ds_signaling = sign_in_peer_signalings(DO, DS, tmp_path)
     do = AiortcPeerConnections(do_signaling)
     ds = AiortcPeerConnections(ds_signaling)
     ds_opened = threading.Event()
@@ -151,7 +153,7 @@ def test_ended_signaling_session_signs_in_again_and_is_reported(tmp_path):
 
 
 def test_refused_offer_reaches_offerer(tmp_path):
-    do_signaling, ds_signaling = signalings_of_peers(DO, DS, tmp_path)
+    do_signaling, ds_signaling = sign_in_peer_signalings(DO, DS, tmp_path)
 
     async def refuse(sender: str, sdp: str) -> str:
         raise ConnectionRefusedError(f"{sender} is not a peer of {DS}")
@@ -174,7 +176,7 @@ def test_refused_offer_reaches_offerer(tmp_path):
 
 
 def test_offer_sent_before_listen_is_not_answered(tmp_path):
-    do_signaling, ds_signaling = signalings_of_peers(DO, DS, tmp_path)
+    do_signaling, ds_signaling = sign_in_peer_signalings(DO, DS, tmp_path)
     offerers: list[str] = []
 
     async def record_offer(sender: str, sdp: str) -> str:
@@ -208,7 +210,7 @@ def test_offer_sent_before_listen_is_not_answered(tmp_path):
 
 
 def test_failed_answer_reaches_on_answer_failed(tmp_path):
-    do_signaling, ds_signaling = signalings_of_peers(DO, DS, tmp_path)
+    do_signaling, ds_signaling = sign_in_peer_signalings(DO, DS, tmp_path)
     failures: list[ConnectionError] = []
 
     async def fail_to_answer(sender: str, sdp: str) -> str:
@@ -237,8 +239,8 @@ def test_failed_answer_reaches_on_answer_failed(tmp_path):
 
 
 def test_refused_hello_does_not_stop_later_hellos(tmp_path):
-    do_signaling = signaling_of(DO, [], tmp_path)
-    ds_signaling = signaling_of(DS, [DO], tmp_path)
+    do_signaling = sign_in_signaling_with_peers(DO, [], tmp_path)
+    ds_signaling = sign_in_signaling_with_peers(DS, [DO], tmp_path)
     hellos_on_ds: list[str] = []
 
     async def answer(sender: str, sdp: str) -> str:

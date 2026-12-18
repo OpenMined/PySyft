@@ -33,8 +33,10 @@ pytestmark = pytest.mark.usefixtures("firebase_emulators")
 
 def webrtc_with_drive_config(config: SyftboxManagerConfig) -> SyftboxManagerConfig:
     drive_config = GdriveConnectionConfig(email=config.email)
-    router = ConnectionRouterConfig.webrtc_with_drive(EMULATOR_CONFIG, drive_config)
-    return config.model_copy(update={"connection_router_config": router})
+    router_config = ConnectionRouterConfig.webrtc_with_drive(
+        EMULATOR_CONFIG, drive_config
+    )
+    return config.model_copy(update={"connection_router_config": router_config})
 
 
 @pytest.fixture
@@ -50,14 +52,19 @@ def webrtc_with_drive_pair(monkeypatch):
     )
     sign_in(do_config.email, do_config.syftbox_folder)
     sign_in(ds_config.email, ds_config.syftbox_folder)
-    do_drive, ds_drive = mock_drive_service.pair_with_mock_service(
+    do_cached_client, ds_cached_client = mock_drive_service.pair_with_mock_service(
         do_config.email, ds_config.email
     )
-    drive_by_email = {do_config.email: do_drive, ds_config.email: ds_drive}
+    cached_client_by_email = {
+        do_config.email: do_cached_client,
+        ds_config.email: ds_cached_client,
+    }
     monkeypatch.setattr(
         DriveCachedClient,
         "from_config",
-        classmethod(lambda cls, drive_config: drive_by_email[drive_config.email]),
+        classmethod(
+            lambda cls, drive_config: cached_client_by_email[drive_config.email]
+        ),
     )
     ds_manager, do_manager = SyftboxManager._test_pair(
         do_config,

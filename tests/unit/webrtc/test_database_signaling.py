@@ -98,7 +98,7 @@ def ignore(*args: object) -> None:
     pass
 
 
-def test_failed_listen_is_no_ended_session():
+def test_failed_listen_does_not_call_on_closed():
     ended: list[ConnectionError] = []
 
     async def listen() -> None:
@@ -114,7 +114,7 @@ def test_failed_listen_is_no_ended_session():
 
 
 STUN_SERVERS = [{"urls": "stun:stun.example.com:3478"}]
-TURN_SERVERS = IceServerSet(
+TURN_SERVER_SET = IceServerSet(
     [{"urls": "turn:turn.example.com:3478", "username": "u", "credential": "c"}],
     14400.0,
 )
@@ -124,52 +124,62 @@ class FakeTurnClient:
     """A TURN client that counts its requests for credentials."""
 
     def __init__(self):
-        self.requests = 0
+        self.request_count = 0
 
-    async def ice_servers(self) -> IceServerSet:
-        self.requests += 1
-        return TURN_SERVERS
+    async def fetch_ice_servers(self) -> IceServerSet:
+        self.request_count += 1
+        return TURN_SERVER_SET
 
 
 def test_direct_ice_servers_hold_only_stun():
     turn_client = FakeTurnClient()
     signaling = FirebaseSignaling(RefusingDatabase(), STUN_SERVERS, turn_client)
 
-    ice_servers = asyncio.run(signaling.ice_servers("ds@example.com", relay=False))
+    ice_server_set = asyncio.run(
+        signaling.fetch_ice_servers("ds@example.com", relay=False)
+    )
 
-    assert ice_servers == IceServerSet(STUN_SERVERS, None)
-    assert turn_client.requests == 0
+    assert ice_server_set == IceServerSet(STUN_SERVERS, None)
+    assert turn_client.request_count == 0
 
 
 def test_relay_ice_servers_add_turn_credentials():
     signaling = FirebaseSignaling(RefusingDatabase(), STUN_SERVERS, FakeTurnClient())
 
-    ice_servers = asyncio.run(signaling.ice_servers("ds@example.com", relay=True))
+    ice_server_set = asyncio.run(
+        signaling.fetch_ice_servers("ds@example.com", relay=True)
+    )
 
-    expected_servers = [*STUN_SERVERS, *TURN_SERVERS.servers]
-    assert ice_servers == IceServerSet(expected_servers, TURN_SERVERS.lifetime_seconds)
+    expected_servers = [*STUN_SERVERS, *TURN_SERVER_SET.servers]
+    assert ice_server_set == IceServerSet(
+        expected_servers, TURN_SERVER_SET.lifetime_seconds
+    )
 
 
-def signaling_of_real_project(tmp_path, turn_relay: bool) -> FirebaseSignaling:
+def signaling_of_real_project(tmp_path, use_turn_relay: bool) -> FirebaseSignaling:
     """The signaling of a real project, built with no network call."""
     config = WebRTCConfig(firebase_project_id="syft-test", firebase_api_key="k")
     project = FirebaseProject.from_config(config)
     session = FirebaseSession(project, tmp_path / "session.json", "refresh-token")
     database = FirebaseDatabaseClient(project, session)
-    return FirebaseSignaling.from_project(project, session, database, turn_relay)
+    return FirebaseSignaling.from_project(project, session, database, use_turn_relay)
 
 
 def test_signaling_without_turn_relay_has_no_relay(tmp_path):
-    assert signaling_of_real_project(tmp_path, turn_relay=False).has_relay() is False
+    assert (
+        signaling_of_real_project(tmp_path, use_turn_relay=False).has_relay() is False
+    )
 
 
 def test_signaling_with_turn_relay_has_relay(tmp_path):
-    assert signaling_of_real_project(tmp_path, turn_relay=True).has_relay() is True
+    assert signaling_of_real_project(tmp_path, use_turn_relay=True).has_relay() is True
 
 
 def test_signaling_of_real_project_uses_public_stun(tmp_path):
-    signaling = signaling_of_real_project(tmp_path, turn_relay=False)
+    signaling = signaling_of_real_project(tmp_path, use_turn_relay=False)
 
-    ice_servers = asyncio.run(signaling.ice_servers("ds@example.com", relay=False))
+    ice_server_set = asyncio.run(
+        signaling.fetch_ice_servers("ds@example.com", relay=False)
+    )
 
-    assert ice_servers == IceServerSet([{"urls": PUBLIC_STUN_URL}], None)
+    assert ice_server_set == IceServerSet([{"urls": PUBLIC_STUN_URL}], None)

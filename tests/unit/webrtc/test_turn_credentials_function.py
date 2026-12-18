@@ -17,8 +17,8 @@ FUNCTIONS_FOLDER = Path(__file__).parents[3] / "infra" / "firebase" / "functions
 # verify_id_token raises a ValueError like this one when the function's
 # project is not set up.
 SERVER_DETAIL = "Failed to ascertain project ID from the credential"
-DS_TOKEN = {"email": "DS@example.com", "email_verified": True}
-# The acl/ key of DS_TOKEN's email, and of a peer that it accepts.
+DS_DECODED_TOKEN = {"email": "DS@example.com", "email_verified": True}
+# The acl/ key of DS_DECODED_TOKEN's email, and of a peer that it accepts.
 DS_KEY = "ds@example,com"
 DO_KEY = "do@example,com"
 ICE_SERVERS = [{"urls": "turn:turn.example.com:3478"}]
@@ -33,7 +33,7 @@ def refuse_token(token: str) -> dict:
 
 
 def accept_ds_token(token: str) -> dict:
-    return DS_TOKEN
+    return DS_DECODED_TOKEN
 
 
 class Request:

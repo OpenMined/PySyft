@@ -13,7 +13,7 @@ TURN_FUNCTION_URL = (
 # The default Realtime Database of a project, in us-central1.
 DATABASE_URL = "https://{database}.firebaseio.com"
 PUBLIC_STUN_URL = "stun:stun.l.google.com:19302"
-DEFAULT_DATABASE = "{project_id}-default-rtdb"
+DEFAULT_DATABASE_NAME = "{project_id}-default-rtdb"
 # The emulator ports in infra/firebase/firebase.json.
 AUTH_EMULATOR_PORT = 9099
 DATABASE_EMULATOR_PORT = 9000
@@ -50,7 +50,7 @@ class FirebaseProject:
                 auth_url=AUTH_URL,
                 token_url=TOKEN_URL,
                 database_url=DATABASE_URL.format(
-                    database=DEFAULT_DATABASE.format(
+                    database=DEFAULT_DATABASE_NAME.format(
                         project_id=config.firebase_project_id
                     )
                 ),
@@ -60,16 +60,18 @@ class FirebaseProject:
                 ),
                 stun_urls=(PUBLIC_STUN_URL,),
             )
-        auth_emulator = f"http://{config.firebase_emulator_host}:{AUTH_EMULATOR_PORT}"
+        auth_emulator_url = (
+            f"http://{config.firebase_emulator_host}:{AUTH_EMULATOR_PORT}"
+        )
         return cls(
             project_id=config.firebase_project_id,
             api_key=config.firebase_api_key,
-            auth_url=f"{auth_emulator}/identitytoolkit.googleapis.com/v1",
-            token_url=f"{auth_emulator}/securetoken.googleapis.com/v1",
+            auth_url=f"{auth_emulator_url}/identitytoolkit.googleapis.com/v1",
+            token_url=f"{auth_emulator_url}/securetoken.googleapis.com/v1",
             database_url=(
                 f"http://{config.firebase_emulator_host}:{DATABASE_EMULATOR_PORT}"
             ),
-            database_namespace=DEFAULT_DATABASE.format(
+            database_namespace=DEFAULT_DATABASE_NAME.format(
                 project_id=config.firebase_project_id
             ),
             turn_function_url=None,

@@ -13,11 +13,11 @@ REQUEST_TIMEOUT_SECONDS = 20
 class FirebaseRequestError(ConnectionError):
     """A Firebase REST API refused a request."""
 
-    def __init__(self, url: str, status: int, reason: str):
-        super().__init__(f"{url} answered {status}: {reason}")
+    def __init__(self, url: str, status: int, body: str):
+        super().__init__(f"{url} answered {status}: {body}")
         self.status = status
         # The body of the answer, such as a JSON error.
-        self.reason = reason
+        self.body = body
 
 
 def post_json(url: str, body: Any, id_token: str | None = None) -> Any:
@@ -61,8 +61,8 @@ def send_request(request: urllib.request.Request) -> Any:
         ) as response:
             return json.load(response)
     except urllib.error.HTTPError as err:
-        reason = err.read().decode(errors="replace")
-        raise FirebaseRequestError(url, err.code, reason) from err
+        body = err.read().decode(errors="replace")
+        raise FirebaseRequestError(url, err.code, body) from err
     except OSError as err:
         raise ConnectionUnavailableError(f"Could not reach {url}: {err}") from err
 

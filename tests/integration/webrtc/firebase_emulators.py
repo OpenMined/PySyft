@@ -40,8 +40,8 @@ FIREBASE_TOOLS = "firebase-tools@15.35.0"
 FIREBASE_FOLDER = Path(__file__).parents[3] / "infra" / "firebase"
 START_TIMEOUT_SECONDS = 120
 STOP_TIMEOUT_SECONDS = 30
-AUTH_EMULATOR = f"http://{EMULATOR_HOST}:{AUTH_EMULATOR_PORT}"
-DATABASE_EMULATOR = f"http://{EMULATOR_HOST}:{DATABASE_EMULATOR_PORT}"
+AUTH_EMULATOR_URL = f"http://{EMULATOR_HOST}:{AUTH_EMULATOR_PORT}"
+DATABASE_EMULATOR_URL = f"http://{EMULATOR_HOST}:{DATABASE_EMULATOR_PORT}"
 EMULATOR_PROJECT_PATH = f"emulator/v1/projects/{PROJECT_ID}"
 EMULATOR_PORTS = (AUTH_EMULATOR_PORT, DATABASE_EMULATOR_PORT)
 
@@ -120,19 +120,19 @@ def stop_emulators(process: subprocess.Popen) -> None:
 
 def clear_emulators() -> None:
     """Delete every user and all data."""
-    accounts = f"{AUTH_EMULATOR}/{EMULATOR_PROJECT_PATH}/accounts"
+    accounts = f"{AUTH_EMULATOR_URL}/{EMULATOR_PROJECT_PATH}/accounts"
     urllib.request.urlopen(urllib.request.Request(accounts, method="DELETE")).close()
     # The emulator lets "owner" pass every rule.
-    root = f"{DATABASE_EMULATOR}/.json?ns={EMULATOR_PROJECT.database_namespace}"
+    root = f"{DATABASE_EMULATOR_URL}/.json?ns={EMULATOR_PROJECT.database_namespace}"
     headers = {"Authorization": "Bearer owner"}
     request = urllib.request.Request(root, headers=headers, method="DELETE")
     urllib.request.urlopen(request).close()
 
 
-def emailed_link(email: str) -> str:
+def fetch_emailed_link(email: str) -> str:
     """Return the last sign-in link that the Auth emulator sent to ``email``."""
     with urllib.request.urlopen(
-        f"{AUTH_EMULATOR}/{EMULATOR_PROJECT_PATH}/oobCodes"
+        f"{AUTH_EMULATOR_URL}/{EMULATOR_PROJECT_PATH}/oobCodes"
     ) as reply:
         codes = json.load(reply)["oobCodes"]
     links = [
@@ -149,33 +149,37 @@ def sign_in(email: str, syftbox_folder: Path) -> FirebaseSession:
     ``syftbox_folder``."""
     session_path = firebase_session_path(syftbox_folder, PROJECT_ID)
     sign_in_with_emailed_link(
-        EMULATOR_PROJECT, email, session_path, lambda: emailed_link(email)
+        EMULATOR_PROJECT, email, session_path, lambda: fetch_emailed_link(email)
     )
     return FirebaseSession(
         EMULATOR_PROJECT, session_path, load_refresh_token(session_path)
     )
 
 
-def database_of(email: str, syftbox_folder: Path) -> FirebaseDatabaseClient:
+def sign_in_database(email: str, syftbox_folder: Path) -> FirebaseDatabaseClient:
     """The Realtime Database of ``email``, signed in to the emulators."""
     return FirebaseDatabaseClient(EMULATOR_PROJECT, sign_in(email, syftbox_folder))
 
 
-def signaling_of(email: str, peers: list[str], folder: Path) -> FirebaseSignaling:
+def sign_in_signaling_with_peers(
+    email: str, peers: list[str], folder: Path
+) -> FirebaseSignaling:
     """The signaling of ``email``, who accepts ``peers``, with no ICE servers."""
-    database = database_of(email, folder / email)
+    database = sign_in_database(email, folder / email)
     for peer in peers:
         database.put(f"acl/{email_key(email)}/{email_key(peer)}", True)
     return FirebaseSignaling(database, stun_servers=[], turn_client=None)
 
 
-def signalings_of_peers(
+def sign_in_peer_signalings(
     first: str, second: str, folder: Path
 ) -> tuple[FirebaseSignaling, FirebaseSignaling]:
     """The signalings of two users who accept each other, with no ICE servers."""
-    return signaling_of(first, [second], folder), signaling_of(second, [first], folder)
+    return sign_in_signaling_with_peers(
+        first, [second], folder
+    ), sign_in_signaling_with_peers(second, [first], folder)
 
 
 def end_stream(signaling: FirebaseSignaling) -> None:
     """Cut the stream of ``signaling``, as a lost network does."""
-    signaling._inbox_session.stream._socket.shutdown(socket.SHUT_RDWR)
+    signaling._signaling_session.stream._socket.shutdown(socket.SHUT_RDWR)

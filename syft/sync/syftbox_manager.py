@@ -172,7 +172,7 @@ def resolve_persist_owner_state(
     return persist_owner_state
 
 
-def check_collections_transport(
+def check_no_collection_specs_over_webrtc(
     connection_router_config: ConnectionRouterConfig,
     collection_specs: list["CollectionSyncSpec"],
 ) -> None:
@@ -259,7 +259,9 @@ class SyftboxManagerConfig(BaseModel):
             syftbox_folder, email, collection_specs
         )
         collection_variants = default_collection_variants(collection_specs)
-        check_collections_transport(connection_router_config, collection_specs)
+        check_no_collection_specs_over_webrtc(
+            connection_router_config, collection_specs
+        )
         persist_owner_state = resolve_persist_owner_state(
             connection_router_config, persist_owner_state
         )
@@ -346,7 +348,9 @@ class SyftboxManagerConfig(BaseModel):
         )
         collection_variants = default_collection_variants(collection_specs)
 
-        check_collections_transport(connection_router_config, collection_specs)
+        check_no_collection_specs_over_webrtc(
+            connection_router_config, collection_specs
+        )
         persist_owner_state = resolve_persist_owner_state(
             connection_router_config, persist_owner_state
         )
@@ -798,9 +802,9 @@ class SyftboxManager(BaseModelCallbackMixin):
         session = FirebaseSession.from_saved(project, config.syftbox_folder)
         database = FirebaseDatabaseClient(project, session)
         signaling = FirebaseSignaling.from_project(
-            project, session, database, webrtc_config.turn_relay
+            project, session, database, webrtc_config.use_turn_relay
         )
-        p2p_con = WebRTCP2PConnection.over_aiortc(
+        p2p_con = WebRTCP2PConnection.open_over_aiortc(
             config.email, config.syftbox_folder, signaling
         )
         peering_config = FirebaseDatabasePeeringConfig(config.email)
@@ -1490,7 +1494,7 @@ class SyftboxManager(BaseModelCallbackMixin):
             self.datasite_watcher_syncer.datasite_watcher_cache.clear_cache()
         self.peer_manager.clear_caches()
 
-    def _report_peers_without_delete_events(self) -> None:
+    def _wait_and_report_peers_without_receipts(self) -> None:
         """Wait for the receipts of the delete events, and name the peers that
         did not confirm them. Over WebRTC, the reset deletes the outgoing queue,
         so such a peer never gets the events."""
@@ -1593,7 +1597,7 @@ class SyftboxManager(BaseModelCallbackMixin):
         # Broadcast delete events after file deletion but before cache reset
         if broadcast_delete_events and self.has_do_role and peer_emails and file_hashes:
             self._broadcast_delete_events(peer_emails, file_hashes)
-            self._report_peers_without_delete_events()
+            self._wait_and_report_peers_without_receipts()
 
         # Clear in-memory caches and filesystem cache contents
         self._clear_caches()

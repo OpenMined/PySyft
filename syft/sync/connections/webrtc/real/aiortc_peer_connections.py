@@ -39,28 +39,28 @@ DIRECT_CONNECT_TIMEOUT_SECONDS = 10.0
 CHANNEL_LABEL = "syft"
 # The offering side opens a new peer connection through the relay after this
 # part of the lifetime of its TURN credentials.
-CREDENTIALS_REFRESH_FRACTION = 0.9
+RECONNECT_LIFETIME_FRACTION = 0.9
 # The maximum message size that aiortc advertises. For each 1200-byte SCTP fragment
 # that arrives, aiortc's InboundStream.pop_messages scans all earlier fragments of
 # the message. Therefore the receive time grows with the square of the message size.
-MAX_MESSAGE_BYTES = RTCSctpTransport.getCapabilities().maxMessageSize
+MAX_CHUNK_BYTES = RTCSctpTransport.getCapabilities().maxMessageSize
 # The first byte of each chunk tells whether more chunks of the frame follow.
-MORE_CHUNKS = b"\x00"
-LAST_CHUNK = b"\x01"
-CHUNK_PAYLOAD_BYTES = MAX_MESSAGE_BYTES - len(LAST_CHUNK)
+MORE_CHUNKS_MARKER = b"\x00"
+LAST_CHUNK_MARKER = b"\x01"
+CHUNK_PAYLOAD_BYTES = MAX_CHUNK_BYTES - len(LAST_CHUNK_MARKER)
 
 
 def split_frame_into_chunks(frame: bytes) -> list[bytes]:
-    """Split ``frame`` into chunks of at most ``MAX_MESSAGE_BYTES`` each.
+    """Split ``frame`` into chunks of at most ``MAX_CHUNK_BYTES`` each.
 
     Returns:
-        The chunks in order. The last chunk starts with ``LAST_CHUNK``, and
-        each other chunk starts with ``MORE_CHUNKS``. An empty frame gives one
-        chunk that holds only ``LAST_CHUNK``.
+        The chunks in order. The last chunk starts with ``LAST_CHUNK_MARKER``, and
+        each other chunk starts with ``MORE_CHUNKS_MARKER``. An empty frame gives one
+        chunk that holds only ``LAST_CHUNK_MARKER``.
     """
     count = max(1, math.ceil(len(frame) / CHUNK_PAYLOAD_BYTES))
     return [
-        (LAST_CHUNK if i == count - 1 else MORE_CHUNKS)
+        (LAST_CHUNK_MARKER if i == count - 1 else MORE_CHUNKS_MARKER)
         + frame[i * CHUNK_PAYLOAD_BYTES : (i + 1) * CHUNK_PAYLOAD_BYTES]
         for i in range(count)
     ]
@@ -86,7 +86,7 @@ class AiortcPeerConnections(PeerConnections):
     ``maybe_raise_background_errors`` raises it.
 
     A frame can have any size. ``split_frame_into_chunks`` splits it into
-    chunks of at most ``MAX_MESSAGE_BYTES``, and the peer joins the chunks
+    chunks of at most ``MAX_CHUNK_BYTES``, and the peer joins the chunks
     again."""
 
     # open() sets it.
@@ -103,7 +103,7 @@ class AiortcPeerConnections(PeerConnections):
         # peer email -> its data channel
         self._channels: dict[str, RTCDataChannel] = {}
         # peer email -> the received chunks of its incomplete frame
-        self._partial_frames: dict[str, bytearray] = {}
+        self._partial_frames_by_peer: dict[str, bytearray] = {}
         # The emails of the peers this client exchanges frames with. Syft
         # writes each email in lower case where it reads it, so they compare
         # exactly.
@@ -111,12 +111,12 @@ class AiortcPeerConnections(PeerConnections):
         # peer email -> the task that connects to it after its hello, until the
         # task ends. This dict keeps a strong reference to each task, because
         # asyncio keeps only a weak one.
-        self._connect_tasks: dict[str, asyncio.Task] = {}
+        self._connect_tasks_by_peer: dict[str, asyncio.Task] = {}
         # peer email -> the task that opens a new connection to it before the
         # TURN credentials expire
-        self._reconnect_tasks: dict[str, asyncio.Task] = {}
+        self._reconnect_tasks_by_peer: dict[str, asyncio.Task] = {}
         # peer email -> the session id of its last hello
-        self._peer_session_ids: dict[str, str] = {}
+        self._session_ids_by_peer: dict[str, str] = {}
         # The tasks that say hello, until they end.
         self._hello_tasks: set[asyncio.Task] = set()
         # The task that listens to the signaling. None until the first
@@ -226,8 +226,8 @@ class AiortcPeerConnections(PeerConnections):
         the peer offers."""
         if peer not in self._accepted_peers:
             return
-        last_session_id = self._peer_session_ids.get(peer)
-        self._peer_session_ids[peer] = session_id
+        last_session_id = self._session_ids_by_peer.get(peer)
+        self._session_ids_by_peer[peer] = session_id
         # The peer says hello again at each maybe_connect_to_peers. A hello in
         # the same session to an open channel needs nothing.
         if self._has_open_channel(peer) and session_id == last_session_id:
@@ -245,12 +245,12 @@ class AiortcPeerConnections(PeerConnections):
     ) -> None:
         """Run ``connect(peer)`` in the background, unless a connect to
         ``peer`` is on the way."""
-        if peer not in self._connect_tasks:
+        if peer not in self._connect_tasks_by_peer:
             task = asyncio.create_task(
                 asyncio.wait_for(connect(peer), CONNECT_TIMEOUT_SECONDS)
             )
-            self._connect_tasks[peer] = task
-            task.add_done_callback(lambda _: self._connect_tasks.pop(peer))
+            self._connect_tasks_by_peer[peer] = task
+            task.add_done_callback(lambda _: self._connect_tasks_by_peer.pop(peer))
             task.add_done_callback(
                 lambda done: self._maybe_report_failed_connect(done, peer)
             )
@@ -344,8 +344,8 @@ class AiortcPeerConnections(PeerConnections):
     async def _connect_once(self, peer: str, relay: bool) -> None:
         """Offer a new peer connection to ``peer``, and wait until its channel
         opens. With ``relay``, the connection also gets TURN servers."""
-        ice_servers = await self.signaling.ice_servers(self.email, relay)
-        rtc = await self._new_rtc_connection(peer, ice_servers.servers)
+        ice_server_set = await self.signaling.fetch_ice_servers(self.email, relay)
+        rtc = await self._new_rtc_connection(peer, ice_server_set.servers)
         channel = rtc.createDataChannel(CHANNEL_LABEL)
         self._use_channel(peer, channel)
         opened = asyncio.Event()
@@ -361,16 +361,16 @@ class AiortcPeerConnections(PeerConnections):
         await rtc.setRemoteDescription(RTCSessionDescription(answer, "answer"))
         await opened.wait()
         # The new connection replaces the old one, and so its reconnect.
-        if peer in self._reconnect_tasks:
-            self._reconnect_tasks.pop(peer).cancel()
-        if ice_servers.lifetime_seconds is not None:
-            self._schedule_reconnect(peer, ice_servers.lifetime_seconds)
+        if peer in self._reconnect_tasks_by_peer:
+            self._reconnect_tasks_by_peer.pop(peer).cancel()
+        if ice_server_set.lifetime_seconds is not None:
+            self._schedule_reconnect(peer, ice_server_set.lifetime_seconds)
 
     def _schedule_reconnect(self, peer: str, lifetime_seconds: float) -> None:
         """Open a new connection to ``peer`` before the TURN credentials of
         this one expire."""
-        delay = lifetime_seconds * CREDENTIALS_REFRESH_FRACTION
-        self._reconnect_tasks[peer] = asyncio.create_task(
+        delay = lifetime_seconds * RECONNECT_LIFETIME_FRACTION
+        self._reconnect_tasks_by_peer[peer] = asyncio.create_task(
             self._reconnect_before_credentials_expire(peer, delay)
         )
 
@@ -379,7 +379,7 @@ class AiortcPeerConnections(PeerConnections):
     ) -> None:
         await asyncio.sleep(delay)
         # The connect schedules the next reconnect; this task is no longer it.
-        self._reconnect_tasks.pop(peer)
+        self._reconnect_tasks_by_peer.pop(peer)
         # Only a relayed connection has credentials that expire, so the direct
         # path failed before.
         self._maybe_start_connect(peer, self._connect_through_relay)
@@ -393,8 +393,8 @@ class AiortcPeerConnections(PeerConnections):
         if sender not in self._accepted_peers:
             raise ConnectionRefusedError(f"{sender} is not a peer of {self.email}")
         # The offering side adds the relay when a direct path fails.
-        ice_servers = await self.signaling.ice_servers(self.email, relay=False)
-        rtc = await self._new_rtc_connection(sender, ice_servers.servers)
+        ice_server_set = await self.signaling.fetch_ice_servers(self.email, relay=False)
+        rtc = await self._new_rtc_connection(sender, ice_server_set.servers)
 
         # aiortc hands over the channel already open.
         @rtc.on("datachannel")
@@ -425,32 +425,32 @@ class AiortcPeerConnections(PeerConnections):
     def _use_channel(self, peer: str, channel: RTCDataChannel) -> None:
         self._channels[peer] = channel
         # The last chunk of an incomplete frame from the old channel never arrives.
-        self._partial_frames[peer] = bytearray()
+        self._partial_frames_by_peer[peer] = bytearray()
         channel.on("message", lambda chunk: self._handle_chunk(peer, chunk))
 
     def _handle_chunk(self, peer: str, chunk: bytes) -> None:
         """Add ``chunk`` to the incomplete frame of ``peer``.
 
         After the last chunk, give the complete frame to ``on_frame``. A chunk
-        that starts with neither ``MORE_CHUNKS`` nor ``LAST_CHUNK`` is dropped,
-        with the incomplete frame before it.
+        that starts with neither ``MORE_CHUNKS_MARKER`` nor
+        ``LAST_CHUNK_MARKER`` is dropped, with the incomplete frame before it.
         """
-        flag, payload = chunk[:1], chunk[1:]
-        if flag not in (MORE_CHUNKS, LAST_CHUNK):
+        marker, payload = chunk[:1], chunk[1:]
+        if marker not in (MORE_CHUNKS_MARKER, LAST_CHUNK_MARKER):
             # Logged, not raised: raised here it would close the connection
             # inside aiortc.
             logger.error(
                 "Dropped a chunk from %s that starts with %r, and the "
                 "incomplete frame before it",
                 peer,
-                flag,
+                marker,
             )
-            self._partial_frames[peer] = bytearray()
+            self._partial_frames_by_peer[peer] = bytearray()
             return
-        self._partial_frames[peer] += payload
-        if flag == LAST_CHUNK:
-            frame = bytes(self._partial_frames[peer])
-            self._partial_frames[peer] = bytearray()
+        self._partial_frames_by_peer[peer] += payload
+        if marker == LAST_CHUNK_MARKER:
+            frame = bytes(self._partial_frames_by_peer[peer])
+            self._partial_frames_by_peer[peer] = bytearray()
             self._handle_frame(peer, frame)
 
     def _handle_frame(self, peer: str, frame: bytes) -> None:
@@ -462,8 +462,8 @@ class AiortcPeerConnections(PeerConnections):
 
     async def _close_signaling_and_rtc_connections(self) -> None:
         tasks = [
-            *self._connect_tasks.values(),
-            *self._reconnect_tasks.values(),
+            *self._connect_tasks_by_peer.values(),
+            *self._reconnect_tasks_by_peer.values(),
             *self._hello_tasks,
         ]
         for task in tasks:
@@ -486,4 +486,4 @@ class AiortcPeerConnections(PeerConnections):
         await asyncio.gather(*(c.close() for c in self._rtc_connections.values()))
         self._rtc_connections.clear()
         self._channels.clear()
-        self._partial_frames.clear()
+        self._partial_frames_by_peer.clear()

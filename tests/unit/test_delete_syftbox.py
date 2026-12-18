@@ -15,7 +15,7 @@ from syft.sync.connections.drive.drive_connections import drive_cached_client_of
 EMAIL = "test@example.com"
 TOKEN_PATH = Path("/fake/token.json")
 # Short, so that a reset with an offline peer waits little for receipts.
-SHORT_RECEIPT_WAIT_SECONDS = 0.05
+SHORT_DELIVERY_TIMEOUT_SECONDS = 0.05
 
 
 def _old_version_info() -> VersionInfo:
@@ -233,9 +233,9 @@ def _archive_one_proposal():
     return ds_manager, do_manager, archived
 
 
-def test_delete_syftbox_names_offline_peer_without_delete_events(capsys, monkeypatch):
+def test_delete_syftbox_names_offline_peer_without_receipts(capsys, monkeypatch):
     monkeypatch.setattr(
-        syftbox_manager, "DELIVERY_TIMEOUT_SECONDS", SHORT_RECEIPT_WAIT_SECONDS
+        syftbox_manager, "DELIVERY_TIMEOUT_SECONDS", SHORT_DELIVERY_TIMEOUT_SECONDS
     )
     ds_manager, do_manager = (
         SyftboxManager.pair_with_mock_drive_and_mock_webrtc_connection(

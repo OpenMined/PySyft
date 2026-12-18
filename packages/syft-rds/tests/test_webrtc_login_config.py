@@ -18,13 +18,13 @@ PROJECT_ID = "syft-test"
 API_KEY = "test-api-key"
 
 
-def test_webrtc_config_registers_no_dataset_specs():
+def test_webrtc_only_config_registers_no_dataset_specs():
     # A dataset spec would make a DS sync delete its local dataset copies.
-    webrtc = WebRTCConfig(firebase_project_id="syft-test", firebase_api_key="k")
-    webrtc_router = ConnectionRouterConfig.one_connection(webrtc)
+    webrtc_config = WebRTCConfig(firebase_project_id="syft-test", firebase_api_key="k")
+    webrtc_router_config = ConnectionRouterConfig.one_connection(webrtc_config)
 
     config = SyftRDSClientConfig.for_jupyter(
-        "ds@example.com", webrtc_router, has_ds_role=True
+        "ds@example.com", webrtc_router_config, has_ds_role=True
     )
 
     sync = config.sync
@@ -34,11 +34,15 @@ def test_webrtc_config_registers_no_dataset_specs():
 
 
 def test_webrtc_with_drive_config_keeps_dataset_specs():
-    webrtc = WebRTCConfig(firebase_project_id=PROJECT_ID, firebase_api_key=API_KEY)
-    drive = GdriveConnectionConfig(email=EMAIL)
-    router = ConnectionRouterConfig.webrtc_with_drive(webrtc, drive)
+    webrtc_config = WebRTCConfig(
+        firebase_project_id=PROJECT_ID, firebase_api_key=API_KEY
+    )
+    drive_config = GdriveConnectionConfig(email=EMAIL)
+    router_config = ConnectionRouterConfig.webrtc_with_drive(
+        webrtc_config, drive_config
+    )
 
-    config = SyftRDSClientConfig.for_jupyter(EMAIL, router, has_ds_role=True)
+    config = SyftRDSClientConfig.for_jupyter(EMAIL, router_config, has_ds_role=True)
 
     watcher_config = (
         config.sync.datasite_watcher_syncer_config.datasite_watcher_cache_config
@@ -75,12 +79,12 @@ def test_login_passes_webrtc_mode_and_relay_to_config(tmp_path, monkeypatch, log
         use_webrtc_turn_relay=True,
     )
 
-    router = configs[0].sync.connection_router_config
-    webrtc = WebRTCConfig(
-        firebase_project_id=PROJECT_ID, firebase_api_key=API_KEY, turn_relay=True
+    router_config = configs[0].sync.connection_router_config
+    webrtc_config = WebRTCConfig(
+        firebase_project_id=PROJECT_ID, firebase_api_key=API_KEY, use_turn_relay=True
     )
-    assert router == ConnectionRouterConfig.webrtc_with_drive(
-        webrtc, router.owner_store_con
+    assert router_config == ConnectionRouterConfig.webrtc_with_drive(
+        webrtc_config, router_config.owner_store_con
     )
-    assert router.owner_store_con.email == EMAIL
+    assert router_config.owner_store_con.email == EMAIL
     assert signed_in_emails == [EMAIL]

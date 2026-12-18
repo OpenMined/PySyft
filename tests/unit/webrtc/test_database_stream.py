@@ -10,7 +10,7 @@ from syft.sync.connections.exceptions import ConnectionUnavailableError
 from syft.sync.connections.webrtc.firebase.database import FirebaseDatabaseStream
 
 PATH = "signal/do@example,com"
-END_SECONDS = 5
+END_TIMEOUT_SECONDS = 5
 STREAM_URL = "http://127.0.0.1:9/stream.json"
 REDIRECT_URL = "http://127.0.0.1:9/redirected.json"
 # How long the connect of the redirected stream takes.
@@ -28,13 +28,13 @@ class RevokingDatabase:
     """A database that counts the forced refreshes of its ID token."""
 
     def __init__(self):
-        self.expired_tokens = 0
+        self.expired_token_count = 0
 
     def authenticated_url(self, path: str) -> str:
         return "http://127.0.0.1:9/unused.json"
 
     def expire_id_token(self) -> None:
-        self.expired_tokens += 1
+        self.expired_token_count += 1
 
 
 class PlainDatabase:
@@ -79,12 +79,12 @@ class ScriptedStream(FirebaseDatabaseStream):
         return self._responses.pop(0)
 
 
-def test_stream_reports_token_it_cannot_refresh():
+def test_stream_reports_unrefreshable_token():
     ends: queue.Queue[OSError] = queue.Queue()
     stream = FirebaseDatabaseStream(UnreachableDatabase(), PATH, print, ends.put)
     stream.start()
 
-    error = ends.get(timeout=END_SECONDS)
+    error = ends.get(timeout=END_TIMEOUT_SECONDS)
 
     assert "cannot be reached" in str(error)
 
@@ -100,12 +100,12 @@ def test_stream_gets_new_token_after_auth_revoked():
     )
     stream.start()
 
-    ends.get(timeout=END_SECONDS)
+    ends.get(timeout=END_TIMEOUT_SECONDS)
 
-    assert database.expired_tokens == 1
+    assert database.expired_token_count == 1
 
 
-def test_close_while_stream_follows_redirect(monkeypatch):
+def test_close_during_redirect_stops_stream_thread(monkeypatch):
     in_redirected_request = threading.Event()
     connections = []
 
@@ -132,7 +132,7 @@ def test_close_while_stream_follows_redirect(monkeypatch):
     monkeypatch.setattr(http.client, "HTTPConnection", RedirectingConnection)
     stream = FirebaseDatabaseStream(PlainDatabase(), PATH, print, print)
     stream.start()
-    assert in_redirected_request.wait(END_SECONDS)
+    assert in_redirected_request.wait(END_TIMEOUT_SECONDS)
 
     stream.close()
 

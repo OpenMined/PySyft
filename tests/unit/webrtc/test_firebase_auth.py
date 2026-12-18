@@ -25,7 +25,7 @@ PROJECT = FirebaseProject.from_config(
 )
 TOKEN_LIFETIME_SECONDS = 3600
 # The answer of the token endpoint to a wrong API key.
-WRONG_API_KEY_REASON = (
+WRONG_API_KEY_BODY = (
     '{"error": {"code": 400, "message": "API key not valid. Please pass a '
     'valid API key.", "status": "INVALID_ARGUMENT"}}'
 )
@@ -74,9 +74,9 @@ def test_session_gets_new_token_after_machine_sleeps(tmp_path, monkeypatch):
     assert session.id_token() == "token-2"
 
 
-def test_wrong_api_key_is_no_refused_session(tmp_path, monkeypatch):
+def test_session_check_raises_on_wrong_api_key(tmp_path, monkeypatch):
     def refuse_api_key(url: str, body: dict) -> dict:
-        raise FirebaseRequestError(url, HTTPStatus.BAD_REQUEST, WRONG_API_KEY_REASON)
+        raise FirebaseRequestError(url, HTTPStatus.BAD_REQUEST, WRONG_API_KEY_BODY)
 
     monkeypatch.setattr(auth, "post_json", refuse_api_key)
     session_path = tmp_path / "session.json"

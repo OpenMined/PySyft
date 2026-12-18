@@ -56,7 +56,7 @@ class Signaling(ABC):
         """
 
     @abstractmethod
-    async def ice_servers(self, email: str, relay: bool) -> IceServerSet:
+    async def fetch_ice_servers(self, email: str, relay: bool) -> IceServerSet:
         """Return the ICE servers for a new peer connection of ``email``.
 
         ICE servers help two peers find a path between them. STUN servers find
@@ -67,7 +67,7 @@ class Signaling(ABC):
 
     @abstractmethod
     def has_relay(self) -> bool:
-        """Return whether ``ice_servers`` can give TURN servers, so that a
+        """Return whether ``fetch_ice_servers`` can give TURN servers, so that a
         connect can try again through a relay."""
 
     @abstractmethod

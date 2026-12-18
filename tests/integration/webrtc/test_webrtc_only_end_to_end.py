@@ -13,7 +13,7 @@ from syft.sync.connections.webrtc.firebase.database_peering import (
 from syft.sync.syftbox_manager import SyftboxManager
 from tests.integration.webrtc.firebase_emulators import (
     EMULATOR_CONFIG,
-    database_of,
+    sign_in_database,
     end_stream,
     sign_in,
 )
@@ -29,10 +29,10 @@ pytestmark = pytest.mark.usefixtures("firebase_emulators")
 
 def build_webrtc_only_pair(add_peers: bool) -> tuple[SyftboxManager, SyftboxManager]:
     """(ds_manager, do_manager), built only from a WebRTCConfig."""
-    router = ConnectionRouterConfig.one_connection(EMULATOR_CONFIG)
+    router_config = ConnectionRouterConfig.one_connection(EMULATOR_CONFIG)
     do_config, ds_config = SyftboxManager._mock_pair_configs(use_in_memory_cache=False)
-    do_config = do_config.model_copy(update={"connection_router_config": router})
-    ds_config = ds_config.model_copy(update={"connection_router_config": router})
+    do_config = do_config.model_copy(update={"connection_router_config": router_config})
+    ds_config = ds_config.model_copy(update={"connection_router_config": router_config})
     sign_in(do_config.email, do_config.syftbox_folder)
     sign_in(ds_config.email, ds_config.syftbox_folder)
     return SyftboxManager._test_pair(
@@ -76,7 +76,7 @@ def test_job_and_result_go_over_webrtc_with_no_drive(webrtc_only_pair):
     assert result_on_ds.read_text() == "I am a result"
 
 
-def test_do_that_accepts_with_add_peer_gets_ds_job():
+def test_do_accepting_with_add_peer_gets_ds_job():
     ds_manager, do_manager = build_webrtc_only_pair(add_peers=False)
     try:
         ds_manager.add_peer(do_manager.email, sync=False)
@@ -95,7 +95,7 @@ def test_do_that_accepts_with_add_peer_gets_ds_job():
         close(ds_manager, do_manager)
 
 
-def test_sync_finishes_pass_before_it_reports_ended_session(webrtc_only_pair):
+def test_sync_finishes_pass_before_reporting_ended_session(webrtc_only_pair):
     ds_manager, do_manager = webrtc_only_pair
     grant_job_inbox_access(do_manager, ds_manager.email)
     job_path = path_for_job(do_manager.email, ds_manager.email)
@@ -110,12 +110,12 @@ def test_sync_finishes_pass_before_it_reports_ended_session(webrtc_only_pair):
     assert (do_manager.syftbox_folder / job_path).read_text() == "Hello, world!"
 
 
-def test_delete_syftbox_deletes_peer_list_in_firebase(webrtc_only_pair, tmp_path):
+def test_delete_syftbox_deletes_peer_registry_in_firebase(webrtc_only_pair, tmp_path):
     ds_manager, do_manager = webrtc_only_pair
-    database = database_of(do_manager.email, tmp_path)
-    peer_list = peer_registry_path(do_manager.email)
-    assert database.get(peer_list) is not None
+    database = sign_in_database(do_manager.email, tmp_path)
+    registry_path = peer_registry_path(do_manager.email)
+    assert database.get(registry_path) is not None
 
     do_manager.delete_syftbox(broadcast_delete_events=False)
 
-    assert database.get(peer_list) is None
+    assert database.get(registry_path) is None

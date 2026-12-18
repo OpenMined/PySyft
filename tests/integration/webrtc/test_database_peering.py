@@ -22,7 +22,7 @@ from syft.sync.version.version_info import VersionInfo
 from tests.integration.webrtc.firebase_emulators import (
     EMULATOR_HOST,
     EMULATOR_PROJECT,
-    database_of,
+    sign_in_database,
     sign_in,
 )
 
@@ -32,11 +32,13 @@ DS = "ds@example.com"
 pytestmark = pytest.mark.usefixtures("firebase_emulators")
 
 
-def database_peering(
+def sign_in_database_peering(
     email: str, syftbox_folder: Path
 ) -> FirebaseDatabasePeeringConnection:
     config = FirebaseDatabasePeeringConfig(email)
-    return FirebaseDatabasePeeringConnection(config, database_of(email, syftbox_folder))
+    return FirebaseDatabasePeeringConnection(
+        config, sign_in_database(email, syftbox_folder)
+    )
 
 
 def test_peering_flow_exchanges_key_bundles():
@@ -44,8 +46,8 @@ def test_peering_flow_exchanges_key_bundles():
     do_connections, ds_connections = SyftboxManager._mock_drive_connections(
         do_config, ds_config
     )
-    do_peering = database_peering(do_config.email, do_config.syftbox_folder)
-    ds_peering = database_peering(ds_config.email, ds_config.syftbox_folder)
+    do_peering = sign_in_database_peering(do_config.email, do_config.syftbox_folder)
+    ds_peering = sign_in_database_peering(ds_config.email, ds_config.syftbox_folder)
 
     ds_manager, do_manager = SyftboxManager._test_pair(
         do_config,
@@ -63,8 +65,8 @@ def test_peering_flow_exchanges_key_bundles():
 
 
 def test_new_peer_info_reaches_accepted_peer(tmp_path):
-    do = database_peering(DO, tmp_path / "do")
-    ds = database_peering(DS, tmp_path / "ds")
+    do = sign_in_database_peering(DO, tmp_path / "do")
+    ds = sign_in_database_peering(DS, tmp_path / "ds")
     old_info = PeerInfo(
         version_info=VersionInfo.current(), encryption_policy=EncryptionPolicy.OPTIONAL
     )
@@ -80,8 +82,8 @@ def test_new_peer_info_reaches_accepted_peer(tmp_path):
 
 
 def test_incoming_peer_requests_skip_decided_peers(tmp_path):
-    do = database_peering(DO, tmp_path / "do")
-    database_peering(DS, tmp_path / "ds").open_channels(DO)
+    do = sign_in_database_peering(DO, tmp_path / "do")
+    sign_in_database_peering(DS, tmp_path / "ds").open_channels(DO)
     assert do.incoming_peer_requests() == [DS]
 
     do.update_peer_registry(DS, PeerState.REJECTED.value)
@@ -102,23 +104,23 @@ def test_unreachable_database_raises_connection_unavailable(tmp_path):
         peering.incoming_peer_requests()
 
 
-def test_peer_list_is_online(tmp_path):
+def test_peer_registry_reads_from_other_machine(tmp_path):
     bundle = {"identity_key": {"kty": "OKP", "x": "abc"}}
-    database_peering(DO, tmp_path / "laptop").update_peer_registry(
+    sign_in_database_peering(DO, tmp_path / "laptop").update_peer_registry(
         DS, PeerState.ACCEPTED.value, bundle
     )
 
-    other_machine = database_peering(DO, tmp_path / "desktop")
+    other_machine = sign_in_database_peering(DO, tmp_path / "desktop")
 
-    peer_list = other_machine.read_peer_registry()
-    assert peer_list[DS] == {
+    peer_registry = other_machine.read_peer_registry()
+    assert peer_registry[DS] == {
         "state": PeerState.ACCEPTED.value,
         "public_encryption_bundle": bundle,
     }
 
 
-def test_delete_peer_registry_clears_peer_list(tmp_path):
-    do = database_peering(DO, tmp_path / "do")
+def test_delete_peer_registry_clears_entries(tmp_path):
+    do = sign_in_database_peering(DO, tmp_path / "do")
     do.update_peer_registry(DS, PeerState.ACCEPTED.value)
 
     do.delete_peer_registry()
@@ -127,7 +129,7 @@ def test_delete_peer_registry_clears_peer_list(tmp_path):
 
 
 def test_unreadable_peer_info_raises_unreadable_error(tmp_path):
-    database_of(DO, tmp_path / "do").put(peer_info_path(DO, DS), "{not json")
+    sign_in_database(DO, tmp_path / "do").put(peer_info_path(DO, DS), "{not json")
 
     with pytest.raises(UnreadablePeerInfoError):
-        database_peering(DS, tmp_path / "ds").read_peer_info(DO)
+        sign_in_database_peering(DS, tmp_path / "ds").read_peer_info(DO)

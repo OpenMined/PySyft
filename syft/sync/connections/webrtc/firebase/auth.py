@@ -16,7 +16,7 @@ from syft.sync.connections.webrtc.firebase.rest import FirebaseRequestError, pos
 from syft.sync.sync.constants import CACHE_DIR
 
 # One session file for each project, under the syftbox folder.
-SESSIONS_PATH = Path(CACHE_DIR) / "webrtc" / "firebase_sessions"
+FIREBASE_SESSIONS_DIR = Path(CACHE_DIR) / "webrtc" / "firebase_sessions"
 # Only the user can read a session file.
 SESSION_FILE_MODE = 0o600
 # A new ID token comes when the old one has less time than this left.
@@ -34,7 +34,7 @@ ERROR_CODE_PATTERN = re.compile(r'"message"\s*:\s*"([A-Z_]+)')
 
 def firebase_session_path(syftbox_folder: Path, project_id: str) -> Path:
     """Return the path of the session file of ``project_id``."""
-    return syftbox_folder / SESSIONS_PATH / f"{project_id}.json"
+    return syftbox_folder / FIREBASE_SESSIONS_DIR / f"{project_id}.json"
 
 
 def sign_in_with_emailed_link(
@@ -118,9 +118,12 @@ def session_is_refused(project: FirebaseProject, session_path: Path) -> bool:
     try:
         FirebaseSession(project, session_path, refresh_token).id_token()
     except FirebaseRequestError as err:
-        error_code = ERROR_CODE_PATTERN.search(err.reason)
-        refused_code = error_code is not None and error_code[1] in REFUSED_SESSION_CODES
-        if err.status == HTTPStatus.BAD_REQUEST and refused_code:
+        error_code_match = ERROR_CODE_PATTERN.search(err.body)
+        code_is_refused = (
+            error_code_match is not None
+            and error_code_match[1] in REFUSED_SESSION_CODES
+        )
+        if err.status == HTTPStatus.BAD_REQUEST and code_is_refused:
             return True
         raise
     else:

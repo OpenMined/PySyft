@@ -25,8 +25,10 @@ def test_webrtc_login_reads_firebase_settings(monkeypatch):
         EMAIL, None, WEBRTC_ONLY, use_webrtc_turn_relay=False
     )
 
-    webrtc = WebRTCConfig(firebase_project_id=PROJECT_ID, firebase_api_key=API_KEY)
-    expected = ConnectionRouterConfig.one_connection(webrtc)
+    webrtc_config = WebRTCConfig(
+        firebase_project_id=PROJECT_ID, firebase_api_key=API_KEY
+    )
+    expected = ConnectionRouterConfig.one_connection(webrtc_config)
     assert target.connection_router_config == expected
 
 
@@ -51,8 +53,12 @@ def test_webrtc_login_runs_no_drive_version_check(monkeypatch):
     monkeypatch.setattr(
         login, "handle_potential_version_mismatches_on_login", read_drive
     )
-    webrtc = WebRTCConfig(firebase_project_id=PROJECT_ID, firebase_api_key=API_KEY)
-    target = login.LoginTarget(EMAIL, ConnectionRouterConfig.one_connection(webrtc))
+    webrtc_config = WebRTCConfig(
+        firebase_project_id=PROJECT_ID, firebase_api_key=API_KEY
+    )
+    target = login.LoginTarget(
+        EMAIL, ConnectionRouterConfig.one_connection(webrtc_config)
+    )
 
     assert login._maybe_check_drive_versions(target) is False
 
@@ -65,7 +71,7 @@ def test_use_webrtc_turn_relay_turns_relay_on(monkeypatch):
         EMAIL, None, WEBRTC_ONLY, use_webrtc_turn_relay=True
     )
 
-    assert target.connection_router_config.p2p_con.turn_relay is True
+    assert target.connection_router_config.p2p_con.use_turn_relay is True
 
 
 def test_use_webrtc_turn_relay_with_drive_only_raises():
@@ -97,12 +103,14 @@ def test_webrtc_login_with_token_path_raises(monkeypatch):
         )
 
 
-def test_webrtc_config_with_collection_specs_raises():
+def test_webrtc_only_config_with_collection_specs_raises():
     spec = CollectionSyncSpec.public("syft_datasets", Path("datasets"))
-    webrtc = WebRTCConfig(firebase_project_id=PROJECT_ID, firebase_api_key=API_KEY)
-    webrtc_router = ConnectionRouterConfig.one_connection(webrtc)
+    webrtc_config = WebRTCConfig(
+        firebase_project_id=PROJECT_ID, firebase_api_key=API_KEY
+    )
+    webrtc_router_config = ConnectionRouterConfig.one_connection(webrtc_config)
 
     with pytest.raises(ValueError, match="Datasets do not go over WebRTC"):
         SyftboxManagerConfig.for_jupyter(
-            EMAIL, webrtc_router, has_ds_role=True, collection_specs=[spec]
+            EMAIL, webrtc_router_config, has_ds_role=True, collection_specs=[spec]
         )

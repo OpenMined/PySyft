@@ -35,7 +35,9 @@ def test_webrtc_with_drive_login_target_uses_both(tmp_path, monkeypatch):
         EMAIL, token_path, login.TransportMode.WEBRTC_WITH_DRIVE, False
     )
 
-    webrtc = WebRTCConfig(firebase_project_id=PROJECT_ID, firebase_api_key=API_KEY)
-    drive = GdriveConnectionConfig(email=EMAIL, token_path=token_path)
-    expected = ConnectionRouterConfig.webrtc_with_drive(webrtc, drive)
+    webrtc_config = WebRTCConfig(
+        firebase_project_id=PROJECT_ID, firebase_api_key=API_KEY
+    )
+    drive_config = GdriveConnectionConfig(email=EMAIL, token_path=token_path)
+    expected = ConnectionRouterConfig.webrtc_with_drive(webrtc_config, drive_config)
     assert target.connection_router_config == expected

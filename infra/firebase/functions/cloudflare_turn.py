@@ -13,7 +13,7 @@ GENERATE_URL = (
 USER_AGENT = "syft-signaling"
 REQUEST_TIMEOUT_SECONDS = 20
 # Cloudflare makes credentials for at most 48 hours.
-MAX_TTL_SECONDS = 48 * 3600
+MAX_LIFETIME_SECONDS = 48 * 3600
 # aiortc uses only the first TURN URL. Clients use TURN over UDP only.
 TURN_URL = "turn:turn.cloudflare.com:3478?transport=udp"
 
@@ -27,14 +27,15 @@ class CloudflareTurnConfig:
     key_id: str
     api_token: str
     # How long each set of credentials works.
-    ttl_seconds: int
+    lifetime_seconds: int
 
     def __post_init__(self) -> None:
         if not self.key_id or not self.api_token:
             raise ValueError("key_id and api_token must not be empty")
-        if not 0 < self.ttl_seconds <= MAX_TTL_SECONDS:
+        if not 0 < self.lifetime_seconds <= MAX_LIFETIME_SECONDS:
             raise ValueError(
-                f"ttl_seconds must be 1 to {MAX_TTL_SECONDS}, got {self.ttl_seconds}"
+                f"lifetime_seconds must be 1 to {MAX_LIFETIME_SECONDS}, "
+                f"got {self.lifetime_seconds}"
             )
 
 
@@ -42,7 +43,7 @@ def generate_ice_servers(config: CloudflareTurnConfig) -> IceServers:
     """Return one STUN server and one TURN server with new credentials."""
     request = urllib.request.Request(
         GENERATE_URL.format(key_id=config.key_id),
-        data=json.dumps({"ttl": config.ttl_seconds}).encode(),
+        data=json.dumps({"ttl": config.lifetime_seconds}).encode(),
         headers={
             "Authorization": f"Bearer {config.api_token}",
             "Content-Type": "application/json",

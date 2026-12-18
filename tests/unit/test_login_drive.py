@@ -34,8 +34,8 @@ def test_drive_version_check_gives_repair_flag(tmp_path, monkeypatch):
     )
     token_path = tmp_path / "token.json"
     drive_config = GdriveConnectionConfig(email=EMAIL, token_path=token_path)
-    drive_router = ConnectionRouterConfig.one_connection(drive_config)
-    target = login.LoginTarget(EMAIL, drive_router)
+    drive_router_config = ConnectionRouterConfig.one_connection(drive_config)
+    target = login.LoginTarget(EMAIL, drive_router_config)
 
     repair_pending = login._maybe_check_drive_versions(target)
 

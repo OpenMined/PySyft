@@ -15,7 +15,7 @@ from typing import Any, TypeVar
 
 from syft.sync.connections.exceptions import ConnectionUnavailableError
 from syft.sync.connections.webrtc.firebase.database import (
-    PATCH,
+    PATCH_EVENT,
     FirebaseDatabaseStream,
     FirebaseDatabaseClient,
     FirebaseStreamEvent,
@@ -55,7 +55,7 @@ def inbox_path(email: str) -> str:
     return f"signal/{email_key(email)}"
 
 
-def signal_path(receiver: str, sender: str) -> str:
+def sender_signals_path(receiver: str, sender: str) -> str:
     """Return the node of the signals from ``sender`` to ``receiver``."""
     return f"{inbox_path(receiver)}/{email_key(sender)}"
 
@@ -78,7 +78,7 @@ def signals_in_firebase_event(event: FirebaseStreamEvent) -> list[Signal]:
     Raises:
         ValueError: The event is not at a level of an inbox.
     """
-    if event.kind == PATCH:
+    if event.kind == PATCH_EVENT:
         changes = [
             (f"{event.path.rstrip('/')}/{key}", value)
             for key, value in event.data.items()
@@ -111,7 +111,7 @@ def signals_at(path: str, value: Any) -> list[Signal]:
 
 
 @dataclass
-class InboxSession:
+class SignalingSession:
     """One sign-in of a client to its inbox: from ``listen_in_background``
     until the session ends or closes."""
 
@@ -125,10 +125,10 @@ class InboxSession:
     # client signed in again.
     session_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     # The ids of the signals that this session handled.
-    handled_ids: set[str] = field(default_factory=set)
+    handled_signal_ids: set[str] = field(default_factory=set)
     # True from the start of close(), or once the session ended. An end of the
     # stream is then no error.
-    closing: bool = False
+    closing_or_ended: bool = False
     # The stream of the inbox, once it is open.
     stream: FirebaseDatabaseStream | None = None
 
@@ -157,9 +157,9 @@ class FirebaseSignaling(Signaling):
         self._turn_client = turn_client
         # The current sign-in to the inbox. None before the first
         # listen_in_background.
-        self._inbox_session: InboxSession | None = None
+        self._signaling_session: SignalingSession | None = None
         # offer id -> the reply of the peer to the offer
-        self._pending_replies: dict[str, asyncio.Future[str]] = {}
+        self._pending_replies_by_offer_id: dict[str, asyncio.Future[str]] = {}
         # The tasks that handle signals and answer offers, until they end. This
         # set keeps a strong reference to each task, because asyncio keeps only
         # a weak one.
@@ -178,16 +178,16 @@ class FirebaseSignaling(Signaling):
         project: FirebaseProject,
         session: FirebaseSession,
         database: FirebaseDatabaseClient,
-        turn_relay: bool,
+        use_turn_relay: bool,
     ) -> "FirebaseSignaling":
         """Return the signaling of a client through ``project``, with the STUN
-        servers of the project. It has a TURN relay only if ``turn_relay`` is
+        servers of the project. It has a TURN relay only if ``use_turn_relay`` is
         True and the project has a TURN function."""
         stun_servers = [{"urls": url} for url in project.stun_urls]
         has_turn_function = project.turn_function_url is not None
         turn_client = (
             TurnCredentialsClient(project.turn_function_url, session)
-            if has_turn_function and turn_relay
+            if has_turn_function and use_turn_relay
             else None
         )
         return cls(database, stun_servers, turn_client)
@@ -200,13 +200,15 @@ class FirebaseSignaling(Signaling):
                 reached.
         """
         loop = asyncio.get_running_loop()
-        self._inbox_session = InboxSession(email, handlers, loop, loop.create_future())
-        self._inbox_session.stream = await self._call_database(
+        self._signaling_session = SignalingSession(
+            email, handlers, loop, loop.create_future()
+        )
+        self._signaling_session.stream = await self._call_database(
             self._database.stream, inbox_path(email), self._on_event, self._on_end
         )
-        await self._inbox_session.started
+        await self._signaling_session.started
 
-    async def ice_servers(self, email: str, relay: bool) -> IceServerSet:
+    async def fetch_ice_servers(self, email: str, relay: bool) -> IceServerSet:
         """Return the STUN servers of the project. With ``relay``, add the
         servers of the TURN client, with new credentials.
 
@@ -217,11 +219,11 @@ class FirebaseSignaling(Signaling):
         if not relay:
             return IceServerSet(self._stun_servers, None)
         try:
-            turn_servers = await self._turn_client.ice_servers()
+            turn_server_set = await self._turn_client.fetch_ice_servers()
         except ConnectionUnavailableError as err:
             raise ConnectionError(str(err)) from err
-        servers = [*self._stun_servers, *turn_servers.servers]
-        return IceServerSet(servers, turn_servers.lifetime_seconds)
+        servers = [*self._stun_servers, *turn_server_set.servers]
+        return IceServerSet(servers, turn_server_set.lifetime_seconds)
 
     def has_relay(self) -> bool:
         return self._turn_client is not None
@@ -235,11 +237,15 @@ class FirebaseSignaling(Signaling):
                 that did not accept ``email``, or cannot be reached. The error
                 names each peer that got no hello.
         """
-        hello = {TYPE_FIELD: HELLO, SESSION_ID_FIELD: self._inbox_session.session_id}
+        hello = {
+            TYPE_FIELD: HELLO,
+            SESSION_ID_FIELD: self._signaling_session.session_id,
+        }
         # peer email -> why its hello failed
         errors_by_peer: dict[str, ConnectionError] = {}
+        my_email = self._signaling_session.email
         for peer in peers:
-            hello_path = f"{signal_path(peer, self._inbox_session.email)}/{HELLO_SLOT}"
+            hello_path = f"{sender_signals_path(peer, my_email)}/{HELLO_SLOT}"
             try:
                 await self._call_database(self._database.put, hello_path, hello)
             except ConnectionError as err:
@@ -258,28 +264,30 @@ class FirebaseSignaling(Signaling):
             ConnectionError: The session ends before the reply comes.
         """
         offer_id = uuid.uuid4().hex
-        reply = self._inbox_session.loop.create_future()
-        self._pending_replies[offer_id] = reply
+        reply = self._signaling_session.loop.create_future()
+        self._pending_replies_by_offer_id[offer_id] = reply
         try:
             offer = {TYPE_FIELD: OFFER, OFFER_ID_FIELD: offer_id, SDP_FIELD: sdp}
             await self._send_signal(receiver, offer)
             return await reply
         finally:
-            self._pending_replies.pop(offer_id, None)
+            self._pending_replies_by_offer_id.pop(offer_id, None)
 
     async def close(self, email: str) -> None:
-        self._inbox_session.closing = True
+        self._signaling_session.closing_or_ended = True
         for task in self._tasks:
             task.cancel()
-        await asyncio.to_thread(self._inbox_session.stream.close)
+        await asyncio.to_thread(self._signaling_session.stream.close)
 
     def _on_event(self, event: FirebaseStreamEvent) -> None:
         """Runs on the thread of the stream."""
-        self._inbox_session.loop.call_soon_threadsafe(self._handle_event, event)
+        self._signaling_session.loop.call_soon_threadsafe(self._handle_event, event)
 
     def _on_end(self, error: OSError) -> None:
         """Runs on the thread of the stream."""
-        self._inbox_session.loop.call_soon_threadsafe(self._maybe_end_session, error)
+        self._signaling_session.loop.call_soon_threadsafe(
+            self._maybe_end_session, error
+        )
 
     def _handle_event(self, event: FirebaseStreamEvent) -> None:
         # Tasks start in the order of the events.
@@ -287,10 +295,10 @@ class FirebaseSignaling(Signaling):
 
     async def _process_event(self, event: FirebaseStreamEvent) -> None:
         signals = signals_in_firebase_event(event)
-        if self._inbox_session.started.done():
+        if self._signaling_session.started.done():
             await self._handle_signals(signals)
         else:
-            self._inbox_session.started.set_result(None)
+            self._signaling_session.started.set_result(None)
             await self._maybe_delete_signals(signals)
 
     async def _handle_signals(self, signals: list[Signal]) -> None:
@@ -301,9 +309,9 @@ class FirebaseSignaling(Signaling):
             s
             for s in signals
             if s.signal_id == HELLO_SLOT
-            or s.signal_id not in self._inbox_session.handled_ids
+            or s.signal_id not in self._signaling_session.handled_signal_ids
         ]
-        self._inbox_session.handled_ids.update(
+        self._signaling_session.handled_signal_ids.update(
             s.signal_id for s in new_signals if s.signal_id != HELLO_SLOT
         )
         await self._maybe_delete_signals(new_signals)
@@ -312,14 +320,14 @@ class FirebaseSignaling(Signaling):
 
     async def _maybe_delete_signals(self, signals: list[Signal]) -> None:
         if signals:
+            my_inbox = inbox_path(self._signaling_session.email)
             deletes = {
-                f"{inbox_path(self._inbox_session.email)}/{s.sender_key}/{s.signal_id}": None
-                for s in signals
+                f"{my_inbox}/{s.sender_key}/{s.signal_id}": None for s in signals
             }
             await self._call_database(self._database.update, deletes)
 
     def _handle_hello(self, signal: Signal) -> None:
-        self._inbox_session.handlers.on_hello(
+        self._signaling_session.handlers.on_hello(
             signal.sender, signal.fields[SESSION_ID_FIELD]
         )
 
@@ -332,7 +340,7 @@ class FirebaseSignaling(Signaling):
     async def _answer_offer(self, signal: Signal) -> None:
         reply = {OFFER_ID_FIELD: signal.fields[OFFER_ID_FIELD]}
         try:
-            sdp = await self._inbox_session.handlers.on_offer(
+            sdp = await self._signaling_session.handlers.on_offer(
                 signal.sender, signal.fields[SDP_FIELD]
             )
         except ConnectionRefusedError as err:
@@ -348,7 +356,7 @@ class FirebaseSignaling(Signaling):
         """Give the reason to ``on_answer_failed`` if ``answer_task`` failed."""
         if answer_task.cancelled() or answer_task.exception() is None:
             return
-        self._inbox_session.handlers.on_answer_failed(
+        self._signaling_session.handlers.on_answer_failed(
             ConnectionError(
                 f"Could not answer the offer of {sender}: {answer_task.exception()!r}"
             )
@@ -358,14 +366,16 @@ class FirebaseSignaling(Signaling):
         # An offer removes its entry when it no longer waits. Then a late reply
         # finds no entry, and the client ignores it.
         offer_id = signal.fields[OFFER_ID_FIELD]
-        if offer_id in self._pending_replies:
-            self._pending_replies.pop(offer_id).set_result(signal.fields[SDP_FIELD])
+        if offer_id in self._pending_replies_by_offer_id:
+            self._pending_replies_by_offer_id.pop(offer_id).set_result(
+                signal.fields[SDP_FIELD]
+            )
 
     def _handle_refuse(self, signal: Signal) -> None:
         offer_id = signal.fields[OFFER_ID_FIELD]
-        if offer_id in self._pending_replies:
+        if offer_id in self._pending_replies_by_offer_id:
             refusal = ConnectionRefusedError(signal.fields[REASON_FIELD])
-            self._pending_replies.pop(offer_id).set_exception(refusal)
+            self._pending_replies_by_offer_id.pop(offer_id).set_exception(refusal)
 
     def _maybe_end_session(self, error: BaseException) -> None:
         """Fail what waits on the session, stop the stream, and give the reason
@@ -374,18 +384,20 @@ class FirebaseSignaling(Signaling):
         Before the first event of the stream, only ``listen_in_background``
         raises: no session has started, and the stream thread has ended.
         """
-        if self._inbox_session.closing:
+        if self._signaling_session.closing_or_ended:
             return
-        self._inbox_session.closing = True
+        self._signaling_session.closing_or_ended = True
         ended = ConnectionError(f"The signaling session ended: {error!r}")
-        if not self._inbox_session.started.done():
-            self._inbox_session.started.set_exception(ended)
+        if not self._signaling_session.started.done():
+            self._signaling_session.started.set_exception(ended)
             return
-        for reply in self._pending_replies.values():
+        for reply in self._pending_replies_by_offer_id.values():
             if not reply.done():
                 reply.set_exception(ended)
-        self._inbox_session.loop.run_in_executor(None, self._inbox_session.stream.close)
-        self._inbox_session.handlers.on_closed(ended)
+        self._signaling_session.loop.run_in_executor(
+            None, self._signaling_session.stream.close
+        )
+        self._signaling_session.handlers.on_closed(ended)
 
     def _start_task(
         self, coroutine: Coroutine[Any, Any, None], ends_session: bool = True
@@ -409,7 +421,7 @@ class FirebaseSignaling(Signaling):
     async def _send_signal(self, receiver: str, fields: dict[str, str]) -> None:
         await self._call_database(
             self._database.post,
-            signal_path(receiver, self._inbox_session.email),
+            sender_signals_path(receiver, self._signaling_session.email),
             fields,
         )
 

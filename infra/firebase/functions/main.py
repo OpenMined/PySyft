@@ -31,26 +31,28 @@ def turn_credentials(request: https_fn.Request) -> https_fn.Response:
     email, as ``Authorization: Bearer <token>``. Only a user who accepts a peer
     in ``acl/`` gets credentials, because only a peer connection needs them.
     """
-    header = request.headers.get("Authorization", "")
-    if not header.startswith(BEARER_PREFIX):
+    authorization_header = request.headers.get("Authorization", "")
+    if not authorization_header.startswith(BEARER_PREFIX):
         return error_response(401, "Send a Firebase ID token as a Bearer token")
     try:
-        token = auth.verify_id_token(header.removeprefix(BEARER_PREFIX))
+        decoded_token = auth.verify_id_token(
+            authorization_header.removeprefix(BEARER_PREFIX)
+        )
     except (auth.InvalidIdTokenError, ValueError) as err:
         # The reason can describe the setup of the function, so only the log
         # of the function gets it.
         logger.warning("Refused a Firebase ID token: %r", err)
         return error_response(401, "The Firebase ID token is not valid")
-    if token.get("email_verified") is not True:
+    if decoded_token.get("email_verified") is not True:
         return error_response(403, "The email of the user is not verified")
-    if not accepts_peer(token["email"]):
+    if not accepts_any_peer(decoded_token["email"]):
         return error_response(
             403, "Only a user who accepts a peer gets TURN credentials"
         )
     config = CloudflareTurnConfig(
         key_id=CLOUDFLARE_TURN_KEY_ID.value,
         api_token=CLOUDFLARE_TURN_KEY_API_TOKEN.value,
-        ttl_seconds=CREDENTIALS_LIFETIME_SECONDS,
+        lifetime_seconds=CREDENTIALS_LIFETIME_SECONDS,
     )
     body = json.dumps(
         {
@@ -61,7 +63,7 @@ def turn_credentials(request: https_fn.Request) -> https_fn.Response:
     return https_fn.Response(body, status=200, content_type="application/json")
 
 
-def accepts_peer(email: str) -> bool:
+def accepts_any_peer(email: str) -> bool:
     """Return whether the user of ``email`` accepts at least one peer in
     ``acl/``, as a syft client does for each peer it connects to."""
     accepted_peers = db.reference(f"acl/{email_key(email)}").get()

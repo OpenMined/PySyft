@@ -15,7 +15,7 @@ class TurnCredentialsClient:
         self._url = url
         self._session = session
 
-    async def ice_servers(self) -> IceServerSet:
+    async def fetch_ice_servers(self) -> IceServerSet:
         """Return the STUN and TURN servers of the function, with new TURN
         credentials.
 

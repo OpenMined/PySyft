@@ -12,7 +12,7 @@ DS = "ds@example.com"
 OTHER_DS = "other-ds@example.com"
 
 
-def ignore_hello(sender: str, session: str) -> None:
+def ignore_hello(sender: str, session_id: str) -> None:
     pass
 
 
@@ -49,8 +49,8 @@ def test_hello_reaches_only_peers_that_listen():
         signaling = LocalSignaling()
         hellos: list[tuple[str, str]] = []
 
-        def on_hello(sender: str, session: str) -> None:
-            hellos.append((sender, session))
+        def on_hello(sender: str, session_id: str) -> None:
+            hellos.append((sender, session_id))
 
         await signaling.listen_in_background(
             DO, SignalHandlers(answer_nothing, on_hello, ignore_error, ignore_error)

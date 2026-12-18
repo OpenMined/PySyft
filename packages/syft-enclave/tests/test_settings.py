@@ -127,12 +127,12 @@ def test_persist_owner_state_reaches_do_syncer_config():
     rename on either side would silently give an enclave back the owner state
     it is not supposed to keep.
     """
-    drive_router = ConnectionRouterConfig.one_connection(
+    drive_router_config = ConnectionRouterConfig.one_connection(
         GdriveConnectionConfig(email="enclave@openmined.org")
     )
     config = SyftRDSClientConfig.for_jupyter(
         email="enclave@openmined.org",
-        connection_router_config=drive_router,
+        connection_router_config=drive_router_config,
         has_do_role=True,
         has_ds_role=True,
         persist_owner_state=False,
@@ -142,7 +142,7 @@ def test_persist_owner_state_reaches_do_syncer_config():
 
     default = SyftRDSClientConfig.for_jupyter(
         email="enclave@openmined.org",
-        connection_router_config=drive_router,
+        connection_router_config=drive_router_config,
         has_do_role=True,
         has_ds_role=True,
     )
