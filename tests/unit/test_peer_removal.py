@@ -248,11 +248,13 @@ def test_do_sends_everything_to_ds_approved_after_removal():
 
 
 def test_first_seen_syftbox_id_keeps_data():
-    # The peer list of a DS that upgraded: no SyftBox ids yet.
+    # The peer list of a DS that upgraded from syft 0.10.2: an entry without a
+    # version or a SyftBox id.
     ds, do = _pair_with_job_received()
     peering = ds._connection_router.connections.peering_con
     peer_list = peering.read_peer_registry()
-    del peer_list[DO]["syftbox_id"]
+    bundle = peer_list[DO]["public_encryption_bundle"]
+    peer_list[DO] = {"state": "accepted", "public_encryption_bundle": bundle}
     peering._write_peers_json(peer_list)
 
     ds.sync()

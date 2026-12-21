@@ -340,7 +340,7 @@ class PeeringConnection(RouterConnection, ABC):
     # -- peer list (SYFT_peers.json) -------------------------------------------
     @abstractmethod
     def read_peer_registry(self, force_download: bool = False) -> dict:
-        """My record of every peer and its state, keyed by email."""
+        """My record of every peer: peer email -> fields of its PeerRegistryEntry."""
 
     @abstractmethod
     def update_peer_registry(
@@ -356,6 +356,11 @@ class PeeringConnection(RouterConnection, ABC):
         ``force_download`` reads the registry again first, so the write keeps
         what another process wrote.
         """
+
+    @abstractmethod
+    def record_syftbox_ids(self, syftbox_id_by_peer: dict[str, str]) -> None:
+        """Record the SyftBox id of each peer (peer email -> SyftBox id) in
+        one write, keeping what another process wrote."""
 
     @abstractmethod
     def remove_from_peer_registry(self, peer: str) -> None:

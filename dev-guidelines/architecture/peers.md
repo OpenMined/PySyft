@@ -19,7 +19,9 @@ Every SyftBox publishes a random `syftbox_id` in its `SYFT_version.json`, in ver
 until it upgrades. Each login keeps the id it finds there, and a SyftBox whose file has none gets a
 new one, so `delete_syftbox` gives the next SyftBox a new id. An earlier release rewrites the file
 without the id, so every client of one account must run the same release. Each client records the id
-of each peer in `SYFT_peers.json` at peering, or the first time it sees one.
+of each peer in `SYFT_peers.json` at peering, or the first time it sees one. Each entry of that file
+is a versioned `PeerRegistryEntry`, and version 2 adds the id. An entry that syft 0.10.2 saved has
+no version, and loads as version 1.
 
 `load_peers()` removes an accepted peer when its channels to me are gone, or when it publishes
 another SyftBox id than the recorded one. Both sides then start from scratch:

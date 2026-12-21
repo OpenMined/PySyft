@@ -8,15 +8,10 @@ time.
 EVENTS_MESSAGE_PREFIX = "syfteventsmessagev3_"
 PROPOSALS_MESSAGE_PREFIX = "msgv2_"
 
-# SYFT_peers.json is a flat map of peer email to entry, so a version at the top
-# level would look like a peer email. The version goes under this reserved key.
-# A client written before the key reads a peer state from that entry and fails.
-# The key therefore never appears as a peer.
+# syft 0.10.2 writes the version of SYFT_peers.json under this reserved key. Each
+# entry now carries its own version (PeerRegistryEntry), so a reader skips the
+# key, and it never appears as a peer.
 PEERS_META_KEY = "_meta"
-# Shape of one entry in SYFT_peers.json. Raise this when an entry changes. A file
-# with no reserved entry was written before the version, and is version 0.
-# Version 2 adds the peer's syftbox_id to an entry.
-SYFT_PEERS_VERSION = 2
 
 
 def is_message_file_name(name: str) -> bool:

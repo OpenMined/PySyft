@@ -39,6 +39,11 @@ from syft.sync.events.file_change_event import (
     FileChangeEventsMessageFileName,
     StoredFileChangeEvent,
 )
+from syft.sync.peers.peer import PeerState
+from syft.sync.peers.peer_registry_entry import (
+    PEER_REGISTRY_ENTRY_CANONICAL_NAME,
+    PeerRegistryEntry,
+)
 
 FIXTURES_DIR = (
     Path(__file__).resolve().parents[1] / "tests" / "migrations" / "unit" / "fixtures"
@@ -159,12 +164,21 @@ def _stored_rolling_state() -> StoredRollingState:
     )
 
 
+def _peer_registry_entry() -> PeerRegistryEntry:
+    return PeerRegistryEntry(
+        state=PeerState.ACCEPTED,
+        public_encryption_bundle={"id": "did:syft:peer@example.org"},
+        syftbox_id="3f2b6c1e9a4d4e7f8b0c5d2a1e6f9b3c",
+    )
+
+
 EXAMPLE_BUILDERS: dict[str, Callable[[], MigratableObject]] = {
     CHECKPOINT_CANONICAL_NAME: _checkpoint,
     INCREMENTAL_CHECKPOINT_CANONICAL_NAME: _incremental_checkpoint,
     ROLLING_STATE_CANONICAL_NAME: _rolling_state,
     STORED_CHECKPOINT_CANONICAL_NAME: _stored_checkpoint,
     STORED_ROLLING_STATE_CANONICAL_NAME: _stored_rolling_state,
+    PEER_REGISTRY_ENTRY_CANONICAL_NAME: _peer_registry_entry,
 }
 
 

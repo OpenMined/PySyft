@@ -748,18 +748,16 @@ class PeerManager(BaseModel):
     def _record_first_syftbox_ids(self, peers: List[Peer]) -> None:
         """Record the SyftBox id of each accepted peer that has none recorded,
         such as a peer in the peer list of an earlier release."""
+        syftbox_id_by_peer = {}
         for peer in peers:
             first_id_seen = (
                 peer.recorded_syftbox_id is None and peer.syftbox_id is not None
             )
             if peer.is_approved and first_id_seen:
                 peer.recorded_syftbox_id = peer.syftbox_id
-                self.connection_router.update_peer_state(
-                    peer.email,
-                    peer.state.value,
-                    syftbox_id=peer.syftbox_id,
-                    force_download=True,
-                )
+                syftbox_id_by_peer[peer.email] = peer.syftbox_id
+        if syftbox_id_by_peer:
+            self.connection_router.record_syftbox_ids(syftbox_id_by_peer)
 
     def _check_published_bundles(self, peer_emails: list[str]) -> None:
         """Raise when a bundle this client published differs from its keys.

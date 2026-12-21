@@ -25,8 +25,12 @@ from syft.sync.connections.drive.gdrive_retry import (
     execute_with_retries,
     raise_unavailable,
 )
-from syft.sync.connections.naming import PEERS_META_KEY, SYFT_PEERS_VERSION
 from syft.sync.connections.protocols import PeeringConnection
+from syft.sync.peers.peer import PeerState
+from syft.sync.peers.peer_registry_entry import (
+    PeerRegistryEntry,
+    load_peer_registry_entry,
+)
 from syft.sync.version.exceptions import UnreadablePeerInfoError
 
 if TYPE_CHECKING:
@@ -58,8 +62,8 @@ class DrivePeeringConnection(PeeringConnection):
 
     def __init__(self, cached_client: DriveCachedClient):
         self._cached_client = cached_client
-        # SYFT_peers.json as loaded: peer email -> {"state", "public_encryption_bundle"},
-        # plus "_meta" -> {"version"}. None until the first read.
+        # SYFT_peers.json as loaded: peer email -> fields of its PeerRegistryEntry.
+        # None until the first read.
         self._peers_json_cache: dict[str, dict[str, Any]] | None = None
 
     def clone_for_thread(self) -> "DrivePeeringConnection":
@@ -119,8 +123,8 @@ class DrivePeeringConnection(PeeringConnection):
     def _download_peers_json(self) -> dict[str, dict[str, Any]]:
         """Fetch peers JSON from GDrive. Returns empty dict if not found.
 
-        Maps each peer email to ``{"state": str, "public_encryption_bundle":
-        dict}``, and ``_meta`` to ``{"version": int}``.
+        Maps each peer email to the fields of its ``PeerRegistryEntry``. A file
+        that syft 0.10.2 wrote also maps ``_meta`` to ``{"version": int}``.
 
         Raises:
             ConnectionUnavailableError: when Drive cannot be reached.
@@ -147,10 +151,6 @@ class DrivePeeringConnection(PeeringConnection):
 
     def _write_peers_json(self, peers_data: dict[str, dict[str, Any]]):
         """Write peers JSON to GDrive. Creates or updates the file."""
-        peers_data = {
-            **peers_data,
-            PEERS_META_KEY: {"version": SYFT_PEERS_VERSION},
-        }
         syftbox_folder_id = self._cached_client.get_syftbox_folder_id()
         file_id = self._get_peers_file_id()
 
@@ -186,15 +186,41 @@ class DrivePeeringConnection(PeeringConnection):
 
         Preserves existing fields when updating state. ``force_download`` reads
         the file again first, so the write keeps what another process wrote.
+
+        Raises:
+            ValueError: when the entry of ``peer`` is not one this client
+                reads, such as one a later client saved.
         """
         peers_data = self.read_peer_registry(force_download=force_download)
-        existing = peers_data.get(peer, {})
-        existing["state"] = state
+        entry_fields = peers_data.get(peer)
+        if entry_fields is None:
+            entry = PeerRegistryEntry(state=PeerState(state))
+        else:
+            entry = load_peer_registry_entry(entry_fields)
+            entry.state = PeerState(state)
         if public_encryption_bundle is not None:
-            existing["public_encryption_bundle"] = public_encryption_bundle
+            entry.public_encryption_bundle = public_encryption_bundle
         if syftbox_id is not None:
-            existing["syftbox_id"] = syftbox_id
-        peers_data[peer] = existing
+            entry.syftbox_id = syftbox_id
+        peers_data[peer] = entry.model_dump(mode="json")
+        self._write_peers_json(peers_data)
+
+    def record_syftbox_ids(self, syftbox_id_by_peer: dict[str, str]) -> None:
+        """Record the SyftBox id of each peer, in one read and one write of the
+        JSON file. The file is read again first, so the write keeps what
+        another process wrote.
+
+        Raises:
+            ValueError: when the entry of a peer is not one this client reads.
+        """
+        peers_data = self.read_peer_registry(force_download=True)
+        for peer, syftbox_id in syftbox_id_by_peer.items():
+            # Another process may have removed the peer since this one loaded it.
+            if peer not in peers_data:
+                continue
+            entry = load_peer_registry_entry(peers_data[peer])
+            entry.syftbox_id = syftbox_id
+            peers_data[peer] = entry.model_dump(mode="json")
         self._write_peers_json(peers_data)
 
     def remove_from_peer_registry(self, peer: str) -> None:

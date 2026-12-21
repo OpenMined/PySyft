@@ -25,7 +25,8 @@ from syft.sync.events.file_change_event import (
 )
 from syft.sync.messages.proposed_filechange import ProposedFileChangesMessage
 from syft.sync.peers.exceptions import SyftPeerNotReadyError
-from syft.sync.peers.peer import Peer, PeerState
+from syft.sync.peers.peer import Peer
+from syft.sync.peers.peer_registry_entry import load_peer_registry_entry
 from syft.sync.peers.peer_store import PeerStore
 from syft.sync.utils.print_utils import (
     print_peer_added_to_platform,
@@ -302,27 +303,26 @@ class ConnectionRouter(BaseModel):
             force_download=force_download
         )
         peers = []
-        for email, data in peers_data.items():
+        for email, entry_fields in peers_data.items():
             if email == PEERS_META_KEY:
                 continue
             try:
-                state = PeerState(data.get("state", "unknown"))
-            except ValueError:
-                # A later client wrote a state that this client does not know.
+                entry = load_peer_registry_entry(entry_fields)
+            except ValueError as e:
+                # A later client saved an entry that this client cannot read.
                 # The writer changes one entry and keeps the rest, so the entry
                 # stays in the file. The peer returns after an upgrade.
                 logger.warning(
-                    f"Skipping peer {email}: unknown state "
-                    f"{data.get('state')!r}. Install a newer syft to see "
-                    "this peer."
+                    f"Skipping peer {email}: its entry cannot be read ({e}). "
+                    "Install a newer syft to see this peer."
                 )
                 continue
             peer = Peer(
                 email=email,
                 platforms=[self.connections.platform],
-                state=state,
-                public_encryption_bundle=data.get("public_encryption_bundle"),
-                recorded_syftbox_id=data.get("syftbox_id"),
+                state=entry.state,
+                public_encryption_bundle=entry.public_encryption_bundle,
+                recorded_syftbox_id=entry.syftbox_id,
             )
             peers.append(peer)
         return peers
@@ -331,6 +331,11 @@ class ConnectionRouter(BaseModel):
         """Cache the folders and files that changed since the last call, so the
         lookups of peer files and datasets find them at once."""
         self.connections.peering_con.update_cache_from_changes_feed()
+
+    def record_syftbox_ids(self, syftbox_id_by_peer: dict[str, str]) -> None:
+        """Record the SyftBox id of each peer (peer email -> SyftBox id) in
+        SYFT_peers.json, in one write."""
+        self.connections.peering_con.record_syftbox_ids(syftbox_id_by_peer)
 
     def get_peers_with_channels_to_me(self) -> set[str]:
         """The emails of the peers who opened channels towards me."""
