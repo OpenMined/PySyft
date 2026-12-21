@@ -33,14 +33,17 @@ def _backing_store(manager: SyftboxManager) -> MockDriveBackingStore:
 
 
 def _log_in(
-    email: str, store: MockDriveBackingStore, do: bool, encryption: bool = False
+    email: str,
+    store: MockDriveBackingStore,
+    has_do_role: bool,
+    encryption: bool = False,
 ) -> SyftboxManager:
     """A new login of ``email`` on the mock Drive ``store``, with an empty
     local SyftBox, as a DO or as a DS."""
     config = SyftboxManagerConfig._base_config_for_testing(
         email=email,
-        has_do_role=do,
-        has_ds_role=not do,
+        has_do_role=has_do_role,
+        has_ds_role=not has_do_role,
         encryption_policy=EncryptionPolicy.from_bool(encryption),
     )
     cached_client = DriveCachedClient.from_service(
@@ -74,13 +77,13 @@ def _delete_do_syftbox_and_approve_old_request(
     """The DO deletes its SyftBox, logs in again, and approves the request the
     DS made before, while the DS has not loaded its peers."""
     do.delete_syftbox(verbose=False, broadcast_delete_events=False)
-    new_do = _log_in(DO, _backing_store(do), do=True, encryption=encryption)
+    new_do = _log_in(DO, _backing_store(do), has_do_role=True, encryption=encryption)
     new_do.load_peers()
     new_do.approve_peer_request(DS, verbose=False)
     return new_do
 
 
-def _send_job_and_receive_result(ds: SyftboxManager, do: SyftboxManager) -> None:
+def _send_and_receive_job(ds: SyftboxManager, do: SyftboxManager) -> None:
     grant_job_inbox_access(do, DS)
     ds._send_file_change(NEW_JOB_FILE, "print('again')")
     do.sync()
@@ -107,7 +110,7 @@ def _published_syftbox_id(manager: SyftboxManager) -> str:
 
 def test_syftbox_id_kept_by_next_login():
     ds, do = _pair_with_job_received()
-    do_again = _log_in(DO, _backing_store(do), do=True)
+    do_again = _log_in(DO, _backing_store(do), has_do_role=True)
 
     assert _published_syftbox_id(do_again) == _published_syftbox_id(do)
     recorded_id = ds.peer_manager.get_cached_peer(DO).recorded_syftbox_id
@@ -154,7 +157,7 @@ def test_ds_removes_do_that_deleted_syftbox(capsys):
     assert f"{DO} deleted its SyftBox" in out
     assert f"client.add_peer('{DO}')" in out
     # The removal is saved, so a later login has no such peer either.
-    restarted_ds = _log_in(DS, _backing_store(ds), do=False)
+    restarted_ds = _log_in(DS, _backing_store(ds), has_do_role=False)
     restarted_ds.load_peers()
     assert restarted_ds.peer_manager.get_cached_peer(DO) is None
 
@@ -163,13 +166,13 @@ def test_ds_add_peer_connects_again_after_removal():
     ds, do = _pair_with_job_received(encryption=True)
     do.delete_syftbox(verbose=False, broadcast_delete_events=False)
     ds.load_peers()
-    new_do = _log_in(DO, _backing_store(do), do=True, encryption=True)
+    new_do = _log_in(DO, _backing_store(do), has_do_role=True, encryption=True)
 
     ds.add_peer(DO, sync=False)
     new_do.load_peers()
     new_do.approve_peer_request(DS, verbose=False)
     ds.sync()
-    _send_job_and_receive_result(ds, new_do)
+    _send_and_receive_job(ds, new_do)
 
     assert [p.email for p in ds.peer_manager.approved_peers] == [DO]
     assert _received_files(ds) == [NEW_JOB_FILE]
@@ -198,7 +201,7 @@ def test_both_peer_again_after_do_approved_old_request(capsys):
     new_do.load_peers()
     new_do.approve_peer_request(DS, verbose=False)
     ds.sync()
-    _send_job_and_receive_result(ds, new_do)
+    _send_and_receive_job(ds, new_do)
     assert NEW_JOB_FILE in _received_files(ds)
 
 
@@ -208,7 +211,7 @@ def test_do_sends_everything_to_ds_approved_after_removal():
     do.load_peers()
     assert do.peer_manager.get_cached_peer(DS) is None
 
-    new_ds = _log_in(DS, _backing_store(ds), do=False)
+    new_ds = _log_in(DS, _backing_store(ds), has_do_role=False)
     new_ds.add_peer(DO, sync=False)
     do.load_peers()
     do.approve_peer_request(DS, verbose=False)

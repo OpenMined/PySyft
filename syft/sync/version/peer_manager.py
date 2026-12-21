@@ -166,7 +166,7 @@ class PeerManager(BaseModel):
     _own_version: Optional[VersionInfo] = PrivateAttr(default=None)
     # The id of this SyftBox, from its published version file. None until the
     # first peer info this client builds.
-    _syftbox_id: Optional[str] = PrivateAttr(default=None)
+    _own_syftbox_id: Optional[str] = PrivateAttr(default=None)
     _executor: Optional[ThreadPoolExecutor] = PrivateAttr(default=None)
     # Set by the first load_peers(), which records Peer.state_at_start.
     _first_load_done: bool = PrivateAttr(default=False)
@@ -182,7 +182,7 @@ class PeerManager(BaseModel):
         After ``delete_syftbox`` this also gives the next SyftBox a new id.
         """
         self.peer_store.clear_caches()
-        self._syftbox_id = None
+        self._own_syftbox_id = None
 
     @property
     def approved_peers(self) -> List[Peer]:
@@ -269,13 +269,13 @@ class PeerManager(BaseModel):
             ConnectionUnavailableError: when Drive cannot be reached.
             UnreadablePeerInfoError: when an unsupported release wrote the file.
         """
-        if self._syftbox_id is None:
+        if self._own_syftbox_id is None:
             published_info = self.connection_router.read_own_peer_info_file()
             published_id = (
                 published_info.syftbox_id if published_info is not None else None
             )
-            self._syftbox_id = published_id or uuid4().hex
-        return self._syftbox_id
+            self._own_syftbox_id = published_id or uuid4().hex
+        return self._own_syftbox_id
 
     def write_own_peer_info(self) -> None:
         """Write the peer info file to own SyftBox folder, and the version to local disk."""
