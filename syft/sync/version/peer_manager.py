@@ -270,8 +270,10 @@ class PeerManager(BaseModel):
             UnreadablePeerInfoError: when an unsupported release wrote the file.
         """
         if self._syftbox_id is None:
-            published = self.connection_router.read_own_peer_info_file()
-            published_id = published.syftbox_id if published is not None else None
+            published_info = self.connection_router.read_own_peer_info_file()
+            published_id = (
+                published_info.syftbox_id if published_info is not None else None
+            )
             self._syftbox_id = published_id or uuid4().hex
         return self._syftbox_id
 
@@ -597,8 +599,7 @@ class PeerManager(BaseModel):
             peer.email, self.connection_router.read_peer_info_file
         )
         peer.public_encryption_bundle = self._read_peer_encryption_bundle(peer.email)
-        if self.auto_remove_peers:
-            peer.recorded_syftbox_id = peer.syftbox_id
+        peer.recorded_syftbox_id = peer.syftbox_id
 
     def _return_early(
         self, existing_peer_obj, peer_email: str, force: bool, verbose: bool
@@ -691,8 +692,8 @@ class PeerManager(BaseModel):
             peer_emails_to_remove = self._find_peer_emails_to_remove(
                 peers, emails_with_channels
             )
-            other_peers = [p for p in peers if p.email not in peer_emails_to_remove]
-            self._record_first_syftbox_ids(other_peers)
+        other_peers = [p for p in peers if p.email not in peer_emails_to_remove]
+        self._record_first_syftbox_ids(other_peers)
 
         # Peer policies are known only after the versions load.
         encrypted = [

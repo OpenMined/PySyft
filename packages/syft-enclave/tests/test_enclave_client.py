@@ -56,11 +56,16 @@ def test_validate_peer_ready_accepts_live_peer_and_rejects_wrong_email():
 
 
 def test_enclave_mode_does_not_auto_remove_peers():
-    # No client records SyftBox ids, so none removes an enclave that booted
-    # again with a new SyftBox.
+    # An enclave that boots again publishes a new SyftBox id.
     clients = SyftEnclaveClient.quad_with_mock_drive_service_connection()
+    peer_manager = clients[0]._rds.peer_manager
+    peer = peer_manager.approved_peers[0]
+    peer_manager.connection_router.update_peer_state(
+        peer.email, peer.state.value, syftbox_id="id-before-boot"
+    )
+
+    peer_emails_to_remove = peer_manager.load_peers(force_download=True)
 
     assert not any(c._rds.peer_manager.auto_remove_peers for c in clients)
-    peers = [p for c in clients for p in c._rds.peer_manager.approved_peers]
-    assert peers
-    assert all(p.recorded_syftbox_id is None for p in peers)
+    assert peer_manager.get_cached_peer(peer.email).has_new_syftbox
+    assert peer_emails_to_remove == []

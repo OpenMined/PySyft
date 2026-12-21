@@ -63,10 +63,10 @@ class Peer(BaseModel):
     def has_new_syftbox(self) -> bool:
         """Whether the peer publishes another SyftBox id than the recorded one:
         it deleted that SyftBox and started a new one."""
-        new_id_known = self.syftbox_id is not None
+        published_id_known = self.syftbox_id is not None
         recorded_id_known = self.recorded_syftbox_id is not None
         ids_differ = self.syftbox_id != self.recorded_syftbox_id
-        return new_id_known and recorded_id_known and ids_differ
+        return published_id_known and recorded_id_known and ids_differ
 
     @property
     def is_approved(self) -> bool:
