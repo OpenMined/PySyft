@@ -158,10 +158,6 @@ class PeerManager(BaseModel):
     has_do_role: bool = False
     has_ds_role: bool = False
     skip_peer_on_patch_version_diff: bool = False
-    # Whether SyftboxManager.load_peers() removes the peers that deleted their
-    # SyftBox. The enclave mode turns it off: an enclave starts a new SyftBox at
-    # each boot.
-    auto_remove_peers: bool = True
 
     _own_version: Optional[VersionInfo] = PrivateAttr(default=None)
     # The id of this SyftBox, from its published version file. None until the

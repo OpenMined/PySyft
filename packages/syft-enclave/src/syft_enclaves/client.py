@@ -832,11 +832,11 @@ class SyftEnclaveClient:
         ``connections`` replace the ones ``config.sync`` describes; tests pass
         them over a mock Drive.
         """
-        rds = SyftRDSClient.from_config(config, connections)
-        rds.job_client = EnclaveJobClient(rds.job_client)
         # An enclave starts a new SyftBox at each boot and attestation trusts its
         # key, so the clients do not remove peers that deleted their SyftBox.
-        rds.sync_engine.peer_manager.auto_remove_peers = False
+        config.sync.auto_remove_peers = False
+        rds = SyftRDSClient.from_config(config, connections)
+        rds.job_client = EnclaveJobClient(rds.job_client)
         return cls(rds, data_owners=data_owners)
 
     @classmethod

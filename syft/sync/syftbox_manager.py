@@ -149,6 +149,9 @@ class SyftboxManagerConfig(BaseModel):
     # log, rolling state, checkpoints. Off for datasites that can never
     # restore (see syft-enclave's EnclaveSettings).
     persist_owner_state: bool = True
+    # Remove the peers that deleted their SyftBox at each load_peers(). Off in
+    # the enclave mode, where an enclave starts a new SyftBox at each boot.
+    auto_remove_peers: bool = True
     # The login each connection of the router uses. Only the manager reads
     # it: it builds the connections from it and shares them with every part.
     # None when the caller passes connections to SyftboxManager.from_config
@@ -497,6 +500,7 @@ class SyftboxManager(BaseModelCallbackMixin):
     peer_manager: PeerManager | None = None
     has_do_role: bool = False
     has_ds_role: bool = False
+    auto_remove_peers: bool = True
     config: SyftboxManagerConfig | None = None
 
     _executor: ThreadPoolExecutor = PrivateAttr(
@@ -614,6 +618,7 @@ class SyftboxManager(BaseModelCallbackMixin):
             peer_manager=peer_manager,
             has_do_role=config.has_do_role,
             has_ds_role=config.has_ds_role,
+            auto_remove_peers=config.auto_remove_peers,
             config=config,
         )
         return manager_res
@@ -1173,12 +1178,16 @@ class SyftboxManager(BaseModelCallbackMixin):
         """
         peer_manager = cast(PeerManager, self.peer_manager)
         peer_manager.load_peers(force_download=force_download)
-        if peer_manager.auto_remove_peers:
-            for peer in peer_manager.peers_that_deleted_syftbox:
-                self._remove_peer(peer.email)
+        if self.auto_remove_peers:
+            self._remove_peers_that_deleted_syftbox()
         if self.has_ds_role:
             self._init_new_watcher_peer_states()
         self._emit_peers_loaded()
+
+    def _remove_peers_that_deleted_syftbox(self) -> None:
+        """Remove each peer that deleted its SyftBox, as the last load found it."""
+        for peer in self.peer_manager.peers_that_deleted_syftbox:
+            self._remove_peer(peer.email)
 
     def _remove_peer(self, peer_email: str) -> None:
         """Remove a peer that deleted its SyftBox: from my peers, and from what

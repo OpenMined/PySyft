@@ -66,7 +66,7 @@ def test_enclave_mode_does_not_auto_remove_peers():
 
     clients[0]._rds.sync_engine.load_peers(force_download=True)
 
-    assert not any(c._rds.peer_manager.auto_remove_peers for c in clients)
+    assert not any(c._rds.sync_engine.auto_remove_peers for c in clients)
     kept_peer = peer_manager.get_cached_peer(peer.email)
     assert kept_peer is not None
     assert kept_peer.deleted_syftbox
