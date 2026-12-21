@@ -8,6 +8,8 @@ from syft_rds import login as rds_login
 from syft_rds.config import DATASET_COLLECTION_SPECS, SyftRDSClientConfig
 
 from syft.sync import client_setup
+from syft.sync.connections.drive.drive_login import DriveLogin
+from syft.sync.connections.webrtc.firebase.firebase_login import FirebaseLogin
 from syft.sync.connections.config import ConnectionRouterConfig
 from syft.sync.connections.drive.grdrive_config import GdriveConnectionConfig
 from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
@@ -58,12 +60,11 @@ def test_login_passes_webrtc_mode_and_relay_to_config(tmp_path, monkeypatch, log
     monkeypatch.setenv("SYFT_FIREBASE_PROJECT_ID", PROJECT_ID)
     monkeypatch.setenv("SYFT_FIREBASE_API_KEY", API_KEY)
     monkeypatch.delenv("SYFT_FIREBASE_EMULATOR_HOST", raising=False)
-    signed_in_emails = []
-    monkeypatch.setattr(
-        rds_login,
-        "_maybe_sign_in_to_firebase",
-        lambda config: signed_in_emails.append(config.email),
-    )
+    signed_in_logins = []
+    for login_class in (DriveLogin, FirebaseLogin):
+        monkeypatch.setattr(
+            login_class, "sign_in", lambda login: signed_in_logins.append(login)
+        )
     monkeypatch.setattr(rds_login, "_init_client_login", lambda *a, **kw: None)
     configs = []
     monkeypatch.setattr(
@@ -87,4 +88,8 @@ def test_login_passes_webrtc_mode_and_relay_to_config(tmp_path, monkeypatch, log
         webrtc_config, router_config.owner_store_con
     )
     assert router_config.owner_store_con.email == EMAIL
-    assert signed_in_emails == [EMAIL]
+    signed_in = [(type(login), login.email) for login in signed_in_logins]
+    assert signed_in == [
+        (FirebaseLogin, EMAIL),
+        (DriveLogin, EMAIL),
+    ]

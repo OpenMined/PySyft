@@ -5,6 +5,8 @@ import pytest
 
 from syft.sync import client_setup
 from syft.sync.client_setup import TransportMode, prepare_client
+from syft.sync.connections.drive.drive_login import DriveLogin
+from syft.sync.connections.webrtc.firebase.firebase_login import FirebaseLogin
 from syft.sync.connections.config import ConnectionRouterConfig
 from syft.sync.connections.drive.grdrive_config import GdriveConnectionConfig
 from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
@@ -43,3 +45,25 @@ def test_webrtc_with_drive_login_target_uses_both(tmp_path, monkeypatch):
     drive_config = GdriveConnectionConfig(email=EMAIL, token_path=token_path)
     expected = ConnectionRouterConfig.webrtc_with_drive(webrtc_config, drive_config)
     assert setup.manager_config.connection_router_config == expected
+
+
+@pytest.mark.parametrize(
+    ("mode_flag", "token_path", "login_types"),
+    [
+        ("drive_only", "token.json", [DriveLogin]),
+        ("webrtc_only", None, [FirebaseLogin]),
+        ("webrtc_with_drive", "token.json", [FirebaseLogin, DriveLogin]),
+    ],
+)
+def test_login_signs_in_to_each_transport_of_its_mode(
+    monkeypatch, mode_flag, token_path, login_types
+):
+    monkeypatch.setenv("SYFT_FIREBASE_PROJECT_ID", PROJECT_ID)
+    monkeypatch.setenv("SYFT_FIREBASE_API_KEY", API_KEY)
+    monkeypatch.delenv("SYFT_FIREBASE_EMULATOR_HOST", raising=False)
+
+    setup = prepare_client(
+        email=EMAIL, token_path=token_path, has_do_role=True, **{mode_flag: True}
+    )
+
+    assert [type(login) for login in setup.transport_logins()] == login_types

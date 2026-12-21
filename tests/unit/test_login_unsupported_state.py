@@ -15,12 +15,9 @@ from tests.unit.utils import EARLIER_RELEASE_FILE
 
 @pytest.fixture
 def login_without_drive(monkeypatch, tmp_path):
-    """Login helpers pointed at a local folder, with no Drive and no terminal."""
-    syftbox = tmp_path / "SyftBox_do@test.org"
-    monkeypatch.setattr(login_utils, "_get_default_syftbox_path", lambda email: syftbox)
-    monkeypatch.setattr(login_utils, "_resolve_token_path", lambda token_path: None)
+    """The local syftbox folder of a login with no terminal."""
     monkeypatch.setattr("sys.stdin.isatty", lambda: False)
-    return syftbox
+    return tmp_path / "SyftBox_do@test.org"
 
 
 def test_login_stops_on_unsupported_drive_syftbox(monkeypatch, login_without_drive):
@@ -30,7 +27,9 @@ def test_login_stops_on_unsupported_drive_syftbox(monkeypatch, login_without_dri
     monkeypatch.setattr(login_utils, "_read_remote_version", unreadable)
 
     with pytest.raises(UnreadablePeerInfoError, match="start fresh"):
-        login_utils.handle_potential_version_mismatches_on_login("do@test.org")
+        login_utils.handle_potential_version_mismatches_on_login(
+            "do@test.org", None, login_without_drive
+        )
 
 
 def test_login_stops_on_unsupported_local_syftbox(monkeypatch, login_without_drive):
@@ -39,4 +38,6 @@ def test_login_stops_on_unsupported_local_syftbox(monkeypatch, login_without_dri
     (login_without_drive / VERSION_FILE_NAME).write_text(EARLIER_RELEASE_FILE.decode())
 
     with pytest.raises(UnreadablePeerInfoError, match="start fresh"):
-        login_utils.handle_potential_version_mismatches_on_login("do@test.org")
+        login_utils.handle_potential_version_mismatches_on_login(
+            "do@test.org", None, login_without_drive
+        )

@@ -1,10 +1,11 @@
-"""Prepare a login: build the config of the client, and check the arguments.
+"""The setup of a client at login: prepare its config, then start it.
 
 A login runs in three layers. Layer 1 is the API that the user calls, such as
-``login_do()``. Layer 2 is this module. It reads only the settings and the
-environment: it calls no service, uses no file, starts no thread and asks the
-user nothing. Layer 3 connects the client to its services, such as Google Drive
-and Firebase.
+``login_do()``. Layer 2 is ``prepare_client()``. It reads only the settings and
+the environment: it calls no service, uses no file, starts no thread and asks
+the user nothing. Layer 3 is ``start_client()``. It signs in to each transport
+of the client, Google Drive or Firebase, with the same steps for each. Then it
+checks the versions and builds the client.
 """
 
 from dataclasses import dataclass
@@ -12,11 +13,17 @@ from enum import Enum
 from pathlib import Path
 
 from syft.sync.config.config import SyftboxSettings, settings
+from syft.sync.connections.base_connection import ConnectionConfig, TransportLogin
 from syft.sync.connections.config import ConnectionRouterConfig
 from syft.sync.connections.drive.grdrive_config import GdriveConnectionConfig
 from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
 from syft.sync.environments.environment import Environment
-from syft.sync.syftbox_manager import SyftboxManagerConfig
+from syft.sync.peers.peer_store import datasite_crypto_keys_path, import_key_file
+from syft.sync.syftbox_manager import SyftboxManager, SyftboxManagerConfig
+from syft.sync.utils.print_utils import (
+    print_client_connected,
+    print_client_connecting,
+)
 from syft.sync.utils.syftbox_utils import check_env, lowercase_email
 
 
@@ -46,6 +53,30 @@ class ClientSetup:
     key_file: str | Path | None
     sync: bool
     load_peers: bool
+
+    def transport_logins(self) -> list[TransportLogin]:
+        """Return the login of each transport of the client, the peering one
+        first. Each connection config names its login class: Google Drive for
+        drive_only, Firebase for webrtc_only, and both for webrtc_with_drive."""
+        router_config = self.manager_config.connection_router_config
+        transport_configs = [router_config.peering_con]
+        for connection_config in router_config.connection_configs():
+            if connection_config not in transport_configs:
+                transport_configs.append(connection_config)
+        return [self._transport_login(config) for config in transport_configs]
+
+    def peering_login(self) -> TransportLogin:
+        """Return the login of the transport that carries the peering, and with
+        it the version file of the client."""
+        router_config = self.manager_config.connection_router_config
+        return self._transport_login(router_config.peering_con)
+
+    def _transport_login(self, connection_config: ConnectionConfig) -> TransportLogin:
+        return connection_config.login_class.from_config(
+            connection_config,
+            self.manager_config.email,
+            self.manager_config.syftbox_folder,
+        )
 
 
 def prepare_client(
@@ -85,6 +116,23 @@ def prepare_client(
     return ClientSetup(manager_config, key_file, sync, load_peers)
 
 
+def start_client(setup: ClientSetup) -> SyftboxManager:
+    """Run the steps of a login that use services and the disk, and return the
+    client.
+
+    Each transport signs in first. The version check can then delete the local
+    state, and the key import replaces the keys. Both run before the build,
+    because the build loads that state.
+    """
+    for transport_login in setup.transport_logins():
+        transport_login.sign_in()
+    repair_pending = setup.peering_login().check_versions()
+    config = setup.manager_config
+    _import_key_file(setup.key_file, config.syftbox_folder, config.email)
+    client = SyftboxManager.from_config(config)
+    return _init_client_login(client, setup.sync, setup.load_peers, repair_pending)
+
+
 def _transport_mode(
     drive_only: bool, webrtc_only: bool, webrtc_with_drive: bool
 ) -> TransportMode:
@@ -118,28 +166,32 @@ def _resolve_login_target(
     """Resolve what a login connects to.
 
     Raises:
-        ValueError: ``mode`` is ``WEBRTC_ONLY``, and ``email`` is None or
+        ValueError: ``email`` is None. Or ``mode`` is ``WEBRTC_ONLY``, and
             ``token_path`` is set. Or ``use_webrtc_turn_relay`` is True, and
             ``mode`` is ``DRIVE_ONLY``.
+        NotImplementedError: ``mode`` uses Google Drive, and outside Colab no
+            token path is given or set.
     """
     if mode == TransportMode.DRIVE_ONLY and use_webrtc_turn_relay:
         raise ValueError(
             "use_webrtc_turn_relay=True needs webrtc_only or webrtc_with_drive: "
             "a Google Drive login uses no TURN relay."
         )
+    if email is None:
+        raise ValueError(
+            "A login needs an email: pass email=... to login_do() or login_ds()."
+        )
+    email = lowercase_email(email)
     if mode == TransportMode.WEBRTC_ONLY:
-        if email is None:
-            raise ValueError("A webrtc_only login needs an email.")
         if token_path is not None:
             raise ValueError(
                 f"A webrtc_only login takes no token_path, got {token_path!r}"
             )
-        webrtc_router_config = ConnectionRouterConfig.one_connection(
-            _webrtc_config_from_settings(use_webrtc_turn_relay)
-        )
-        return LoginTarget(lowercase_email(email), webrtc_router_config)
-    email, token_path = _resolve_login_params(email, token_path)
-    drive_config = GdriveConnectionConfig(email=email, token_path=token_path)
+        webrtc_config = _webrtc_config_from_settings(use_webrtc_turn_relay)
+        return LoginTarget(email, ConnectionRouterConfig.one_connection(webrtc_config))
+    drive_config = GdriveConnectionConfig(
+        email=email, token_path=_drive_token_path(token_path)
+    )
     if mode == TransportMode.DRIVE_ONLY:
         return LoginTarget(email, ConnectionRouterConfig.one_connection(drive_config))
     webrtc_with_drive_router_config = ConnectionRouterConfig.webrtc_with_drive(
@@ -148,29 +200,26 @@ def _resolve_login_target(
     return LoginTarget(email, webrtc_with_drive_router_config)
 
 
-def _resolve_login_params(
-    email: str | None, token_path: str | Path | None
-) -> tuple[str, str | Path | None]:
-    """Check the email and the token path of a Google Drive login. In Jupyter,
-    take the token path from the settings when none is given."""
-    env = check_env()
+def _drive_token_path(token_path: str | Path | None) -> str | Path | None:
+    """Return the token path of a Google Drive login. In Jupyter, take the one
+    in the settings when none is given. On Colab, None lets Drive use the
+    Google login of the notebook.
 
+    Raises:
+        NotImplementedError: In Jupyter, no token path is given or set.
+    """
+    env = check_env()
     if env == Environment.COLAB:
-        if email is None:
-            raise ValueError("Email is required for Colab login")
-    elif env == Environment.JUPYTER:
+        return token_path
+    if env == Environment.JUPYTER:
         token_path = token_path or settings.token_path
         if not token_path:
             raise NotImplementedError(
                 "Running outside Colab: pass token_path=... to login_do()/login_ds(). "
                 "See docs/auth.md to create a token (about 15 minutes)."
             )
-        if email is None:
-            raise ValueError("Email is required for Jupyter login")
-    else:
-        raise ValueError(f"Environment {env} not supported")
-
-    return lowercase_email(email), token_path
+        return token_path
+    raise ValueError(f"Environment {env} not supported")
 
 
 def _webrtc_config_from_settings(use_turn_relay: bool) -> WebRTCConfig:
@@ -201,3 +250,59 @@ def _manager_config(target: LoginTarget, **config_kwargs) -> SyftboxManagerConfi
         connection_router_config=target.connection_router_config,
         **config_kwargs,
     )
+
+
+def _import_key_file(
+    key_file: str | Path | None, syftbox_folder: Path, email: str
+) -> None:
+    """Copy ``key_file``, the key file of an earlier session, into the datasite of ``email``.
+
+    Call it before the client is built, so that the client loads these keys.
+    """
+    if key_file is not None:
+        import_key_file(
+            key_file, datasite_crypto_keys_path(syftbox_folder, email), email
+        )
+
+
+def _init_client_login(
+    client: SyftboxManager,
+    sync: bool,
+    load_peers: bool,
+    repair_pending: bool = False,
+) -> SyftboxManager:
+    """Common post-creation initialization: write version, sync, load peers.
+
+    `repair_pending` says that a version mismatch kept the data, so the state
+    still needs a repair. The repair is lazy: the client adopts a Drive folder
+    when it first looks that folder up, and a cache resets when it is read. A
+    sync does all of that at once, so this function reports whether one runs.
+    """
+    print_client_connecting(client.email)
+    # Write the version file on both sides. A local-only write leaves the remote
+    # file at the version that first created it. Two things then break: the
+    # login mismatch check reads that stale file and prompts at every login, and
+    # a peer reads it to select a job or dataset protocol version for us.
+    client.peer_manager.write_own_peer_info()
+
+    if repair_pending:
+        if sync:
+            print(
+                "Repairing the state now. Drive folders of an earlier client "
+                "version are adopted, and caches and checkpoints rebuild "
+                "themselves.\n"
+            )
+        else:
+            print(
+                "Warning: the state is not repaired yet, because this login "
+                "does not sync. Drive folders of an earlier client version are "
+                "adopted, and caches and checkpoints rebuild themselves, at the "
+                "first sync. Call client.sync() to do it now.\n"
+            )
+
+    if sync:
+        client.sync()
+    if load_peers:
+        client.load_peers()
+    print_client_connected(client)
+    return client

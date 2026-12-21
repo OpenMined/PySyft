@@ -75,10 +75,6 @@ class DrivePeeringConnection(PeeringConnection):
         self._cached_client.reset_caches()
         self._peers_json_cache = None
 
-    def whoami(self) -> str:
-        """Return the email of the Google account behind the Drive service."""
-        return self._cached_client.authenticated_email()
-
     def open_channels(self, peer: str):
         """Create inbox + outbox folders for peer's datasite on own drive, share with peer.
 

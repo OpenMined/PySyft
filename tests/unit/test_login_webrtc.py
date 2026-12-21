@@ -11,6 +11,7 @@ from syft.sync.config.config import (
     OPENMINED_FIREBASE_API_KEY,
     OPENMINED_FIREBASE_PROJECT_ID,
 )
+from syft.sync.connections.drive import drive_login
 from syft.sync.connections.config import ConnectionRouterConfig
 from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
 from syft.sync.environments.environment import Environment
@@ -58,11 +59,11 @@ def test_webrtc_login_runs_no_drive_version_check(firebase_settings, monkeypatch
         raise AssertionError("A WebRTC login must not read Drive")
 
     monkeypatch.setattr(
-        login, "handle_potential_version_mismatches_on_login", read_drive
+        drive_login, "handle_potential_version_mismatches_on_login", read_drive
     )
     setup = prepare_webrtc_only_client()
 
-    assert login._maybe_check_drive_versions(setup.manager_config) is False
+    assert setup.peering_login().check_versions() is False
 
 
 def test_webrtc_only_login_on_colab_asks_google_nothing(monkeypatch):

@@ -2,19 +2,18 @@
 
 from pathlib import Path
 
-from syft.sync.client_setup import _resolve_login_params
-from syft.sync.connections.config import ConnectionRouterConfig
-from syft.sync.connections.drive.grdrive_config import GdriveConnectionConfig
-from syft.sync.environments.environment import Environment
-from syft.sync.login import (
-    _import_key_file,
-    _init_client_login,
-    _maybe_fetch_colab_email,
-)
-from syft.sync.login_utils import handle_potential_version_mismatches_on_login
-from syft.sync.utils.syftbox_utils import check_env
 from syft_rds import SyftRDSClientConfig
 
+from syft.sync.client_setup import (
+    ClientSetup,
+    TransportMode,
+    _import_key_file,
+    _init_client_login,
+    _resolve_login_target,
+)
+from syft.sync.environments.environment import Environment
+from syft.sync.login import _maybe_fetch_colab_email
+from syft.sync.utils.syftbox_utils import check_env
 from syft_enclaves.client import SyftEnclaveClient
 
 
@@ -44,15 +43,14 @@ def _login(
     """
     env = check_env()
     email = _maybe_fetch_colab_email(email, webrtc_only=False)
-    email, token_path = _resolve_login_params(email, token_path)
-    repair_pending = handle_potential_version_mismatches_on_login(email, token_path)
-    drive_config = GdriveConnectionConfig(email=email, token_path=token_path)
-    drive_router_config = ConnectionRouterConfig.one_connection(drive_config)
+    target = _resolve_login_target(
+        email, token_path, TransportMode.DRIVE_ONLY, use_webrtc_turn_relay=False
+    )
 
     if env == Environment.COLAB:
         config = SyftRDSClientConfig.for_colab(
-            email=email,
-            connection_router_config=drive_router_config,
+            email=target.email,
+            connection_router_config=target.connection_router_config,
             has_do_role=has_do_role,
             has_ds_role=has_ds_role,
             encryption=encryption,
@@ -61,8 +59,8 @@ def _login(
         )
     else:
         config = SyftRDSClientConfig.for_jupyter(
-            email=email,
-            connection_router_config=drive_router_config,
+            email=target.email,
+            connection_router_config=target.connection_router_config,
             has_do_role=has_do_role,
             has_ds_role=has_ds_role,
             encryption=encryption,
@@ -70,12 +68,15 @@ def _login(
             freeze_private_datasets=True,
         )
 
-    _import_key_file(key_file, config.sync.syftbox_folder, email)
+    setup = ClientSetup(config.sync, key_file, sync, load_peers)
+    for transport_login in setup.transport_logins():
+        transport_login.sign_in()
+    repair_pending = setup.peering_login().check_versions()
+    _import_key_file(key_file, config.sync.syftbox_folder, target.email)
     client = SyftEnclaveClient.from_config(config)
 
-    # Reuses syft's login init: verifies the token authenticates as
-    # `email`, writes the local version, then syncs / loads peers. Operates on
-    # the generic sync engine nested inside the RDS client.
+    # Reuses syft's login init: writes the local version, then syncs / loads
+    # peers. Operates on the generic sync engine nested inside the RDS client.
     _init_client_login(
         client._rds.sync_engine,
         sync=sync,

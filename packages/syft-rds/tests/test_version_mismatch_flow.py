@@ -108,14 +108,6 @@ def _simulate_continue_on_mismatch(manager, backing_store):
 
     with (
         patch(
-            "syft.sync.login_utils._resolve_token_path",
-            return_value=None,
-        ),
-        patch(
-            "syft.sync.login_utils._get_default_syftbox_path",
-            return_value=syftbox_folder,
-        ),
-        patch(
             "syft.sync.login_utils._read_remote_version",
             side_effect=read_remote,
         ),
@@ -134,7 +126,7 @@ def _simulate_continue_on_mismatch(manager, backing_store):
             handle_potential_version_mismatches_on_login,
         )
 
-        handle_potential_version_mismatches_on_login(email)
+        handle_potential_version_mismatches_on_login(email, None, syftbox_folder)
         mock_delete_local.assert_not_called()
         mock_delete_remote.assert_not_called()
 
@@ -341,7 +333,7 @@ def test_login_writes_the_remote_version_file_too():
     us. A local-only write leaves that file at the version that first created
     it, so peers keep negotiating against a client we no longer run.
     """
-    from syft.sync.login import _init_client_login
+    from syft.sync.client_setup import _init_client_login
     from syft.sync.version.local_version import read_local_version
 
     _, do_manager = SyftRDSClient.pair_with_mock_drive_service_connection(
@@ -380,7 +372,7 @@ def test_the_mismatch_prompt_does_not_return_after_a_login():
     The check compares the installed client with the local and the remote
     version file. Login refreshes both, so the next login finds no mismatch.
     """
-    from syft.sync.login import _init_client_login
+    from syft.sync.client_setup import _init_client_login
 
     _, do_manager = SyftRDSClient.pair_with_mock_drive_service_connection(
         use_in_memory_cache=False,
@@ -393,12 +385,6 @@ def test_the_mismatch_prompt_does_not_return_after_a_login():
         patch("syft.version.SYFT_VERSION", NEW_VERSION),
         patch("syft.sync.version.version_info.SYFT_VERSION", NEW_VERSION),
         patch("syft.sync.login_utils.SYFT_VERSION", NEW_VERSION),
-        patch("syft.sync.login_utils._resolve_email", return_value=email),
-        patch("syft.sync.login_utils._resolve_token_path", return_value=None),
-        patch(
-            "syft.sync.login_utils._get_default_syftbox_path",
-            return_value=syftbox_folder,
-        ),
         patch(
             "syft.sync.login_utils._prompt_mismatch", return_value="1"
         ) as mock_prompt,
@@ -414,15 +400,15 @@ def test_the_mismatch_prompt_does_not_return_after_a_login():
         ):
             # The check runs before the client exists, so it reads the files
             # the previous client version left behind.
-            handle_potential_version_mismatches_on_login(email)
+            handle_potential_version_mismatches_on_login(email, None, syftbox_folder)
             assert mock_prompt.call_count == 1
 
             upgraded = _upgraded_manager(do_manager)
             _init_client_login(upgraded.sync_engine, sync=False, load_peers=False)
 
             # Every login after that finds both files current, and asks nothing.
-            handle_potential_version_mismatches_on_login(email)
-            handle_potential_version_mismatches_on_login(email)
+            handle_potential_version_mismatches_on_login(email, None, syftbox_folder)
+            handle_potential_version_mismatches_on_login(email, None, syftbox_folder)
             assert mock_prompt.call_count == 1
 
 
@@ -439,12 +425,11 @@ def _client_stub(email: str = "someone@test.org"):
 
     client = MagicMock()
     client.email = email
-    client._connection_router.get_authenticated_email.return_value = email
     return client
 
 
 def test_a_login_that_syncs_says_it_repairs_the_state_now(capsys):
-    from syft.sync.login import _init_client_login
+    from syft.sync.client_setup import _init_client_login
 
     client = _client_stub()
     _init_client_login(client, sync=True, load_peers=False, repair_pending=True)
@@ -456,7 +441,7 @@ def test_a_login_that_syncs_says_it_repairs_the_state_now(capsys):
 
 
 def test_a_login_that_does_not_sync_warns_that_no_repair_ran(capsys):
-    from syft.sync.login import _init_client_login
+    from syft.sync.client_setup import _init_client_login
 
     client = _client_stub()
     _init_client_login(client, sync=False, load_peers=False, repair_pending=True)
@@ -468,7 +453,7 @@ def test_a_login_that_does_not_sync_warns_that_no_repair_ran(capsys):
 
 
 def test_a_login_with_no_mismatch_says_nothing_about_a_repair(capsys):
-    from syft.sync.login import _init_client_login
+    from syft.sync.client_setup import _init_client_login
 
     client = _client_stub()
     _init_client_login(client, sync=True, load_peers=False)

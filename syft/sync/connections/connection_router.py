@@ -55,9 +55,6 @@ class ConnectionRouter(BaseModel):
 
     peer_store: PeerStore
 
-    def get_authenticated_email(self) -> str:
-        return self.connections.peering_con.whoami()
-
     # =========================================================================
     # PROTOCOL NEGOTIATION
     # =========================================================================

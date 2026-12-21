@@ -14,6 +14,7 @@ from syft.sync.connections.drive.drive_connections import drive_cached_client_of
 
 EMAIL = "test@example.com"
 TOKEN_PATH = Path("/fake/token.json")
+LOCAL_SYFTBOX_PATH = Path("/fake/SyftBox_test@example.com")
 # Short, so that a reset with an offline peer waits little for receipts.
 SHORT_DELIVERY_TIMEOUT_SECONDS = 0.05
 
@@ -45,7 +46,9 @@ class TestVersionMismatchCheck:
         mock_read_local.return_value = _old_version_info()
         mock_read_remote.return_value = _old_version_info()
 
-        handle_potential_version_mismatches_on_login(EMAIL, TOKEN_PATH)
+        handle_potential_version_mismatches_on_login(
+            EMAIL, TOKEN_PATH, LOCAL_SYFTBOX_PATH
+        )
 
         mock_delete_local.assert_called_once()
         mock_delete_remote.assert_called_once()
@@ -67,7 +70,9 @@ class TestVersionMismatchCheck:
         mock_read_local.return_value = _old_version_info()
         mock_read_remote.return_value = _old_version_info()
 
-        handle_potential_version_mismatches_on_login(EMAIL, TOKEN_PATH)
+        handle_potential_version_mismatches_on_login(
+            EMAIL, TOKEN_PATH, LOCAL_SYFTBOX_PATH
+        )
 
         mock_delete_local.assert_not_called()
         mock_delete_remote.assert_not_called()
@@ -93,7 +98,9 @@ class TestVersionMismatchCheck:
         mock_exit.side_effect = SystemExit(0)
 
         try:
-            handle_potential_version_mismatches_on_login(EMAIL, TOKEN_PATH)
+            handle_potential_version_mismatches_on_login(
+                EMAIL, TOKEN_PATH, LOCAL_SYFTBOX_PATH
+            )
         except SystemExit:
             pass
 
@@ -108,7 +115,9 @@ class TestVersionMismatchCheck:
         mock_read_local.return_value = VersionInfo.current()
         mock_read_remote.return_value = VersionInfo.current()
 
-        handle_potential_version_mismatches_on_login(EMAIL, TOKEN_PATH)
+        handle_potential_version_mismatches_on_login(
+            EMAIL, TOKEN_PATH, LOCAL_SYFTBOX_PATH
+        )
 
 
 class TestPromptWithoutATerminal:

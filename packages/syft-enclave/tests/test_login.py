@@ -1,10 +1,12 @@
 from pathlib import Path
 from unittest.mock import MagicMock
 
+from syft_enclaves import login as enclave_login
+
 from syft.sync import client_setup
+from syft.sync.connections.drive.drive_login import DriveLogin
 from syft.sync.environments.environment import Environment
 from syft.sync.peers.peer_store import PeerStore
-from syft_enclaves import login as enclave_login
 
 EMAIL = "do@openmined.org"
 
@@ -16,11 +18,8 @@ def test_login_restores_uploaded_key_file(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
     for module in (enclave_login, client_setup):
         monkeypatch.setattr(module, "check_env", lambda: Environment.JUPYTER)
-    monkeypatch.setattr(
-        enclave_login,
-        "handle_potential_version_mismatches_on_login",
-        lambda email, token_path: False,
-    )
+    monkeypatch.setattr(DriveLogin, "sign_in", lambda login: None)
+    monkeypatch.setattr(DriveLogin, "check_versions", lambda login: False)
     monkeypatch.setattr(enclave_login, "_init_client_login", lambda *a, **kw: None)
     configs = []
     monkeypatch.setattr(

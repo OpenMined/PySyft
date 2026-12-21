@@ -10,7 +10,6 @@ from typing import Any, Callable, List, Optional, cast
 
 from pydantic import BaseModel, ConfigDict, PrivateAttr, field_validator
 
-from syft.sync.utils.syftbox_utils import lowercase_email
 from syft.sync.callback_mixin import BaseModelCallbackMixin
 from syft.sync.checkpoints.checkpoint import DEFAULT_CHECKPOINT_EVENT_THRESHOLD
 from syft.sync.connections.config import ConnectionRouterConfig
@@ -82,6 +81,7 @@ from syft.sync.sync.datasite_watcher_syncer import (
 )
 from syft.sync.utils.path_filters import is_normal_syncable_path
 from syft.sync.utils.syftbox_utils import (
+    lowercase_email,
     random_email,
     random_syftbox_folder_for_testing,
 )
@@ -151,44 +151,40 @@ def default_collection_variants(
 def resolve_persist_owner_state(
     connection_router_config: ConnectionRouterConfig, persist_owner_state: bool | None
 ) -> bool:
-    """Return whether the DO keeps its owner state. With None, it does unless
-    the owner store is WebRTC: a webrtc_only DO keeps no owner state, and
-    restarts from its local caches.
+    """Return whether the DO keeps its owner state. With None, it does when
+    its owner store keeps the owner state. A webrtc_only DO has no such store,
+    and restarts from its local caches.
 
     Raises:
-        ValueError: ``persist_owner_state`` is True, and the owner store is
-            WebRTC.
+        ValueError: ``persist_owner_state`` is True, and the owner store keeps
+            no owner state.
     """
-    owner_store_over_webrtc = isinstance(
-        connection_router_config.owner_store_con, WebRTCConfig
-    )
+    owner_store_config = connection_router_config.owner_store_con
     if persist_owner_state is None:
-        return not owner_store_over_webrtc
-    if persist_owner_state and owner_store_over_webrtc:
+        return owner_store_config.stores_owner_state
+    if persist_owner_state and not owner_store_config.stores_owner_state:
         raise ValueError(
-            "A webrtc_only client keeps no owner state: pass no "
-            "persist_owner_state, or False, got True"
+            f"A client whose owner store goes over {owner_store_config.transport_name} "
+            "keeps no owner state: pass no persist_owner_state, or False, got True"
         )
     return persist_owner_state
 
 
-def check_no_collection_specs_over_webrtc(
+def check_collection_specs_have_transport(
     connection_router_config: ConnectionRouterConfig,
     collection_specs: list["CollectionSyncSpec"],
 ) -> None:
     """Check that the collections of ``collection_specs`` have a transport.
 
     Raises:
-        ValueError: The collections go over WebRTC, and collection specs come
-            with them.
+        ValueError: The collections go over a transport that carries no
+            collections, such as WebRTC, and collection specs come with them.
     """
-    collections_over_webrtc = isinstance(
-        connection_router_config.collections_con, WebRTCConfig
-    )
-    if collections_over_webrtc and collection_specs:
+    collections_config = connection_router_config.collections_con
+    if collection_specs and not collections_config.carries_collections:
         raise ValueError(
-            "Datasets do not go over WebRTC yet: pass no collection_specs with "
-            f"webrtc_only, got {collection_specs}"
+            f"Datasets do not go over {collections_config.transport_name} yet: "
+            f"pass no collection_specs, got {collection_specs}"
         )
 
 
@@ -259,7 +255,7 @@ class SyftboxManagerConfig(BaseModel):
             syftbox_folder, email, collection_specs
         )
         collection_variants = default_collection_variants(collection_specs)
-        check_no_collection_specs_over_webrtc(
+        check_collection_specs_have_transport(
             connection_router_config, collection_specs
         )
         persist_owner_state = resolve_persist_owner_state(
@@ -348,7 +344,7 @@ class SyftboxManagerConfig(BaseModel):
         )
         collection_variants = default_collection_variants(collection_specs)
 
-        check_no_collection_specs_over_webrtc(
+        check_collection_specs_have_transport(
             connection_router_config, collection_specs
         )
         persist_owner_state = resolve_persist_owner_state(
@@ -645,10 +641,10 @@ class SyftboxManager(BaseModelCallbackMixin):
         ``connections`` replace the ones ``config`` describes.
         Tests pass one over a mock Drive, some with a fake p2p.
 
-        Login (``syft.sync.login``) gets the credentials of the connections,
-        and may prompt for them. This method only loads saved credentials. One
-        exception: on Colab, the Google Drive service gets its credentials from
-        Colab's own login.
+        Login (``syft.sync.client_setup.start_client``) gets the credentials
+        of the connections, and may prompt for them. This method only loads
+        saved credentials. One exception: on Colab, the Google Drive service
+        gets its credentials from Colab's own login.
         """
         peer_store = PeerManager.peer_store_from_config(
             config.peer_manager_config, email=config.email

@@ -351,10 +351,6 @@ class PeeringConnection(RouterConnection, ABC):
     documents."""
 
     @abstractmethod
-    def whoami(self) -> str:
-        """The email of the account behind this backend's credentials."""
-
-    @abstractmethod
     def open_channels(self, peer: str) -> None:
         """Create the message channels with ``peer`` and let it write to them."""
 

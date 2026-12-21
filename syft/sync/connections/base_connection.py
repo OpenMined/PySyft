@@ -1,3 +1,7 @@
+from abc import ABC, abstractmethod
+from pathlib import Path
+from typing import ClassVar, Self
+
 from pydantic import BaseModel
 
 
@@ -14,6 +18,43 @@ class FileCollection(BaseModel):
     variant: str = ""
 
 
+class TransportLogin(ABC):
+    """The login of a client to one transport, such as Google Drive or
+    Firebase. Each ``ConnectionConfig`` names its login class, so the login
+    steps of every transport are the same."""
+
+    @classmethod
+    @abstractmethod
+    def from_config(
+        cls, config: "ConnectionConfig", email: str, syftbox_folder: Path
+    ) -> Self:
+        """Return the login of the client of ``email`` to the transport of
+        ``config``."""
+
+    @abstractmethod
+    def sign_in(self) -> None:
+        """Sign in to the transport, and check that the login is the account
+        of the client."""
+
+    @abstractmethod
+    def check_versions(self) -> bool:
+        """Check the version files of the client on the transport.
+
+        Returns:
+            Whether a version mismatch kept the data, so the state needs a
+            repair.
+        """
+
+
 class ConnectionConfig(BaseModel):
     """How to log in to one platform. Each platform has its own subclass, such
     as ``GdriveConnectionConfig``."""
+
+    login_class: ClassVar[type[TransportLogin]]
+    # The name of the transport in messages, such as "Google Drive".
+    transport_name: ClassVar[str]
+    # Whether an owner store over this transport keeps the owner state: the
+    # event log, the rolling state and the checkpoints.
+    stores_owner_state: ClassVar[bool]
+    # Whether collections, such as datasets, go over this transport.
+    carries_collections: ClassVar[bool]

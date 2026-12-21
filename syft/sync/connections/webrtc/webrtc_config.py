@@ -4,9 +4,12 @@ This module imports nothing from the ``webrtc`` extra, so login can use it
 without that extra installed.
 """
 
+from typing import ClassVar
+
 from pydantic import ConfigDict, ValidationInfo, field_validator
 
-from syft.sync.connections.base_connection import ConnectionConfig
+from syft.sync.connections.base_connection import ConnectionConfig, TransportLogin
+from syft.sync.connections.webrtc.firebase.firebase_login import FirebaseLogin
 
 
 class WebRTCConfig(ConnectionConfig):
@@ -14,6 +17,11 @@ class WebRTCConfig(ConnectionConfig):
     WebRTC client. ``infra/firebase/README.md`` tells how to set one up."""
 
     model_config = ConfigDict(frozen=True)
+    login_class: ClassVar[type[TransportLogin]] = FirebaseLogin
+    transport_name: ClassVar[str] = "WebRTC"
+    # A WebRTC client has no store, and no collections yet.
+    stores_owner_state: ClassVar[bool] = False
+    carries_collections: ClassVar[bool] = False
 
     firebase_project_id: str
     # The web API key of the project. It is not a secret.

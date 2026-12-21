@@ -4,6 +4,7 @@ email of the Google account."""
 
 from syft.sync import login
 from syft.sync.client_setup import prepare_client
+from syft.sync.connections.drive import drive_login
 from syft.sync.connections.config import ConnectionRouterConfig
 from syft.sync.connections.drive.grdrive_config import GdriveConnectionConfig
 from syft.sync.environments.environment import Environment
@@ -26,20 +27,21 @@ def test_drive_login_target_holds_token_path(tmp_path):
 def test_drive_version_check_gives_repair_flag(tmp_path, monkeypatch):
     checked_logins = []
 
-    def check_versions(email, token_path):
-        checked_logins.append((email, token_path))
+    def check_versions(email, token_path, local_syftbox_path):
+        checked_logins.append((email, token_path, local_syftbox_path))
         return True
 
     monkeypatch.setattr(
-        login, "handle_potential_version_mismatches_on_login", check_versions
+        drive_login, "handle_potential_version_mismatches_on_login", check_versions
     )
     token_path = tmp_path / "token.json"
     setup = prepare_client(email=EMAIL, token_path=token_path, has_do_role=True)
 
-    repair_pending = login._maybe_check_drive_versions(setup.manager_config)
+    repair_pending = setup.peering_login().check_versions()
 
     assert repair_pending is True
-    assert checked_logins == [(EMAIL, token_path)]
+    syftbox_folder = setup.manager_config.syftbox_folder
+    assert checked_logins == [(EMAIL, token_path, syftbox_folder)]
 
 
 def test_colab_login_without_email_takes_google_account(monkeypatch):

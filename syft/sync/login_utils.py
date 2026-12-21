@@ -2,12 +2,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from syft.sync.utils.syftbox_utils import (
-    _get_default_syftbox_path,
-    _resolve_email,
-    _resolve_token_path,
-    delete_local_syftbox,
-)
+from syft.sync.utils.syftbox_utils import delete_local_syftbox
 from syft.gdrive_utils import delete_remote_syftbox
 from syft.sync.version.exceptions import UnreadablePeerInfoError
 from syft.sync.version.local_version import read_local_version
@@ -122,12 +117,14 @@ def _handle_unsupported_state(
 
 def handle_potential_version_mismatches_on_login(
     email: str,
-    token_path: Optional[str | Path] = None,
+    token_path: Path | None,
+    local_syftbox_path: Path,
 ) -> bool:
     """Check local and remote versions against the installed client.
 
     Runs before client init. Creates a temporary GDrive connection to read
-    the remote version file.
+    the remote version file. ``token_path`` is None on Colab, where Drive uses
+    the Google login of the notebook.
 
     On a major/minor mismatch, the default is to keep data and continue. The
     user can still choose a full wipe, or quit. Patch differences are not a
@@ -135,27 +132,23 @@ def handle_potential_version_mismatches_on_login(
 
     Returns True when the data stays and the state still needs a repair.
     """
-    resolved_email = _resolve_email(email)
-    resolved_token_path = _resolve_token_path(token_path)
-    local_syftbox_path = _get_default_syftbox_path(resolved_email)
-
     local_version = read_local_version(local_syftbox_path)
     try:
-        remote_version = _read_remote_version(resolved_email, resolved_token_path)
+        remote_version = _read_remote_version(email, token_path)
     except UnreadablePeerInfoError:
         # Written by a syft release this one does not support. Its data cannot
         # be kept, so the only choices are a fresh start or quitting.
         _handle_unsupported_state(
-            resolved_email,
-            resolved_token_path,
+            email,
+            token_path,
             local_syftbox_path,
             "on Google Drive",
         )
         return False
     if local_version is None and (local_syftbox_path / VERSION_FILE_NAME).exists():
         _handle_unsupported_state(
-            resolved_email,
-            resolved_token_path,
+            email,
+            token_path,
             local_syftbox_path,
             f"at {local_syftbox_path}",
         )
@@ -171,8 +164,8 @@ def handle_potential_version_mismatches_on_login(
 
     if not (local_compatible and remote_compatible):
         return _handle_version_incompatible(
-            resolved_email,
-            resolved_token_path,
+            email,
+            token_path,
             local_syftbox_path,
             local_version,
             remote_version,

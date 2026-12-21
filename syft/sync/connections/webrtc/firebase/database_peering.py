@@ -88,9 +88,6 @@ class FirebaseDatabasePeeringConnection(PeeringConnection):
         self._config = config
         self._database = database
 
-    def whoami(self) -> str:
-        return self._config.email
-
     def open_channels(self, peer: str) -> None:
         """Ask ``peer`` to peer, and let it send signals to this client.
 
