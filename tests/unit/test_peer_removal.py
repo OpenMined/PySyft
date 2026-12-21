@@ -16,6 +16,7 @@ from syft.sync.connections.drive.mock_drive_service import (
     MockDriveService,
 )
 from syft.sync.encryption_policy import EncryptionPolicy
+from syft.sync.peers.peer import Peer, PeerState
 from syft.sync.syftbox_manager import SyftboxManager, SyftboxManagerConfig
 from tests.unit.test_sync_manager import path_for_job
 from tests.unit.utils import grant_job_inbox_access
@@ -106,6 +107,13 @@ def _has_folders_for(ds: SyftboxManager, peer_email: str) -> bool:
 
 def _published_syftbox_id(manager: SyftboxManager) -> str:
     return manager._connection_router.read_own_peer_info_file().syftbox_id
+
+
+def test_pending_request_without_channels_not_deleted_syftbox():
+    # A peer I requested opens its channels to me only when it approves.
+    peer = Peer(email=DO, state=PeerState.REQUESTED_BY_ME, has_channels_to_me=False)
+
+    assert not peer.deleted_syftbox
 
 
 def test_syftbox_id_kept_by_next_login():

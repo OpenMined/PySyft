@@ -35,6 +35,9 @@ class Peer(BaseModel):
     # The state at the first load_peers() of this process, for a peer that was
     # connected or waiting then. Known in this process only, so not saved.
     state_at_start: Optional[PeerState] = Field(default=None, exclude=True)
+    # Whether the peer's folders for my datasite exist, as the last load_peers()
+    # found them. Known in this process only, so not saved.
+    has_channels_to_me: bool = Field(default=True, exclude=True)
 
     @field_validator("email")
     @classmethod
@@ -67,6 +70,14 @@ class Peer(BaseModel):
         recorded_id_known = self.recorded_syftbox_id is not None
         ids_differ = self.syftbox_id != self.recorded_syftbox_id
         return published_id_known and recorded_id_known and ids_differ
+
+    @property
+    def deleted_syftbox(self) -> bool:
+        """Whether the peer deleted its SyftBox, or stopped sharing it with me:
+        its channels to me are gone after it approved, or it publishes a new
+        SyftBox id. A peer that has not approved yet has no channels to me."""
+        channels_gone = self.is_approved and not self.has_channels_to_me
+        return channels_gone or self.has_new_syftbox
 
     @property
     def is_approved(self) -> bool:

@@ -1172,9 +1172,10 @@ class SyftboxManager(BaseModelCallbackMixin):
                 instead of using the cached copy.
         """
         peer_manager = cast(PeerManager, self.peer_manager)
-        peer_emails_to_remove = peer_manager.load_peers(force_download=force_download)
-        for peer_email in peer_emails_to_remove:
-            self._remove_peer(peer_email)
+        peer_manager.load_peers(force_download=force_download)
+        if peer_manager.auto_remove_peers:
+            for peer in peer_manager.peers_that_deleted_syftbox:
+                self._remove_peer(peer.email)
         if self.has_ds_role:
             self._init_new_watcher_peer_states()
         self._emit_peers_loaded()
