@@ -263,6 +263,9 @@ Integration tests need OAuth tokens in the `credentials/` folder, and the env va
 - A mapping's name identifies its outer key, such as `files_by_peer`. A method that returns a
   local copy of stored data says in its name that it returns the local copy, such as
   `_rolling_state_local()`.
+- These rules apply to every name, including arguments, keyword arguments, attributes and type
+  aliases. A parameter that holds a value is named like a variable. A parameter that holds a
+  function is named like a function, for what calling it does.
 - Drop articles and padding words from every name. Length is fine when every word earns it.
 - Functions and variables use `snake_case`, classes use `PascalCase`, and constants use
   `UPPER_SNAKE_CASE`. Private methods start with an underscore: `_helper()`.
