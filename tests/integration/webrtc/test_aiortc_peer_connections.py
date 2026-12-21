@@ -29,6 +29,7 @@ PROPOSAL = MessageKind.PROPOSED_CHANGES
 EVENTS = MessageKind.FILE_EVENTS
 SLOW_LISTEN_SECONDS = 1.0
 CONNECT_WAIT_SECONDS = 10
+BACKGROUND_ERROR_POLL_SECONDS = 0.1
 AIORTC_LOGGER = "syft.sync.connections.webrtc.real.aiortc_peer_connections"
 SHORT_LIFETIME_SECONDS = 1.0
 SHORT_DIRECT_CONNECT_TIMEOUT_SECONDS = 1.0
@@ -72,13 +73,8 @@ class MalformedTurnSignaling(LocalSignaling):
     """LocalSignaling whose ICE servers for DO come back malformed, as from a
     TURN function with a bug."""
 
-    def __init__(self):
-        super().__init__()
-        self.ice_servers_failed = threading.Event()
-
     async def fetch_ice_servers(self, email: str, relay: bool) -> IceServerSet:
         if email == DO:
-            self.ice_servers_failed.set()
             raise KeyError("ice_servers")
         return await super().fetch_ice_servers(email, relay)
 
@@ -622,12 +618,16 @@ def test_unexpected_connect_failure_reaches_background_errors():
     try:
         accept_and_connect_to_peers(do, [DS])
         accept_and_connect_to_peers(ds, [DO])
-        assert signaling.ice_servers_failed.wait(CONNECT_WAIT_SECONDS)
 
+        # The failed connect reaches the background errors some loop
+        # iterations after fetch_ice_servers raises.
+        deadline = time.monotonic() + CONNECT_WAIT_SECONDS
         with pytest.raises(
             ConnectionError, match=f"Could not connect to {DS}: KeyError"
         ):
-            do.maybe_raise_background_errors()
+            while time.monotonic() < deadline:
+                do.maybe_raise_background_errors()
+                time.sleep(BACKGROUND_ERROR_POLL_SECONDS)
     finally:
         do.close()
         ds.close()
