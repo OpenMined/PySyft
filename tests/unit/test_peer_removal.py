@@ -18,6 +18,7 @@ from syft.sync.connections.drive.mock_drive_service import (
 from syft.sync.encryption_policy import EncryptionPolicy
 from syft.sync.peers.peer import Peer, PeerState
 from syft.sync.syftbox_manager import SyftboxManager, SyftboxManagerConfig
+from syft.sync.sync.caches.datasite_watcher_cache import DataSiteWatcherCache
 from tests.unit.test_sync_manager import path_for_job
 from tests.unit.utils import grant_job_inbox_access
 
@@ -168,6 +169,23 @@ def test_ds_removes_do_that_deleted_syftbox(capsys):
     restarted_ds = _log_in(DS, _backing_store(ds), has_do_role=False)
     restarted_ds.load_peers()
     assert restarted_ds.peer_manager.get_cached_peer(DO) is None
+
+
+def test_failed_data_deletion_retried_next_load(monkeypatch):
+    ds, do = _pair_with_job_received()
+    do.delete_syftbox(verbose=False, broadcast_delete_events=False)
+
+    def fail_delete_peer_data(cache: DataSiteWatcherCache, peer_email: str) -> None:
+        raise ConnectionError("Drive cannot be reached")
+
+    monkeypatch.setattr(DataSiteWatcherCache, "delete_peer_data", fail_delete_peer_data)
+    with pytest.raises(ConnectionError):
+        ds.load_peers()
+    monkeypatch.undo()
+    ds.load_peers()
+
+    assert ds.peer_manager.get_cached_peer(DO) is None
+    assert _received_files(ds) == []
 
 
 def test_ds_add_peer_connects_again_after_removal():

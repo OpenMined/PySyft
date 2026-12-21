@@ -1193,13 +1193,14 @@ class SyftboxManager(BaseModelCallbackMixin):
         """Remove a peer that deleted its SyftBox: from my peers, and from what
         this client keeps locally. A DS deletes what it received from the peer.
         A DO forgets what it sent the peer, so it sends everything again when
-        the peer is added again."""
-        self.peer_manager.remove_peer(peer_email)
+        the peer is added again. The local data goes first: when its deletion
+        fails, the peer stays, and the next load removes it again."""
         if self.has_ds_role:
             watcher_cache = self.datasite_watcher_syncer.datasite_watcher_cache
             watcher_cache.delete_peer_data(peer_email)
         if self.has_do_role:
             self.datasite_owner_syncer.event_cache.delivery_tracker.reset(peer_email)
+        self.peer_manager.remove_peer(peer_email)
         print_peer_removed(peer_email, deleted_received_data=self.has_ds_role)
 
     def _init_new_watcher_peer_states(self) -> None:
