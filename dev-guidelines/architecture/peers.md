@@ -14,11 +14,12 @@ Peer states: `ACCEPTED`, `REQUESTED_BY_ME`, `REQUESTED_BY_PEER`, `REJECTED`
 
 ## When a peer deletes its SyftBox
 
-Every SyftBox publishes a random `syftbox_id` in its `SYFT_version.json`. Each login keeps the id it
-finds there, and a SyftBox whose file has none gets a new one, so `delete_syftbox` gives the next
-SyftBox a new id. An earlier release rewrites the file without the id, so every client of one
-account must run the same release. Each client records the id of each peer in `SYFT_peers.json` at
-peering, or the first time it sees one.
+Every SyftBox publishes a random `syftbox_id` in its `SYFT_version.json`, in version 1 of
+`PeerInfo`. syft 0.10.2 cannot read that version, so a peer on 0.10.2 refuses a peer on this release
+until it upgrades. Each login keeps the id it finds there, and a SyftBox whose file has none gets a
+new one, so `delete_syftbox` gives the next SyftBox a new id. An earlier release rewrites the file
+without the id, so every client of one account must run the same release. Each client records the id
+of each peer in `SYFT_peers.json` at peering, or the first time it sees one.
 
 `load_peers()` removes an accepted peer when its channels to me are gone, or when it publishes
 another SyftBox id than the recorded one. Both sides then start from scratch:

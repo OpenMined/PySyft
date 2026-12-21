@@ -16,8 +16,9 @@ PACKAGE_NAME = "syft"
 # that carry it (history/).
 PROTOCOL_NAME = "syft"
 
-# Incrementing version of the syft protocol.
-SYFT_CLIENT_PROTOCOL_VERSION = "0"
+# Incrementing version of the syft protocol. 1 adds PeerInfoV1, with the
+# SyftBox id.
+SYFT_CLIENT_PROTOCOL_VERSION = "1"
 
 # Oldest syft protocol this release still reads. "0" refuses no peer.
 # Raise it only when the code drops support for a released protocol, because a

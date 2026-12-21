@@ -174,7 +174,7 @@ def test_a_send_beyond_the_peers_floor_raises(pair, advertised_schemas):
     # put up a blob the peer refuses; the negotiation must fail loudly instead.
     ds_manager, do_manager = pair
     advertised_schemas[do_manager.email, "syft"] = _client_schema(
-        "1", min_supported_version="1"
+        "2", min_supported_version="2"
     )
 
     with pytest.raises(MigrationError):

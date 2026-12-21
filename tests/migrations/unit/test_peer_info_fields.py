@@ -8,18 +8,12 @@ import json
 import pytest
 import syft  # noqa: F401 -- imports models and registers history
 from syft.sync.encryption_policy import EncryptionPolicy
-from syft.sync.version.peer_info import PeerInfo, PeerInfoV0
+from syft.sync.version.peer_info import PeerInfo, PeerInfoV0, PeerInfoV1
 from syft.sync.version.version_info import VersionInfo
 from syft_migration import MigrationError
 
 # Frozen on purpose. A change here means a change to the published version file.
-V0_FIELDS = {
-    "canonical_name",
-    "version",
-    "version_info",
-    "encryption_policy",
-    "syftbox_id",
-}
+V0_FIELDS = {"canonical_name", "version", "version_info", "encryption_policy"}
 
 
 def test_v0_fields_are_frozen():
@@ -29,16 +23,17 @@ def test_v0_fields_are_frozen():
     )
 
 
-def test_file_without_syftbox_id_loads():
-    # syft 0.10.2 wrote the file without the id.
-    data = json.loads(
-        PeerInfo(
-            version_info=VersionInfo.current(),
-            encryption_policy=EncryptionPolicy.OPTIONAL,
-        ).to_json()
-    )
-    del data["syftbox_id"]
-    assert PeerInfo.from_json(json.dumps(data)).syftbox_id is None
+def test_v0_file_loads_without_syftbox_id():
+    # syft 0.10.2 wrote a V0 file, without the id.
+    v0_file = PeerInfoV0(
+        version_info=VersionInfo.current(),
+        encryption_policy=EncryptionPolicy.OPTIONAL,
+    ).to_json()
+
+    peer_info = PeerInfo.from_json(v0_file)
+
+    assert isinstance(peer_info, PeerInfoV1)
+    assert peer_info.syftbox_id is None
 
 
 def test_bare_version_info_not_read_as_peer_info():
@@ -54,6 +49,6 @@ def test_peer_info_of_unknown_version_refused():
             encryption_policy=EncryptionPolicy.OPTIONAL,
         ).to_json()
     )
-    data["version"] = "1"
+    data["version"] = "2"
     with pytest.raises(MigrationError):
         PeerInfo.from_json(json.dumps(data))
