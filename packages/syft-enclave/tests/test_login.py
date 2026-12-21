@@ -1,7 +1,7 @@
 from pathlib import Path
 from unittest.mock import MagicMock
 
-import syft.sync.login
+from syft.sync import client_setup
 from syft.sync.environments.environment import Environment
 from syft.sync.peers.peer_store import PeerStore
 from syft_enclaves import login as enclave_login
@@ -14,7 +14,7 @@ def test_login_restores_uploaded_key_file(tmp_path, monkeypatch):
     earlier = PeerStore.create(email=EMAIL, keys_path=uploaded)
 
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
-    for module in (enclave_login, syft.sync.login):
+    for module in (enclave_login, client_setup):
         monkeypatch.setattr(module, "check_env", lambda: Environment.JUPYTER)
     monkeypatch.setattr(
         enclave_login,

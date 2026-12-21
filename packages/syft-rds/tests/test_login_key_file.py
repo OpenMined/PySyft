@@ -5,6 +5,7 @@ import pytest
 from syft_rds import login as rds_login
 
 import syft.sync.login
+from syft.sync import client_setup
 from syft.sync.environments.environment import Environment
 from syft.sync.peers.peer_store import PeerStore
 
@@ -17,7 +18,7 @@ def test_login_restores_uploaded_key_file(tmp_path, monkeypatch, login):
     earlier = PeerStore.create(email=EMAIL, keys_path=uploaded)
 
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
-    for module in (rds_login, syft.sync.login):
+    for module in (rds_login, client_setup):
         monkeypatch.setattr(module, "check_env", lambda: Environment.JUPYTER)
     monkeypatch.setattr(
         syft.sync.login,

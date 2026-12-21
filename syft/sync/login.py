@@ -1,9 +1,6 @@
-from dataclasses import dataclass
-from enum import Enum
 from pathlib import Path
 
-from syft.sync.config.config import SyftboxSettings, settings
-from syft.sync.connections.config import ConnectionRouterConfig
+from syft.sync.client_setup import prepare_client
 from syft.sync.connections.drive.drive_connections import drive_cached_client_of
 from syft.sync.connections.drive.drive_owner_store import DriveOwnerStoreConnection
 from syft.sync.connections.drive.drive_peering import DrivePeeringConnection
@@ -95,111 +92,7 @@ def _init_client_login(
     return client
 
 
-def _resolve_login_params(
-    email: str | None, token_path: str | Path | None
-) -> tuple[str, str | Path | None]:
-    """Resolve email and token_path based on environment."""
-    env = check_env()
-
-    if env == Environment.COLAB:
-        if email is None:
-            email = get_email_colab()
-        if email is None:
-            raise ValueError("Email is required for Colab login")
-    elif env == Environment.JUPYTER:
-        token_path = token_path or settings.token_path
-        if not token_path:
-            raise NotImplementedError(
-                "Running outside Colab: pass token_path=... to login_do()/login_ds(). "
-                "See docs/auth.md to create a token (about 15 minutes)."
-            )
-        if email is None:
-            raise ValueError("Email is required for Jupyter login")
-    else:
-        raise ValueError(f"Environment {env} not supported")
-
-    return lowercase_email(email), token_path
-
-
-class TransportMode(Enum):
-    """How a client reaches its peers. The login sets it from its flags."""
-
-    DRIVE_ONLY = "drive_only"
-    WEBRTC_ONLY = "webrtc_only"
-    WEBRTC_WITH_DRIVE = "webrtc_with_drive"
-
-
-def _transport_mode(
-    drive_only: bool, webrtc_only: bool, webrtc_with_drive: bool
-) -> TransportMode:
-    """Return the transport mode that the login flags select. With no flag
-    set, it is ``DRIVE_ONLY``.
-
-    Raises:
-        ValueError: More than one flag is True.
-    """
-    is_set_by_mode = {
-        TransportMode.DRIVE_ONLY: drive_only,
-        TransportMode.WEBRTC_ONLY: webrtc_only,
-        TransportMode.WEBRTC_WITH_DRIVE: webrtc_with_drive,
-    }
-    chosen_modes = [mode for mode, is_set in is_set_by_mode.items() if is_set]
-    if len(chosen_modes) > 1:
-        chosen_names = ", ".join(mode.value for mode in chosen_modes)
-        raise ValueError(
-            "Log in with one transport mode only: pass True to one of "
-            f"drive_only, webrtc_only and webrtc_with_drive, got {chosen_names}"
-        )
-    return chosen_modes[0] if chosen_modes else TransportMode.DRIVE_ONLY
-
-
-@dataclass(frozen=True)
-class LoginTarget:
-    email: str
-    # The login of each connection of the client.
-    connection_router_config: ConnectionRouterConfig
-
-
-def _resolve_login_target(
-    email: str | None,
-    token_path: str | Path | None,
-    mode: TransportMode,
-    use_webrtc_turn_relay: bool,
-) -> LoginTarget:
-    """Resolve what a login connects to.
-
-    Raises:
-        ValueError: ``mode`` is ``WEBRTC_ONLY``, and ``email`` is None or
-            ``token_path`` is set. Or ``use_webrtc_turn_relay`` is True, and
-            ``mode`` is ``DRIVE_ONLY``.
-    """
-    if mode == TransportMode.DRIVE_ONLY and use_webrtc_turn_relay:
-        raise ValueError(
-            "use_webrtc_turn_relay=True needs webrtc_only or webrtc_with_drive: "
-            "a Google Drive login uses no TURN relay."
-        )
-    if mode == TransportMode.WEBRTC_ONLY:
-        if email is None:
-            raise ValueError("A webrtc_only login needs an email.")
-        if token_path is not None:
-            raise ValueError(
-                f"A webrtc_only login takes no token_path, got {token_path!r}"
-            )
-        webrtc_router_config = ConnectionRouterConfig.one_connection(
-            _webrtc_config_from_settings(use_webrtc_turn_relay)
-        )
-        return LoginTarget(lowercase_email(email), webrtc_router_config)
-    email, token_path = _resolve_login_params(email, token_path)
-    drive_config = GdriveConnectionConfig(email=email, token_path=token_path)
-    if mode == TransportMode.DRIVE_ONLY:
-        return LoginTarget(email, ConnectionRouterConfig.one_connection(drive_config))
-    webrtc_with_drive_router_config = ConnectionRouterConfig.webrtc_with_drive(
-        _webrtc_config_from_settings(use_webrtc_turn_relay), drive_config
-    )
-    return LoginTarget(email, webrtc_with_drive_router_config)
-
-
-def _maybe_check_drive_versions(target: LoginTarget) -> bool:
+def _maybe_check_drive_versions(config: SyftboxManagerConfig) -> bool:
     """Run the version check of a login whose peering goes over Google Drive,
     where the version file is. Call it before the client is built.
 
@@ -208,43 +101,39 @@ def _maybe_check_drive_versions(target: LoginTarget) -> bool:
         False when the peering goes through Firebase, as in ``webrtc_only``
         and ``webrtc_with_drive``: those modes have no version check.
     """
-    peering_config = target.connection_router_config.peering_con
+    peering_config = config.connection_router_config.peering_con
     if not isinstance(peering_config, GdriveConnectionConfig):
         return False
     return handle_potential_version_mismatches_on_login(
-        target.email, peering_config.token_path
+        config.email, peering_config.token_path
     )
 
 
-def _webrtc_config_from_settings(use_turn_relay: bool) -> WebRTCConfig:
-    """Return the Firebase project in the settings, with the TURN relay on if
-    ``use_turn_relay``. Each login reads the settings again, so a setting made
-    after syft was imported counts.
-    """
-    firebase_settings = SyftboxSettings()
-    return WebRTCConfig(
-        firebase_project_id=firebase_settings.firebase_project_id,
-        firebase_api_key=firebase_settings.firebase_api_key,
-        firebase_emulator_host=firebase_settings.firebase_emulator_host,
-        use_turn_relay=use_turn_relay,
-    )
-
-
-def _maybe_sign_in_to_firebase(target: LoginTarget, syftbox_folder: Path) -> None:
+def _maybe_sign_in_to_firebase(config: SyftboxManagerConfig) -> None:
     """Sign in with an emailed link to the Firebase project of a login whose
     peering goes through Firebase, if this machine has no session for it, or
     Firebase refuses the saved one."""
-    peering_config = target.connection_router_config.peering_con
+    peering_config = config.connection_router_config.peering_con
     if not isinstance(peering_config, WebRTCConfig):
         return
     project = FirebaseProject.from_config(peering_config)
-    session_path = firebase_session_path(syftbox_folder, project.project_id)
+    session_path = firebase_session_path(config.syftbox_folder, project.project_id)
     if session_path.exists() and session_is_refused(project, session_path):
         session_path.unlink()
     if not session_path.exists():
         sign_in_with_emailed_link(
-            project, target.email, session_path, lambda: _ask_sign_in_link(target.email)
+            project, config.email, session_path, lambda: _ask_sign_in_link(config.email)
         )
+
+
+def _maybe_fetch_colab_email(email: str | None, webrtc_only: bool) -> str | None:
+    """Return ``email``. On Colab with no ``email``, return the email of the
+    Google account of the notebook instead. That lookup signs in to Google, so
+    a webrtc_only login, which uses no Google account, skips it."""
+    email_missing_on_colab = email is None and check_env() == Environment.COLAB
+    if email_missing_on_colab and not webrtc_only:
+        return get_email_colab()
+    return email
 
 
 def _ask_sign_in_link(email: str) -> str:
@@ -327,20 +216,26 @@ def login_ds(
             peers, the one whose email sorts first starts the connection, and
             only its flag counts. So both peers should pass True.
     """
-    mode = _transport_mode(drive_only, webrtc_only, webrtc_with_drive)
-    target = _resolve_login_target(email, token_path, mode, use_webrtc_turn_relay)
-    repair_pending = _maybe_check_drive_versions(target)
-    config = _manager_config(
-        target,
+    setup = prepare_client(
+        email=_maybe_fetch_colab_email(email, webrtc_only),
+        token_path=token_path,
         has_ds_role=True,
         skip_peer_on_patch_version_diff=skip_peer_on_patch_version_diff,
         encryption=encryption,
+        key_file=key_file,
+        drive_only=drive_only,
+        webrtc_only=webrtc_only,
+        webrtc_with_drive=webrtc_with_drive,
+        use_webrtc_turn_relay=use_webrtc_turn_relay,
+        sync=sync,
+        load_peers=load_peers,
     )
-    _import_key_file(key_file, config.syftbox_folder, target.email)
-    _maybe_sign_in_to_firebase(target, config.syftbox_folder)
+    config = setup.manager_config
+    repair_pending = _maybe_check_drive_versions(config)
+    _import_key_file(setup.key_file, config.syftbox_folder, config.email)
+    _maybe_sign_in_to_firebase(config)
     client = SyftboxManager.from_config(config)
-
-    return _init_client_login(client, sync, load_peers, repair_pending)
+    return _init_client_login(client, setup.sync, setup.load_peers, repair_pending)
 
 
 def login_do(
@@ -376,33 +271,23 @@ def login_do(
             peers, the one whose email sorts first starts the connection, and
             only its flag counts. So both peers should pass True.
     """
-    mode = _transport_mode(drive_only, webrtc_only, webrtc_with_drive)
-    target = _resolve_login_target(email, token_path, mode, use_webrtc_turn_relay)
-    repair_pending = _maybe_check_drive_versions(target)
-    config = _manager_config(
-        target,
+    setup = prepare_client(
+        email=_maybe_fetch_colab_email(email, webrtc_only),
+        token_path=token_path,
         has_do_role=True,
         skip_peer_on_patch_version_diff=skip_peer_on_patch_version_diff,
         encryption=encryption,
+        key_file=key_file,
+        drive_only=drive_only,
+        webrtc_only=webrtc_only,
+        webrtc_with_drive=webrtc_with_drive,
+        use_webrtc_turn_relay=use_webrtc_turn_relay,
+        sync=sync,
+        load_peers=load_peers,
     )
-    _import_key_file(key_file, config.syftbox_folder, target.email)
-    _maybe_sign_in_to_firebase(target, config.syftbox_folder)
+    config = setup.manager_config
+    repair_pending = _maybe_check_drive_versions(config)
+    _import_key_file(setup.key_file, config.syftbox_folder, config.email)
+    _maybe_sign_in_to_firebase(config)
     client = SyftboxManager.from_config(config)
-
-    return _init_client_login(client, sync, load_peers, repair_pending)
-
-
-def _manager_config(target: LoginTarget, **config_kwargs) -> SyftboxManagerConfig:
-    """The config of a manager that logs in to ``target``, on Colab or in
-    Jupyter."""
-    if check_env() == Environment.COLAB:
-        return SyftboxManagerConfig.for_colab(
-            email=target.email,
-            connection_router_config=target.connection_router_config,
-            **config_kwargs,
-        )
-    return SyftboxManagerConfig.for_jupyter(
-        email=target.email,
-        connection_router_config=target.connection_router_config,
-        **config_kwargs,
-    )
+    return _init_client_login(client, setup.sync, setup.load_peers, repair_pending)

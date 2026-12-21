@@ -2,13 +2,14 @@
 
 from pathlib import Path
 
+from syft.sync.client_setup import _resolve_login_params
 from syft.sync.connections.config import ConnectionRouterConfig
 from syft.sync.connections.drive.grdrive_config import GdriveConnectionConfig
 from syft.sync.environments.environment import Environment
 from syft.sync.login import (
     _import_key_file,
     _init_client_login,
-    _resolve_login_params,
+    _maybe_fetch_colab_email,
 )
 from syft.sync.login_utils import handle_potential_version_mismatches_on_login
 from syft.sync.utils.syftbox_utils import check_env
@@ -42,6 +43,7 @@ def _login(
     copied to that path before the client is built.
     """
     env = check_env()
+    email = _maybe_fetch_colab_email(email, webrtc_only=False)
     email, token_path = _resolve_login_params(email, token_path)
     repair_pending = handle_potential_version_mismatches_on_login(email, token_path)
     drive_config = GdriveConnectionConfig(email=email, token_path=token_path)

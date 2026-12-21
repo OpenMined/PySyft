@@ -7,7 +7,7 @@ import pytest
 from syft_rds import login as rds_login
 from syft_rds.config import DATASET_COLLECTION_SPECS, SyftRDSClientConfig
 
-import syft.sync.login
+from syft.sync import client_setup
 from syft.sync.connections.config import ConnectionRouterConfig
 from syft.sync.connections.drive.grdrive_config import GdriveConnectionConfig
 from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
@@ -53,7 +53,7 @@ def test_webrtc_with_drive_config_keeps_dataset_specs():
 @pytest.mark.parametrize("login", [rds_login.login_do, rds_login.login_ds])
 def test_login_passes_webrtc_mode_and_relay_to_config(tmp_path, monkeypatch, login):
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
-    for module in (rds_login, syft.sync.login):
+    for module in (rds_login, client_setup):
         monkeypatch.setattr(module, "check_env", lambda: Environment.JUPYTER)
     monkeypatch.setenv("SYFT_FIREBASE_PROJECT_ID", PROJECT_ID)
     monkeypatch.setenv("SYFT_FIREBASE_API_KEY", API_KEY)
@@ -62,7 +62,7 @@ def test_login_passes_webrtc_mode_and_relay_to_config(tmp_path, monkeypatch, log
     monkeypatch.setattr(
         rds_login,
         "_maybe_sign_in_to_firebase",
-        lambda target, syftbox_folder: signed_in_emails.append(target.email),
+        lambda config: signed_in_emails.append(config.email),
     )
     monkeypatch.setattr(rds_login, "_init_client_login", lambda *a, **kw: None)
     configs = []

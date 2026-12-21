@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import syft.sync.login as syft_login
+from syft.sync import client_setup
 from syft.sync.environments.environment import Environment
 from syft.sync.peers.peer_store import PeerStore
 from syft.sync.syftbox_manager import SyftboxManager
@@ -17,7 +18,7 @@ def test_login_restores_uploaded_key_file(tmp_path, monkeypatch, login):
     earlier = PeerStore.create(email=EMAIL, keys_path=uploaded)
 
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
-    monkeypatch.setattr(syft_login, "check_env", lambda: Environment.JUPYTER)
+    monkeypatch.setattr(client_setup, "check_env", lambda: Environment.JUPYTER)
     monkeypatch.setattr(
         syft_login,
         "handle_potential_version_mismatches_on_login",

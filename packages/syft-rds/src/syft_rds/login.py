@@ -13,14 +13,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from syft.sync.client_setup import _resolve_login_target, _transport_mode
 from syft.sync.environments.environment import Environment
 from syft.sync.login import (
     _import_key_file,
     _init_client_login,
     _maybe_check_drive_versions,
+    _maybe_fetch_colab_email,
     _maybe_sign_in_to_firebase,
-    _resolve_login_target,
-    _transport_mode,
 )
 from syft.sync.utils.syftbox_utils import check_env
 from syft_rds.client import SyftRDSClient
@@ -49,8 +49,8 @@ def _login(
     resolve login params
     """
     mode = _transport_mode(drive_only, webrtc_only, webrtc_with_drive)
+    email = _maybe_fetch_colab_email(email, webrtc_only)
     target = _resolve_login_target(email, token_path, mode, use_webrtc_turn_relay)
-    repair_pending = _maybe_check_drive_versions(target)
 
     if check_env() == Environment.COLAB:
         config = SyftRDSClientConfig.for_colab(
@@ -71,8 +71,9 @@ def _login(
             encryption=encryption,
         )
 
+    repair_pending = _maybe_check_drive_versions(config.sync)
     _import_key_file(key_file, config.sync.syftbox_folder, target.email)
-    _maybe_sign_in_to_firebase(target, config.sync.syftbox_folder)
+    _maybe_sign_in_to_firebase(config.sync)
     client = SyftRDSClient.from_config(config)
     _init_client_login(
         client.sync_engine,
