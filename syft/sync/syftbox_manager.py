@@ -1186,8 +1186,8 @@ class SyftboxManager(BaseModelCallbackMixin):
         the peer is added again."""
         self.peer_manager.remove_peer(peer_email)
         if self.has_ds_role:
-            cache = self.datasite_watcher_syncer.datasite_watcher_cache
-            cache.delete_peer_data(peer_email)
+            watcher_cache = self.datasite_watcher_syncer.datasite_watcher_cache
+            watcher_cache.delete_peer_data(peer_email)
         if self.has_do_role:
             self.datasite_owner_syncer.event_cache.delivery_tracker.reset(peer_email)
         print_peer_removed(peer_email, deleted_received_data=self.has_ds_role)
