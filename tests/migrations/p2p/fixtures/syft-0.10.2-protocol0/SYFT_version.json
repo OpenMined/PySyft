@@ -1,0 +1,69 @@
+{
+  "canonical_name": "PeerInfo",
+  "version": "0",
+  "version_info": {
+    "canonical_name": "VersionInfo",
+    "version": "0",
+    "syft_client_version": "0.10.2",
+    "min_supported_syft_client_version": "0.10.2",
+    "protocol_version": "1.0.0",
+    "min_supported_protocol_version": "1.0.0",
+    "syft_client_install_source": "pip",
+    "updated_at": "2026-12-08T10:54:13.875239Z",
+    "protocol_schemas": {
+      "syft": {
+        "protocol_name": "syft",
+        "version": "0",
+        "min_supported_version": "0",
+        "supported_versions": {
+          "VersionInfo": [
+            "0"
+          ],
+          "PeerInfo": [
+            "0"
+          ],
+          "ProposedFileChangesMessage": [
+            "0"
+          ],
+          "FileChangeEventsMessage": [
+            "0"
+          ]
+        },
+        "current_object_schemas": {}
+      },
+      "syft-job": {
+        "protocol_name": "syft-job",
+        "version": "0",
+        "min_supported_version": "0",
+        "supported_versions": {
+          "JobState": [
+            "0"
+          ],
+          "JobSubmissionMetadata": [
+            "0"
+          ],
+          "RequestMetadata": [
+            "0"
+          ]
+        },
+        "current_object_schemas": {}
+      },
+      "syft-dataset": {
+        "protocol_name": "syft-dataset",
+        "version": "0",
+        "min_supported_version": "0",
+        "supported_versions": {
+          "PrivateDatasetConfig": [
+            "0"
+          ],
+          "Dataset": [
+            "0"
+          ]
+        },
+        "current_object_schemas": {}
+      }
+    },
+    "extra": {}
+  },
+  "encryption_policy": "required"
+}

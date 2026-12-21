@@ -6,7 +6,7 @@ rolling-state file. A save replaces the content of the file in place, so a
 read gets the old content or the new content, never a mix.
 """
 
-from typing import cast
+from typing import BinaryIO, cast
 
 from syft.sync.connections.drive.drive_cache import DriveFileFilter
 from syft.sync.connections.drive.drive_cached_client import DriveCachedClient
@@ -41,20 +41,20 @@ class DriveWatcherStoreConnection(WatcherStoreConnection):
         self._cached_client.reset_caches()
 
     @raise_unavailable("Could not save the checkpoint to Drive.")
-    def put_checkpoint(self, peer: str, data: bytes) -> None:
-        self._save_file(peer, WATCHER_CHECKPOINT_FILE_NAME, data)
+    def put_checkpoint(self, peer: str, source: BinaryIO) -> None:
+        self._save_file(peer, WATCHER_CHECKPOINT_FILE_NAME, source)
 
     @raise_unavailable("Could not read the checkpoint from Drive.")
-    def get_checkpoint(self, peer: str) -> bytes | None:
-        return self._read_file(peer, WATCHER_CHECKPOINT_FILE_NAME)
+    def get_checkpoint(self, peer: str, target: BinaryIO) -> bool:
+        return self._read_file(peer, WATCHER_CHECKPOINT_FILE_NAME, target)
 
     @raise_unavailable("Could not save the rolling state to Drive.")
-    def put_rolling_state(self, peer: str, data: bytes) -> None:
-        self._save_file(peer, WATCHER_ROLLING_STATE_FILE_NAME, data)
+    def put_rolling_state(self, peer: str, source: BinaryIO) -> None:
+        self._save_file(peer, WATCHER_ROLLING_STATE_FILE_NAME, source)
 
     @raise_unavailable("Could not read the rolling state from Drive.")
-    def get_rolling_state(self, peer: str) -> bytes | None:
-        return self._read_file(peer, WATCHER_ROLLING_STATE_FILE_NAME)
+    def get_rolling_state(self, peer: str, target: BinaryIO) -> bool:
+        return self._read_file(peer, WATCHER_ROLLING_STATE_FILE_NAME, target)
 
     @raise_unavailable("Could not remove the watcher state from Drive.")
     def reset(self, peer: str) -> None:
@@ -71,10 +71,11 @@ class DriveWatcherStoreConnection(WatcherStoreConnection):
         peer_folders = self._cached_client.search_files(folder_filter.as_drive_query())
         return [cast(str, f.name) for f in peer_folders]
 
-    def _save_file(self, peer: str, name: str, data: bytes) -> None:
+    def _save_file(self, peer: str, name: str, source: BinaryIO) -> None:
+        """Upload all of ``source`` as the file ``name`` of ``peer``, in chunks."""
         client = self._cached_client.client
         peer_folder_id = self._peer_folder_id(peer) or self._create_peer_folder(peer)
-        payload, _ = client.create_file_payload(data)
+        payload = client.create_stream_payload(source)
         file_id = self._file_id(peer, name)
         if file_id is None:
             self._cached_client.create_file(name, peer_folder_id, payload)
@@ -83,11 +84,14 @@ class DriveWatcherStoreConnection(WatcherStoreConnection):
                 client.drive_service.files().update(fileId=file_id, media_body=payload)
             )
 
-    def _read_file(self, peer: str, name: str) -> bytes | None:
+    def _read_file(self, peer: str, name: str, target: BinaryIO) -> bool:
+        """Write the file ``name`` of ``peer`` to ``target``, in chunks. False
+        if there is none."""
         file_id = self._file_id(peer, name)
         if file_id is None:
-            return None
-        return self._cached_client.client.download_file(file_id)
+            return False
+        self._cached_client.client.download_file_to(file_id, target)
+        return True
 
     def _file_id(self, peer: str, name: str) -> str | None:
         """The id of the file ``name`` of ``peer``, or None if there is none."""

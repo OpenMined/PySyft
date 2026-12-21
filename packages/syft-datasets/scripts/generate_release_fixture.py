@@ -1,9 +1,7 @@
 """Generate a p2p backward-compatibility fixture for a syft-dataset release.
 
-Run on EVERY release, at the released commit:
-
-    git checkout syft-dataset/v<released version>
-    uv run python packages/syft-datasets/scripts/generate_release_fixture.py
+Run by `just post-release` on the `syft-dataset/v<version>` release tag
+(docs/release.md).
 
 The fixture name comes from the syft-dataset version in the tree. The release
 job publishes the version on the branch, tags it, then bumps, and syft-dataset

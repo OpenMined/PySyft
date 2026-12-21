@@ -30,21 +30,24 @@ Each package uploads with its own PyPI token, stored as a repository secret: `PY
 4. **The run publishes, tags, then bumps each package.** Do not edit a version by hand. Each job pushes its bump commit and its `<package>/vX.Y.Z` tag (`vX.Y.Z` for `syft`) together.
 5. **If a job fails**, fix the cause and use **Re-run failed jobs** on the same run. A job whose version is already on PyPI skips the upload and goes on to tag and bump, so a re-run finishes a release that failed after its upload. Do not start a new run instead: the packages that already released were bumped, so a new run would release them again at the next version. If you must start a new run, deselect the packages that already released.
 6. **After the run:**
-   - Merge the release branch into `dev` in a PR. Run `uv lock` on that PR and commit `uv.lock`; the bump commits change only `pyproject.toml` files.
+   - Merge the release branch into `dev` in a PR. Run `uv lock` on that PR and commit `uv.lock`; the bump commits change only `pyproject.toml` files. On the same PR, run `just post-release` and commit what it writes (see [Release artifacts and fixtures](#release-artifacts-and-fixtures)); until then, `test_post_release_ran.py` fails.
    - Create the GitHub Release: `gh release create vX.Y.Z --verify-tag --generate-notes --notes-start-tag v<previous>`.
    - Rebuild the enclave image from the release tag, not from the branch, which already holds the next version. A verifier expects the enclave to run its own syft version, so clients of the new release reject an older image. From `packages/syft-enclave`, on a checkout of `vX.Y.Z`: `just build-push "X.Y.Z latest"` (needs `OM_DOCKER_LOGIN` and `OM_DOCKER_PW`), then update the image digest where the enclave is deployed (`just tinfoil-release X.Y.Z` for Tinfoil, `image_digest` in the Terraform variables for Confidential Space).
    - Add the release to `CHANGELOG.md`.
 
-## Release artifacts
+## Release artifacts and fixtures
 
-> ⚠️ **Warning: nothing is frozen before 1.0.0.** Until the 1.0.0 release, protocol 0 stays open and is the only protocol of `syft`, `syft-job` and `syft-dataset`, so a change to a version-0 object needs no new object version and no protocol bump. A release that froze protocol 0 would turn every later change into a bump to protocol 1, even before 1.0.0. The release job therefore writes no release artifacts and no release fixtures, and the export scripts that wrote the artifacts are removed. Do not freeze protocol 0, by hand or in CD, until the team decides to for 1.0.0.
+The code in `dev` must keep working with the latest release. To test that, `just post-release` (`scripts/post_release.py`) freezes what the newest release of `syft`, `syft-job` and `syft-dataset` wrote:
 
-A release artifact records the object versions of one release, and the exact schema of each object version. The drift check compares the current models against the artifacts, so an object version cannot change after its release. A release fixture is data exactly as one release wrote it, and later releases test that they still read it (`test_older_protocol_compatibility.py`). Before 1.0.0 there are neither.
+- A release artifact records the object versions of the release, and the exact schema of each object version. The drift check compares the current models against the artifacts, so a released object version cannot change.
+- A release fixture holds files exactly as the release wrote them, such as its version file and messages, its jobs or its datasets. `test_older_protocol_compatibility.py` reads them with the current code.
+- For `syft`, an example file of each new version of its own state, such as a checkpoint or a rolling state. `test_own_state_fixtures.py` reads them with the current code.
 
-To freeze protocol 0 for 1.0.0:
+The script checks out the newest release tag of each package in a temporary worktree, runs the package's scripts there, and copies what they write into your checkout. It never overwrites a file, so running it again is safe. It records each release in the package's `tests/migrations/latest_release.json`. `test_post_release_ran.py` fails once a release has bumped the version and the script has not run yet, so run it before the next release: that release then ships the artifacts of this one.
 
-1. Restore the three `export_release_artifact.py` scripts (in `scripts/`, `packages/syft-job/scripts/` and `packages/syft-datasets/scripts/`), the `export-release-artifacts` recipe of the `Justfile`, and the "Freeze release artifacts" step of `cd-monorepo.yml`, `cd-syft-job.yml` and `cd-syft-dataset.yml`. `git log --diff-filter=D --oneline -- scripts/export_release_artifact.py` names the commit that removed them; restore them from its parent.
-2. From that release on, generate the release fixtures after each release, each at its own tag, and commit them to `dev` in a PR: `scripts/generate_release_fixture.py` at `vX.Y.Z`, `packages/syft-job/scripts/generate_release_fixture.py` at `syft-job/vX.Y.Z`, `packages/syft-datasets/scripts/generate_release_fixture.py` at `syft-dataset/vX.Y.Z`. Do not run all three at `vX.Y.Z`: syft-job and syft-dataset were bumped earlier in the same run, so at that tag they name the next version.
+Before a release, `test_protocol_bump_not_missing` and `test_protocol_not_changed_without_bump` fail when the protocol changed but the protocol version constant did not. The test failure gives the name of the constant to bump.
+
+The drift check has one known limit. A new protocol generation adds object versions, and no artifact freezes those versions until the release of that generation. The drift check therefore cannot see a change to them. Frequent releases keep this period short.
 
 ## Hotfixes
 

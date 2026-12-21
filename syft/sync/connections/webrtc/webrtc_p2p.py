@@ -135,10 +135,12 @@ class WebRTCP2PConnection(P2PConnection):
         after: str | None = None,
         max_messages: int | None = None,
         already_received: Container[str] = frozenset(),
+        download_folder: Path | None = None,
     ) -> list[RawMessage]:
         """The messages of ``kind`` from ``peer`` in the incoming queue, in the
         order they arrived. ``after`` and ``already_received`` are not needed:
-        the queue holds only messages not processed yet."""
+        the queue holds only messages not processed yet. Nothing downloads, so
+        ``download_folder`` is not needed either."""
         return [
             RawMessage(sender=peer, msg_id=m.msg_id, kind=m.kind, data=m.data)
             for m in self._incoming(peer).messages(kind, max_messages)

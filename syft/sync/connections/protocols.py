@@ -16,7 +16,8 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Container
-from typing import TYPE_CHECKING, Self
+from pathlib import Path
+from typing import TYPE_CHECKING, BinaryIO, Self
 
 from pydantic import BaseModel, ConfigDict
 
@@ -95,9 +96,14 @@ class P2PConnection(RouterConnection, ABC):
         after: str | None = None,
         max_messages: int | None = None,
         already_received: Container[str] = frozenset(),
+        download_folder: Path | None = None,
     ) -> list[RawMessage]:
         """Messages of ``kind`` from ``peer`` that are not processed yet, oldest
         first, at most ``max_messages`` of them.
+
+        With ``download_folder``, a connection that downloads the messages
+        writes each one to a file there, and its ``RawMessage`` reads that file.
+        Without, the messages are in memory.
 
         ``after`` is the ``msg_id`` of the newest message the receiver
         processed. A connection that can return processed messages again, as
@@ -211,22 +217,25 @@ class WatcherStoreConnection(RouterConnection, ABC):
     """
 
     @abstractmethod
-    def put_checkpoint(self, peer: str, data: bytes) -> None:
-        """Store a snapshot of every file received from ``peer``; it replaces
-        the previous one."""
+    def put_checkpoint(self, peer: str, source: BinaryIO) -> None:
+        """Store a snapshot of every file received from ``peer``, read from
+        ``source`` in chunks; it replaces the previous one."""
 
     @abstractmethod
-    def get_checkpoint(self, peer: str) -> bytes | None:
-        """The snapshot of files received from ``peer``, or None."""
+    def get_checkpoint(self, peer: str, target: BinaryIO) -> bool:
+        """Write the snapshot of files received from ``peer`` to ``target``, in
+        chunks. False if there is none."""
 
     @abstractmethod
-    def put_rolling_state(self, peer: str, data: bytes) -> None:
+    def put_rolling_state(self, peer: str, source: BinaryIO) -> None:
         """Store the changes received from ``peer`` since the snapshot, and the
-        ids of the messages already processed; it replaces the previous one."""
+        ids of the messages already processed, read from ``source`` in chunks;
+        it replaces the previous one."""
 
     @abstractmethod
-    def get_rolling_state(self, peer: str) -> bytes | None:
-        """The rolling state for ``peer``, or None."""
+    def get_rolling_state(self, peer: str, target: BinaryIO) -> bool:
+        """Write the rolling state for ``peer`` to ``target``, in chunks. False
+        if there is none."""
 
     @abstractmethod
     def reset(self, peer: str) -> None:

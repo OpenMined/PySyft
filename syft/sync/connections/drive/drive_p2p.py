@@ -5,6 +5,7 @@ import time
 import warnings
 from collections.abc import Container
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from syft.sync.connections.drive.gdrive_client import DRIVE_BATCH_SIZE, GDriveClient
 from syft.sync.connections.drive.drive_cached_client import (
@@ -30,17 +31,34 @@ from syft.sync.connections.types import MessageKind, RawMessage, SendStatus
 DOWNLOAD_WORKERS = 10
 
 
-def _download_or_skip(client: GDriveClient, listed: dict) -> bytes | None:
-    """The bytes of one listed message file, or None with a warning when this
-    file cannot be downloaded, for example because it was deleted.
+def _download_or_skip(
+    client: GDriveClient,
+    peer: str,
+    kind: MessageKind,
+    listed: dict,
+    download_folder: Path | None,
+) -> RawMessage | None:
+    """One listed message file, downloaded to a file in ``download_folder``, or
+    into memory without one. None with a warning when the file cannot be
+    downloaded, for example because it was deleted.
 
     Raises:
         ConnectionUnavailableError: when Drive cannot be reached.
     """
     name = listed["file_name"]
+    fields = {"sender": peer, "msg_id": name, "kind": kind, "handle": listed["file_id"]}
     try:
         with raise_unavailable(f"Drive is unreachable; message {name} waits"):
-            return client.download_file(listed["file_id"])
+            if download_folder is None:
+                return RawMessage(
+                    data=client.download_file(listed["file_id"]), **fields
+                )
+            # The name was parsed from a message file name, so it is a plain
+            # file name.
+            data_file = download_folder / name
+            with open(data_file, "wb") as target:
+                client.download_file_to(listed["file_id"], target)
+            return RawMessage(data_file=data_file, **fields)
     except ConnectionUnavailableError:
         raise
     except Exception as e:
@@ -49,11 +67,11 @@ def _download_or_skip(client: GDriveClient, listed: dict) -> bytes | None:
 
 
 def _before_first_failure(
-    listed: list[dict], contents: list[bytes | None]
-) -> tuple[list[dict], list[bytes | None]]:
-    """``listed`` and ``contents`` up to the first file that failed to download."""
-    end = contents.index(None) if None in contents else len(contents)
-    return listed[:end], contents[:end]
+    messages: list[RawMessage | None],
+) -> list[RawMessage]:
+    """``messages`` up to the first that failed to download."""
+    end = messages.index(None) if None in messages else len(messages)
+    return messages[:end]
 
 
 def _valid_message_names(file_metadatas: list[dict]) -> list[MessageFileName]:
@@ -116,8 +134,10 @@ class DriveP2PConnection(P2PConnection):
         after: str | None = None,
         max_messages: int | None = None,
         already_received: Container[str] = frozenset(),
+        download_folder: Path | None = None,
     ) -> list[RawMessage]:
-        """One listing of the folder, then the files download in parallel.
+        """One listing of the folder, then the files download in parallel, to
+        files in ``download_folder`` when it is given.
 
         Proposed changes come from my inbox, and ``after`` is not needed there.
         File events come from ``peer``'s outbox, where a message whose move to
@@ -139,33 +159,34 @@ class DriveP2PConnection(P2PConnection):
         else:
             listed = self._list_outbox(peer, after, already_received)
         listed = listed[:max_messages]
-        contents = self._download_all(listed)
+        messages = self._download_all(peer, kind, listed, download_folder)
         if kind is MessageKind.FILE_EVENTS:
-            listed, contents = _before_first_failure(listed, contents)
-        return [
-            RawMessage(
-                sender=peer,
-                msg_id=m["file_name"],
-                kind=kind,
-                data=data,
-                handle=m["file_id"],
-            )
-            for m, data in zip(listed, contents)
-            if data is not None
-        ]
+            messages = _before_first_failure(messages)
+        return [m for m in messages if m is not None]
 
-    def _download_all(self, listed: list[dict]) -> list[bytes | None]:
-        """The bytes of each listed file, in order; None for a file that could
+    def _download_all(
+        self,
+        peer: str,
+        kind: MessageKind,
+        listed: list[dict],
+        download_folder: Path | None,
+    ) -> list[RawMessage | None]:
+        """Each listed file as a message, in order; None for a file that could
         not be downloaded. Several files download over a thread pool with one
         client copy per thread, because the Drive client is not thread-safe."""
         if len(listed) <= 1:
-            return [_download_or_skip(self._cached_client.client, m) for m in listed]
+            return [
+                _download_or_skip(
+                    self._cached_client.client, peer, kind, m, download_folder
+                )
+                for m in listed
+            ]
         per_thread = threading.local()
 
-        def download(m: dict) -> bytes | None:
+        def download(m: dict) -> RawMessage | None:
             if not hasattr(per_thread, "client"):
                 per_thread.client = self._cached_client.client.clone_for_thread()
-            return _download_or_skip(per_thread.client, m)
+            return _download_or_skip(per_thread.client, peer, kind, m, download_folder)
 
         workers = min(DOWNLOAD_WORKERS, len(listed))
         with ThreadPoolExecutor(max_workers=workers) as pool:

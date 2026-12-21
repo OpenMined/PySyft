@@ -1,10 +1,12 @@
-from typing import Any, List, Literal
+from typing import Any, BinaryIO, List, Literal
 from pathlib import Path
 from uuid import UUID, uuid4
+import io
 import json
 from pydantic import (
     BaseModel,
     Field,
+    PrivateAttr,
     model_validator,
     field_serializer,
     field_validator,
@@ -19,9 +21,14 @@ from syft.sync.utils.syftbox_utils import create_event_timestamp
 from syft.sync.utils.syftbox_utils import compress_data
 from syft.sync.utils.syftbox_utils import uncompress_data
 from syft.sync.utils.file_content import (
+    content_bytes,
     content_to_json,
     content_type_of,
     decode_content,
+)
+from syft.sync.sync.caches.checkpoint_state_folder import (
+    CHECKPOINT_STATE_FOLDER_CONTEXT_KEY,
+    CheckpointStateFolder,
 )
 
 
@@ -115,6 +122,17 @@ class FileChangeEventV0(BaseModel):
             )
         return self
 
+    def open_content(self) -> BinaryIO:
+        """The content as a stream of bytes, as
+        ``StoredFileChangeEvent.open_content()`` gives it.
+
+        Raises:
+            ValueError: for a delete, which has no content.
+        """
+        if self.content is None:
+            raise ValueError(f"The delete of {self.path_in_datasite} has no content.")
+        return io.BytesIO(content_bytes(self.content))
+
     def eventfile_filepath(self) -> str:
         # TODO: remove
         return f"_{self.id}"
@@ -144,6 +162,75 @@ class FileChangeEventV0(BaseModel):
         if not isinstance(other, FileChangeEventV0):
             return False
         return self.id == other.id
+
+
+class StoredFileChangeEvent(BaseModel):
+    """A file change event with its content in a file, not in memory. Its JSON
+    holds no content: ``content`` reads the file.
+
+    A DS keeps the events it receives in this form. ``FileChangeEvent`` is the
+    form a DO sends them in, with the content inside the events message.
+    """
+
+    id: UUID
+    path_in_datasite: Path
+    datasite_email: str
+    old_hash: str | None = None
+    new_hash: str | None = None  # None for deletions
+    is_deleted: bool = False
+    submitted_timestamp: float
+    timestamp: float
+    # Whether the DO sent the content as text or as bytes; None for a delete.
+    content_type: Literal["text", "binary"] | None = None
+
+    # The folder that holds the content, in the file named by ``id``. Not
+    # serialized: set when the event is stored, or from the validation context
+    # when it is loaded.
+    _checkpoint_state_folder: CheckpointStateFolder | None = PrivateAttr(default=None)
+
+    def model_post_init(self, context: Any) -> None:
+        if isinstance(context, dict):
+            self._checkpoint_state_folder = context.get(
+                CHECKPOINT_STATE_FOLDER_CONTEXT_KEY
+            )
+
+    @classmethod
+    def from_event(
+        cls, event: FileChangeEventV0, checkpoint_state_folder: CheckpointStateFolder
+    ) -> "StoredFileChangeEvent":
+        """Write the content of ``event`` to ``checkpoint_state_folder``, and return
+        ``event`` without it."""
+        if not event.is_deleted:
+            with event.open_content() as content:
+                checkpoint_state_folder.write_content(event.id, content)
+        stored = cls.model_validate(event.model_dump(exclude={"content"}))
+        stored._checkpoint_state_folder = checkpoint_state_folder
+        return stored
+
+    @property
+    def path_in_syftbox(self) -> Path:
+        return Path(self.datasite_email) / self.path_in_datasite
+
+    @property
+    def content(self) -> str | bytes:
+        """The content, read from its file: text as str, as the DO sent it.
+
+        Raises:
+            ValueError: for a delete, which has no content.
+        """
+        with self.open_content() as content:
+            data = content.read()
+        return data.decode("utf-8") if self.content_type == "text" else data
+
+    def open_content(self) -> BinaryIO:
+        """The content as a stream, to copy it without reading it into memory.
+
+        Raises:
+            ValueError: for a delete, which has no content.
+        """
+        if self.is_deleted or self._checkpoint_state_folder is None:
+            raise ValueError(f"The delete of {self.path_in_datasite} has no content.")
+        return self._checkpoint_state_folder.open_content(self.id)
 
 
 class FileChangeEventsMessageV0(MigratableObject, registry=client_registry):

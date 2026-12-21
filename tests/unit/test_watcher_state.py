@@ -1,24 +1,39 @@
+import io
 import json
 import shutil
+import tarfile
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
+from syft.sync.checkpoints.checkpoint import CHECKPOINT_JSON_NAME, StoredCheckpoint
+from syft.sync.checkpoints.rolling_state import (
+    ROLLING_STATE_JSON_NAME,
+    StoredRollingState,
+)
 from syft.sync.connections.exceptions import ConnectionUnavailableError
 from syft.sync.connections.types import MessageKind
 from syft.sync.encryption_policy import EncryptionPolicy
 from syft.sync.events.file_change_event import FileChangeEvent, FileChangeEventsMessage
 from syft.sync.syftbox_manager import SyftboxManager, SyftboxManagerConfig
 from syft.sync.sync.caches import datasite_watcher_cache
+from syft.sync.sync.caches.cache_file_writer_connection import (
+    InMemoryCacheFileConnection,
+)
+from syft.sync.sync.caches.checkpoint_state_folder import CheckpointStateFolder
 from syft.sync.sync.caches.datasite_watcher_cache import DataSiteWatcherCache
 from syft.sync.sync.constants import (
     CACHE_DIR,
-    WATCHER_ROLLING_STATE_FILE_NAME,
     WATCHER_CHECKPOINT_STATE_DIR,
+    WATCHER_MESSAGES_DIR,
 )
-from syft.sync.utils.syftbox_utils import compress_data, get_event_hash_from_content
+from syft.sync.utils.syftbox_utils import (
+    compress_data,
+    get_event_hash_from_content,
+)
 from tests.unit.utils import get_mock_event
 
 
@@ -87,6 +102,40 @@ def _drive_unreachable(*args, **kwargs):
     raise ConnectionUnavailableError("Drive cannot be reached")
 
 
+def _saved_on_drive(
+    download: Callable, read_archive: Callable, do_email: str
+) -> StoredCheckpoint | StoredRollingState | None:
+    """What ``download`` gives for ``do_email``, read by ``read_archive`` into
+    a folder in memory, or None when Drive has none."""
+    archive = io.BytesIO()
+    if not download(do_email, archive):
+        return None
+    folder = CheckpointStateFolder(
+        connection=InMemoryCacheFileConnection(), path=do_email
+    )
+    return read_archive(archive, folder)
+
+
+def _checkpoint_on_drive(
+    manager: SyftboxManager, do_email: str
+) -> StoredCheckpoint | None:
+    """The checkpoint ``manager`` saved on its Drive for ``do_email``."""
+    router = manager._connection_router
+    return _saved_on_drive(
+        router.watcher_download_checkpoint, StoredCheckpoint.read_archive, do_email
+    )
+
+
+def _rolling_state_on_drive(
+    manager: SyftboxManager, do_email: str
+) -> StoredRollingState | None:
+    """The rolling state ``manager`` saved on its Drive for ``do_email``."""
+    router = manager._connection_router
+    return _saved_on_drive(
+        router.watcher_download_rolling_state, StoredRollingState.read_archive, do_email
+    )
+
+
 def _changed(event: FileChangeEvent, content: str) -> FileChangeEvent:
     """A later change of the file of ``event``, to ``content``."""
     return event.model_copy(
@@ -114,8 +163,7 @@ def test_restart_on_empty_folder_restores_files_and_cursor(tmp_path):
     assert cache.sync_down(do_manager.email) == 0
     # The restore from Drive also wrote the local copy.
     assert (
-        _local_copy_folder(restarted, do_manager.email)
-        / WATCHER_ROLLING_STATE_FILE_NAME
+        _local_copy_folder(restarted, do_manager.email) / ROLLING_STATE_JSON_NAME
     ).exists()
 
 
@@ -125,8 +173,7 @@ def test_restore_prefers_drive_over_local_copy():
     _send_to_ds(do_manager, ds_manager, [first])
     ds_manager.sync()
     local_rolling_state = (
-        _local_copy_folder(ds_manager, do_manager.email)
-        / WATCHER_ROLLING_STATE_FILE_NAME
+        _local_copy_folder(ds_manager, do_manager.email) / ROLLING_STATE_JSON_NAME
     )
     older_local_copy = local_rolling_state.read_bytes()
     _send_to_ds(do_manager, ds_manager, [_changed(first, "second version")])
@@ -182,7 +229,7 @@ def test_damaged_local_copy_starts_empty_when_drive_has_none(caplog):
     ds_manager.sync()
     ds_manager._connection_router.connections.watcher_store_con.reset(do_manager.email)
     local_copy = _local_copy_folder(ds_manager, do_manager.email)
-    (local_copy / WATCHER_ROLLING_STATE_FILE_NAME).write_bytes(b"damaged")
+    (local_copy / ROLLING_STATE_JSON_NAME).write_bytes(b"damaged")
 
     restarted = _restart_in_folder(ds_manager, ds_manager.syftbox_folder)
 
@@ -219,7 +266,7 @@ def test_fold_reads_checkpoint_from_local_copy(monkeypatch):
             _send_to_ds(do_manager, ds_manager, [event])
             ds_manager.sync()
 
-    checkpoint = router.watcher_load_checkpoint(do_manager.email)
+    checkpoint = _checkpoint_on_drive(ds_manager, do_manager.email)
     assert {file.path for file in checkpoint.files} == {"first.txt", "second.txt"}
 
 
@@ -230,8 +277,7 @@ def test_restart_after_checkpoint_keeps_deleted_file_deleted(tmp_path, monkeypat
     deleted = get_mock_event(f"{do_manager.email}/deleted.txt")
     _send_to_ds(do_manager, ds_manager, [kept, deleted])
     ds_manager.sync()
-    router = ds_manager._connection_router
-    assert router.watcher_load_checkpoint(do_manager.email) is not None
+    assert _checkpoint_on_drive(ds_manager, do_manager.email) is not None
     _send_to_ds(do_manager, ds_manager, [_deletion_of(deleted)])
     ds_manager.sync()
 
@@ -284,13 +330,14 @@ def test_watcher_state_off_neither_saved_nor_restored(tmp_path):
     router = ds_manager._connection_router
     _send_to_ds(do_manager, ds_manager, [get_mock_event(f"{do_manager.email}/a.txt")])
     ds_manager.sync()
-    saved = router.watcher_load_rolling_state(do_manager.email.casefold())
+    saved = _rolling_state_on_drive(ds_manager, do_manager.email.casefold())
     assert saved is not None
 
     _watcher_cache(ds_manager).persist_watcher_state = False
     _send_to_ds(do_manager, ds_manager, [get_mock_event(f"{do_manager.email}/b.txt")])
     ds_manager.sync()
-    assert router.watcher_load_rolling_state(do_manager.email.casefold()) == saved
+    after_sync = _rolling_state_on_drive(ds_manager, do_manager.email.casefold())
+    assert after_sync.model_dump() == saved.model_dump()
 
     rebooted = SyftboxManager.from_config(
         _rebooted_config(ds_manager, tmp_path, persist_watcher_state=False),
@@ -336,7 +383,7 @@ def test_fold_keeps_received_msg_ids(monkeypatch):
     ds_manager.sync()
 
     rolling_state = _watcher_cache(ds_manager).rolling_state_per_peer[do_manager.email]
-    saved = ds_manager._connection_router.watcher_load_rolling_state(do_manager.email)
+    saved = _rolling_state_on_drive(ds_manager, do_manager.email)
     assert rolling_state.events == []
     assert len(rolling_state.received_msg_ids) == 1
     assert saved.received_msg_ids == rolling_state.received_msg_ids
@@ -350,8 +397,7 @@ def test_binary_file_restored_from_checkpoint(tmp_path, monkeypatch):
     )
     _send_to_ds(do_manager, ds_manager, [event])
     ds_manager.sync()
-    router = ds_manager._connection_router
-    assert router.watcher_load_checkpoint(do_manager.email) is not None
+    assert _checkpoint_on_drive(ds_manager, do_manager.email) is not None
 
     restarted = _restart_on_empty_folder(ds_manager, tmp_path)
 
@@ -414,3 +460,122 @@ def test_message_with_change_without_content_skipped():
     assert (datasite / "good.txt").exists()
     assert not (datasite / "beside_bad_change.txt").exists()
     assert not (datasite / "no_content.txt").exists()
+
+
+def _content_file_names(manager: SyftboxManager, do_email: str) -> set[str]:
+    return {
+        f.name for f in (_local_copy_folder(manager, do_email) / "content").iterdir()
+    }
+
+
+def test_local_copy_keeps_content_beside_json():
+    ds_manager, do_manager = _pair_on_disk()
+    event = get_mock_event(f"{do_manager.email}/result.txt")
+    _send_to_ds(do_manager, ds_manager, [event])
+
+    ds_manager.sync()
+
+    local_copy = _local_copy_folder(ds_manager, do_manager.email)
+    rolling_state = json.loads((local_copy / ROLLING_STATE_JSON_NAME).read_text())
+    assert "content" not in rolling_state["events"][0]
+    assert (local_copy / "content" / str(event.id)).read_text() == event.content
+
+
+def test_change_of_same_file_deletes_previous_content():
+    ds_manager, do_manager = _pair_on_disk()
+    first = get_mock_event(f"{do_manager.email}/result.txt")
+    _send_to_ds(do_manager, ds_manager, [first])
+    ds_manager.sync()
+    second = _changed(first, "second version")
+    _send_to_ds(do_manager, ds_manager, [second])
+
+    ds_manager.sync()
+
+    assert _content_file_names(ds_manager, do_manager.email) == {str(second.id)}
+
+
+def test_fold_leaves_only_checkpoint_content(monkeypatch):
+    monkeypatch.setattr(datasite_watcher_cache, "DEFAULT_CHECKPOINT_EVENT_THRESHOLD", 1)
+    ds_manager, do_manager = _pair_on_disk()
+    _send_to_ds(do_manager, ds_manager, [get_mock_event(f"{do_manager.email}/a.txt")])
+
+    ds_manager.sync()
+
+    local_copy = _local_copy_folder(ds_manager, do_manager.email)
+    checkpoint = json.loads((local_copy / CHECKPOINT_JSON_NAME).read_text())
+    [file] = checkpoint["files"]
+    assert _content_file_names(ds_manager, do_manager.email) == {file["content_id"]}
+
+
+def test_restore_from_local_copy_deletes_unused_content():
+    ds_manager, do_manager = _pair_on_disk()
+    event = get_mock_event(f"{do_manager.email}/result.txt")
+    _send_to_ds(do_manager, ds_manager, [event])
+    ds_manager.sync()
+    ds_manager._connection_router.connections.watcher_store_con.reset(do_manager.email)
+    left_by_stop = _local_copy_folder(ds_manager, do_manager.email) / "content" / "x"
+    left_by_stop.write_bytes(b"content no JSON file points to")
+
+    restarted = _restart_in_folder(ds_manager, ds_manager.syftbox_folder)
+
+    assert not left_by_stop.exists()
+    assert (restarted.syftbox_folder / event.path_in_syftbox).exists()
+
+
+def test_local_copy_missing_content_starts_empty_when_drive_has_none(caplog):
+    ds_manager, do_manager = _pair_on_disk()
+    event = get_mock_event(f"{do_manager.email}/result.txt")
+    _send_to_ds(do_manager, ds_manager, [event])
+    ds_manager.sync()
+    ds_manager._connection_router.connections.watcher_store_con.reset(do_manager.email)
+    local_copy = _local_copy_folder(ds_manager, do_manager.email)
+    (local_copy / "content" / str(event.id)).unlink()
+
+    restarted = _restart_in_folder(ds_manager, ds_manager.syftbox_folder)
+
+    restored_state = _watcher_cache(restarted).rolling_state_per_peer[do_manager.email]
+    assert restored_state.received_msg_ids == []
+    assert "misses 1 content files" in caplog.text
+
+
+def test_messages_download_to_files_deleted_after_sync(monkeypatch):
+    ds_manager, do_manager = _pair_on_disk()
+    _send_to_ds(do_manager, ds_manager, [get_mock_event(f"{do_manager.email}/a.txt")])
+    p2p = ds_manager._connection_router.connections.p2p_con
+    receive = p2p.receive
+    downloaded_files = []
+
+    def receive_and_record(*args, **kwargs):
+        messages = receive(*args, **kwargs)
+        folder = kwargs["download_folder"]
+        downloaded_files.extend(folder / m.msg_id for m in messages)
+        assert all(f.exists() for f in downloaded_files)
+        return messages
+
+    monkeypatch.setattr(p2p, "receive", receive_and_record)
+
+    ds_manager.sync()
+
+    messages_folder = ds_manager.syftbox_folder / CACHE_DIR / WATCHER_MESSAGES_DIR
+    [downloaded_file] = downloaded_files
+    assert downloaded_file.parent == messages_folder / do_manager.email
+    assert not downloaded_file.exists()
+    assert (ds_manager.syftbox_folder / do_manager.email / "a.txt").exists()
+
+
+def test_damaged_drive_archive_leaves_local_copy_as_it_was():
+    ds_manager, do_manager = _pair_on_disk()
+    event = get_mock_event(f"{do_manager.email}/result.txt")
+    _send_to_ds(do_manager, ds_manager, [event])
+    ds_manager.sync()
+    local_copy = _local_copy_folder(ds_manager, do_manager.email)
+    saved_rolling_state = (local_copy / ROLLING_STATE_JSON_NAME).read_bytes()
+    ds_manager._connection_router.watcher_upload_rolling_state(
+        do_manager.email, io.BytesIO(b"damaged")
+    )
+
+    with pytest.raises(tarfile.ReadError):
+        _restart_in_folder(ds_manager, ds_manager.syftbox_folder)
+
+    assert (local_copy / ROLLING_STATE_JSON_NAME).read_bytes() == saved_rolling_state
+    assert _content_file_names(ds_manager, do_manager.email) == {str(event.id)}

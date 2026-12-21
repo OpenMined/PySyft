@@ -138,7 +138,7 @@ _COMPOUND_NODES: tuple[type[ast.AST], ...] = (
 ViolationCode = Literal[
     "banned-construct",  # _enforce (node type on the permanent deny-list)
     "node-type",  # _enforce (node type outside the always-on allow-list)
-    "dunder-def",  # _check_def (defining a magic/hook method)
+    "dunder-def",  # _check_def, _check_class (defining a magic/hook method)
     "class-keyword",  # _check_class (metaclass= or other class keyword arg)
     "class-base",  # _check_class (non-allow-listed base class)
     "reserved-name",  # _check_name, _check_arguments_dont_abuse_self_or_cls, _check_reserved_name, _check_attribute
@@ -468,12 +468,21 @@ class _Checker:
         - banned base classes
         - a decorator running attacker code when the class is reached
         - shadowing a trusted module alias with a local class name.
+        - a dunder class name (`class __reduce__:`), which defines a magic
+          method without a def
         """
         # decorators are not allowed in the private region
         self._check_decorators(node)
 
         # is the class name not a reserved name?
         self._check_reserved_name(node, node.name)
+
+        if is_dunder(node.name):
+            self.report(
+                node,
+                "dunder-def",
+                f"defining magic method {node.name!r} is not allowed",
+            )
 
         # does it use class keyword arguments (like metaclass=)?
         if node.keywords:
@@ -800,6 +809,8 @@ class _Checker:
 
         - rebinding self/cls
         - rebinding a reserved name
+        - binding a dunder name (`__getattr__ = hook`), which defines a magic
+          method without a def
         """
         # self/cls itself: always denied, never delegated to _check_reserved_name
         if node.id in ("self", "cls"):
@@ -811,6 +822,12 @@ class _Checker:
                 f"instance",
             )
             return
+        if is_dunder(node.id):
+            self.report(
+                node,
+                "dunder-name",
+                f"binding dunder name {node.id!r} is not allowed",
+            )
         # any other Store target: is this name reserved by the resolver?
         self._check_reserved_name(node, node.id)
 
