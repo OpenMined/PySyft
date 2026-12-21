@@ -55,12 +55,12 @@ def test_validate_peer_ready_accepts_live_peer_and_rejects_wrong_email():
         ds.validate_peer_ready("wrong@test.com")
 
 
-def test_enclave_mode_does_not_handle_syftbox_resets():
+def test_enclave_mode_does_not_auto_remove_peers():
     # No client records SyftBox ids, so none removes an enclave that booted
     # again with a new SyftBox.
     clients = SyftEnclaveClient.quad_with_mock_drive_service_connection()
 
-    assert not any(c._rds.peer_manager.handles_syftbox_resets for c in clients)
+    assert not any(c._rds.peer_manager.auto_remove_peers for c in clients)
     peers = [p for c in clients for p in c._rds.peer_manager.approved_peers]
     assert peers
     assert all(p.recorded_syftbox_id is None for p in peers)

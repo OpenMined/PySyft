@@ -68,7 +68,7 @@ def _pair_with_job_received(
     return ds, do
 
 
-def _reset_do_and_approve_old_request(
+def _delete_do_syftbox_and_approve_old_request(
     do: SyftboxManager, encryption: bool = False
 ) -> SyftboxManager:
     """The DO deletes its SyftBox, logs in again, and approves the request the
@@ -114,7 +114,7 @@ def test_syftbox_id_kept_by_next_login():
     assert recorded_id == _published_syftbox_id(do)
 
 
-def test_version_file_without_syftbox_id_not_reset():
+def test_version_file_without_syftbox_id_keeps_peer():
     # An earlier release writes the file without the id.
     ds, do = _pair_with_job_received()
     earlier_info = do.peer_manager.get_own_peer_info().model_copy(
@@ -179,7 +179,7 @@ def test_both_peer_again_after_do_approved_old_request(capsys):
     # The DO approved the old request from a new SyftBox before the DS noticed.
     # Its key is new, and only add_peer may trust it.
     ds, do = _pair_with_job_received(encryption=True)
-    new_do = _reset_do_and_approve_old_request(do, encryption=True)
+    new_do = _delete_do_syftbox_and_approve_old_request(do, encryption=True)
     capsys.readouterr()
 
     ds.sync()
@@ -202,7 +202,7 @@ def test_both_peer_again_after_do_approved_old_request(capsys):
     assert NEW_JOB_FILE in _received_files(ds)
 
 
-def test_do_sends_everything_to_ds_approved_after_reset():
+def test_do_sends_everything_to_ds_approved_after_removal():
     ds, do = _pair_with_job_received()
     ds.delete_syftbox(verbose=False, broadcast_delete_events=False)
     do.load_peers()

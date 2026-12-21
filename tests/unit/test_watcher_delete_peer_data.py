@@ -1,4 +1,4 @@
-"""A watcher deletes what it received from a peer that reset its SyftBox.
+"""A watcher deletes what it received from a peer that deleted its SyftBox.
 
 It deletes the peer's files and the state it saved of the peer, locally and on
 the DS's Drive, so the next sync lists the peer's whole outbox again.
@@ -21,7 +21,7 @@ from syft.sync.utils.syftbox_utils import get_event_hash_from_content
 from tests.unit.utils import router_with_mock_connection
 
 ME = "ds@example.com"
-RESET_PEER = "do@example.com"
+REMOVED_PEER = "do@example.com"
 OTHER_PEER = "other@example.com"
 OLD_JOB = "app_data/job/old.job"
 
@@ -64,14 +64,14 @@ def _receive(cache: DataSiteWatcherCache, peer_email: str, path: str) -> None:
 def test_delete_peer_data_keeps_other_peers_data(tmp_path):
     syftbox = tmp_path / "SyftBox_ds"
     cache = _cache(syftbox)
-    _receive(cache, RESET_PEER, OLD_JOB)
+    _receive(cache, REMOVED_PEER, OLD_JOB)
     _receive(cache, OTHER_PEER, "public/data.csv")
-    dataset = syftbox / RESET_PEER / "public/syft_datasets/v0/tag"
+    dataset = syftbox / REMOVED_PEER / "public/syft_datasets/v0/tag"
     cache.collection_hashes[dataset] = "hash"
 
-    cache.delete_peer_data(RESET_PEER)
+    cache.delete_peer_data(REMOVED_PEER)
 
-    assert not (syftbox / RESET_PEER / OLD_JOB).exists()
+    assert not (syftbox / REMOVED_PEER / OLD_JOB).exists()
     assert (syftbox / OTHER_PEER / "public/data.csv").exists()
     assert set(cache.rolling_state_per_peer) == {OTHER_PEER}
     assert [Path(path).parts[0] for path in cache.file_hashes] == [OTHER_PEER]
@@ -82,12 +82,12 @@ def test_delete_peer_data_keeps_other_peers_data(tmp_path):
 def test_deleted_peer_data_not_restored_after_restart(tmp_path):
     syftbox = tmp_path / "SyftBox_ds"
     cache = _cache(syftbox)
-    _receive(cache, RESET_PEER, OLD_JOB)
-    cache.delete_peer_data(RESET_PEER)
+    _receive(cache, REMOVED_PEER, OLD_JOB)
+    cache.delete_peer_data(REMOVED_PEER)
 
     restarted = _cache(syftbox, cache.connection_router)
-    restarted.init_peer_states([RESET_PEER])
+    restarted.init_peer_states([REMOVED_PEER])
 
     assert restarted.file_hashes == {}
-    assert restarted.rolling_state_per_peer[RESET_PEER].received_msg_ids == []
-    assert not (syftbox / RESET_PEER / OLD_JOB).exists()
+    assert restarted.rolling_state_per_peer[REMOVED_PEER].received_msg_ids == []
+    assert not (syftbox / REMOVED_PEER / OLD_JOB).exists()

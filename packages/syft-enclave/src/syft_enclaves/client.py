@@ -835,8 +835,8 @@ class SyftEnclaveClient:
         rds = SyftRDSClient.from_config(config, connections)
         rds.job_client = EnclaveJobClient(rds.job_client)
         # An enclave starts a new SyftBox at each boot and attestation trusts its
-        # key, so the clients skip the handling of deleted SyftBoxes.
-        rds.sync_engine.peer_manager.handles_syftbox_resets = False
+        # key, so the clients do not remove peers that deleted their SyftBox.
+        rds.sync_engine.peer_manager.auto_remove_peers = False
         return cls(rds, data_owners=data_owners)
 
     @classmethod

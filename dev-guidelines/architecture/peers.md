@@ -20,9 +20,8 @@ SyftBox a new id. An earlier release rewrites the file without the id, so every 
 account must run the same release. Each client records the id of each peer in `SYFT_peers.json` at
 peering, or the first time it sees one.
 
-`load_peers()` treats an accepted peer as reset when its channels to me are gone, or when it
-publishes another SyftBox id than the recorded one. A reset peer is removed, and both sides start
-from scratch:
+`load_peers()` removes an accepted peer when its channels to me are gone, or when it publishes
+another SyftBox id than the recorded one. Both sides then start from scratch:
 
 - The client deletes the inbox and outbox folders it made for the peer, and the peer's entry in
   `SYFT_peers.json`.
@@ -37,7 +36,7 @@ the DO. The DO then sees that the channels of the DS are gone and removes the DS
 again. Drive moves the peer's messages in a deleted outbox to the root of the peer's My Drive, where
 the peer's next `delete_syftbox` deletes them.
 
-Only the process that notices the reset deletes its local data. Another machine of the same DS
+Only the process that removes the peer deletes its local data. Another machine of the same DS
 keeps its copy.
 
 The enclave mode turns all of this off: there an enclave starts a new SyftBox at each boot, and its

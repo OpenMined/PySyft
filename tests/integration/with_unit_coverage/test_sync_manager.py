@@ -13,7 +13,7 @@ Unit test equivalents:
 - test_file_deletion_do_to_ds -> test_file_deletion_do_to_ds
 - test_api_policies -> test_api_policies_allow_block_and_show (syft-rds)
 - test_ds_removes_do_that_deleted_syftbox -> same name in
-  tests/unit/test_peer_reset.py
+  tests/unit/test_peer_removal.py
 """
 
 from syft_datasets import Dataset

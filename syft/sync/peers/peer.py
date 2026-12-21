@@ -30,7 +30,7 @@ class Peer(BaseModel):
     info: Optional[PeerInfo] = None
     public_encryption_bundle: Optional[dict] = None
     # The peer's SyftBox id in my peer list, recorded at peering. Another id
-    # means the peer reset its SyftBox.
+    # means the peer deleted its SyftBox.
     recorded_syftbox_id: Optional[str] = None
     # The state at the first load_peers() of this process, for a peer that was
     # connected or waiting then. Known in this process only, so not saved.

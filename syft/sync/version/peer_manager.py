@@ -158,9 +158,10 @@ class PeerManager(BaseModel):
     has_do_role: bool = False
     has_ds_role: bool = False
     skip_peer_on_patch_version_diff: bool = False
-    # Whether this client notices peers that deleted their SyftBox. The enclave
-    # mode turns it off: an enclave starts a new SyftBox at each boot.
-    handles_syftbox_resets: bool = True
+    # Whether load_peers() finds the peers that deleted their SyftBox, for the
+    # caller to remove. The enclave mode turns it off: an enclave starts a new
+    # SyftBox at each boot.
+    auto_remove_peers: bool = True
 
     _own_version: Optional[VersionInfo] = PrivateAttr(default=None)
     # The id of this SyftBox, from its published version file. None until the
@@ -596,7 +597,7 @@ class PeerManager(BaseModel):
             peer.email, self.connection_router.read_peer_info_file
         )
         peer.public_encryption_bundle = self._read_peer_encryption_bundle(peer.email)
-        if self.handles_syftbox_resets:
+        if self.auto_remove_peers:
             peer.recorded_syftbox_id = peer.syftbox_id
 
     def _return_early(
@@ -655,9 +656,8 @@ class PeerManager(BaseModel):
         """Load peers: from JSON (accepted + requested_by_me) + new requests from folder scan.
 
         It first reads the changes feed, so it sees what peers shared just now.
-        It also finds the peers that reset their SyftBox, see
-        ``_find_reset_peer_emails``, and records the first SyftBox id seen of
-        every other peer.
+        It also finds the peers to remove, see ``_find_peer_emails_to_remove``,
+        and records the first SyftBox id seen of every other peer.
 
         Args:
             force_download: If True, re-fetch SYFT_peers.json from Drive instead
@@ -665,7 +665,7 @@ class PeerManager(BaseModel):
                 process) may have modified the file.
 
         Returns:
-            The emails of the accepted peers that reset their SyftBox. The
+            The emails of the accepted peers that deleted their SyftBox. The
             caller removes them with ``remove_peer``.
         """
         if not self.has_do_role and not self.has_ds_role:
@@ -686,12 +686,12 @@ class PeerManager(BaseModel):
                     p.state_at_start = p.state
         self.peer_store.set_peers(peers)
         self.load_peer_infos_parallel([peer.email for peer in peers])
-        reset_peer_emails = []
-        if self.handles_syftbox_resets:
-            reset_peer_emails = self._find_reset_peer_emails(
+        peer_emails_to_remove = []
+        if self.auto_remove_peers:
+            peer_emails_to_remove = self._find_peer_emails_to_remove(
                 peers, emails_with_channels
             )
-            other_peers = [p for p in peers if p.email not in reset_peer_emails]
+            other_peers = [p for p in peers if p.email not in peer_emails_to_remove]
             self._record_first_syftbox_ids(other_peers)
 
         # Peer policies are known only after the versions load.
@@ -705,7 +705,7 @@ class PeerManager(BaseModel):
             # Only a pair that encrypts uses the bundle we published.
             self._check_published_bundles([p.email for p in encrypted])
         self._read_missing_peer_bundles(encrypted)
-        return reset_peer_emails
+        return peer_emails_to_remove
 
     def _peers_from_registry_and_channels(
         self, json_peers: List[Peer], emails_with_channels: set[str]
@@ -745,17 +745,17 @@ class PeerManager(BaseModel):
             )
         return peers
 
-    def _find_reset_peer_emails(
+    def _find_peer_emails_to_remove(
         self, peers: List[Peer], emails_with_channels: set[str]
     ) -> List[str]:
-        """The emails of the accepted peers that reset their SyftBox: their
+        """The emails of the accepted peers that deleted their SyftBox: their
         channels to me are gone, or they publish another SyftBox id."""
-        reset_peer_emails = []
+        peer_emails_to_remove = []
         for peer in peers:
             channels_gone = peer.email not in emails_with_channels
             if peer.is_approved and (channels_gone or peer.has_new_syftbox):
-                reset_peer_emails.append(peer.email)
-        return reset_peer_emails
+                peer_emails_to_remove.append(peer.email)
+        return peer_emails_to_remove
 
     def remove_peer(self, peer_email: str) -> None:
         """Remove ``peer_email`` from my peers: delete my channels with it, its

@@ -1172,15 +1172,15 @@ class SyftboxManager(BaseModelCallbackMixin):
                 instead of using the cached copy.
         """
         peer_manager = cast(PeerManager, self.peer_manager)
-        reset_peer_emails = peer_manager.load_peers(force_download=force_download)
-        for peer_email in reset_peer_emails:
+        peer_emails_to_remove = peer_manager.load_peers(force_download=force_download)
+        for peer_email in peer_emails_to_remove:
             self._remove_peer(peer_email)
         if self.has_ds_role:
             self._init_new_watcher_peer_states()
         self._emit_peers_loaded()
 
     def _remove_peer(self, peer_email: str) -> None:
-        """Remove a peer that reset its SyftBox: from my peers, and from what
+        """Remove a peer that deleted its SyftBox: from my peers, and from what
         this client keeps locally. A DS deletes what it received from the peer.
         A DO forgets what it sent the peer, so it sends everything again when
         the peer is added again."""
