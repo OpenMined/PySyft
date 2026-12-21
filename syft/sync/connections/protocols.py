@@ -26,6 +26,7 @@ from syft.sync.connections.types import MessageKind, RawMessage, SendStatus
 
 if TYPE_CHECKING:
     from syft.sync.connections.base_connection import FileCollection
+    from syft.sync.peers.peer_registry import PeerRegistry
     from syft.sync.version.peer_info import PeerInfo
 
 # How far before ``after`` a connection that can return processed messages
@@ -339,8 +340,8 @@ class PeeringConnection(RouterConnection, ABC):
 
     # -- peer list (SYFT_peers.json) -------------------------------------------
     @abstractmethod
-    def read_peer_registry(self, force_download: bool = False) -> dict:
-        """My record of every peer: peer email -> fields of its PeerRegistryEntry."""
+    def read_peer_registry(self, force_download: bool = False) -> "PeerRegistry":
+        """My record of every peer, SYFT_peers.json."""
 
     @abstractmethod
     def update_peer_registry(

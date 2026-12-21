@@ -8,9 +8,8 @@ time.
 EVENTS_MESSAGE_PREFIX = "syfteventsmessagev3_"
 PROPOSALS_MESSAGE_PREFIX = "msgv2_"
 
-# syft 0.10.2 writes the version of SYFT_peers.json under this reserved key. Each
-# entry now carries its own version (PeerRegistryEntry), so a reader skips the
-# key, and it never appears as a peer.
+# syft 0.10.2 saved each peer at the top level of SYFT_peers.json, and the version
+# of the file under this reserved key, so the key never appears as a peer.
 PEERS_META_KEY = "_meta"
 
 

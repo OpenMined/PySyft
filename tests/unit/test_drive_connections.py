@@ -57,6 +57,7 @@ from syft.sync.connections.protocols import (
     WatcherStoreConnection,
 )
 from syft.sync.connections.types import MessageKind, RawMessage, SendStatus
+from syft.sync.peers.peer import PeerState
 from syft.sync.version.peer_info import PeerInfo
 from syft.sync.version.version_info import VersionInfo
 from tests.unit.test_sync_manager import _store_knowing
@@ -759,21 +760,23 @@ def test_peering_keeps_the_peer_registry(pair):
     do_cached_client, _ = pair
     peering = DrivePeeringConnection(do_cached_client)
     peering.update_peer_registry(DS, "accepted")
-    assert peering.read_peer_registry(force_download=True)[DS]["state"] == "accepted"
+    peer_registry = peering.read_peer_registry(force_download=True)
+    assert peer_registry.peers[DS].state == PeerState.ACCEPTED
 
 
 def test_peer_registry_update_while_drive_is_down_keeps_other_peers(pair, monkeypatch):
     do_cached_client, _ = pair
     peering = DrivePeeringConnection(do_cached_client)
     peering.update_peer_registry(DS, "accepted")
-    peering._peers_json_cache = None  # a new process has no cache
+    peering._peer_registry_cache = None  # a new process has no cache
 
     monkeypatch.setattr(GDriveClient, "download_file", _drive_down)
     with pytest.raises(ConnectionUnavailableError):
         peering.update_peer_registry("other@example.com", "accepted")
     monkeypatch.undo()
 
-    assert peering.read_peer_registry(force_download=True)[DS]["state"] == "accepted"
+    peer_registry = peering.read_peer_registry(force_download=True)
+    assert peer_registry.peers[DS].state == PeerState.ACCEPTED
 
 
 def test_reading_own_key_bundle_creates_no_folder(pair):

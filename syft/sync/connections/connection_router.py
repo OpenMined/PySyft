@@ -17,7 +17,6 @@ from syft.migrations import (
 from syft.sync.checkpoints.checkpoint import Checkpoint, IncrementalCheckpoint
 from syft.sync.checkpoints.rolling_state import RollingState
 from syft.sync.connections.base_connection import FileCollection
-from syft.sync.connections.naming import PEERS_META_KEY
 from syft.sync.connections.protocols import Connections
 from syft.sync.connections.types import MessageKind, RawMessage, SendStatus
 from syft.sync.events.file_change_event import (
@@ -26,7 +25,6 @@ from syft.sync.events.file_change_event import (
 from syft.sync.messages.proposed_filechange import ProposedFileChangesMessage
 from syft.sync.peers.exceptions import SyftPeerNotReadyError
 from syft.sync.peers.peer import Peer
-from syft.sync.peers.peer_registry_entry import load_peer_registry_entry
 from syft.sync.peers.peer_store import PeerStore
 from syft.sync.utils.print_utils import (
     print_peer_added_to_platform,
@@ -299,33 +297,19 @@ class ConnectionRouter(BaseModel):
 
     def get_all_peers_from_json(self, force_download: bool = False) -> List[Peer]:
         """Get all peers from SYFT_peers.json with their stored state."""
-        peers_data = self.connections.peering_con.read_peer_registry(
+        peer_registry = self.connections.peering_con.read_peer_registry(
             force_download=force_download
         )
-        peers = []
-        for email, entry_fields in peers_data.items():
-            if email == PEERS_META_KEY:
-                continue
-            try:
-                entry = load_peer_registry_entry(entry_fields)
-            except ValueError as e:
-                # A later client saved an entry that this client cannot read.
-                # The writer changes one entry and keeps the rest, so the entry
-                # stays in the file. The peer returns after an upgrade.
-                logger.warning(
-                    f"Skipping peer {email}: its entry cannot be read ({e}). "
-                    "Install a newer syft to see this peer."
-                )
-                continue
-            peer = Peer(
+        return [
+            Peer(
                 email=email,
                 platforms=[self.connections.platform],
                 state=entry.state,
                 public_encryption_bundle=entry.public_encryption_bundle,
                 recorded_syftbox_id=entry.syftbox_id,
             )
-            peers.append(peer)
-        return peers
+            for email, entry in peer_registry.peers.items()
+        ]
 
     def update_cache_from_changes_feed(self) -> None:
         """Cache the folders and files that changed since the last call, so the
