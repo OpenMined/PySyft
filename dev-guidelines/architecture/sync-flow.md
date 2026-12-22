@@ -64,7 +64,9 @@ The DS keeps the content of the files on disk, not in memory. The local copy of 
 one file per content, named by an id. In memory, a `StoredCheckpointFile` or a `StoredFileChangeEvent`
 holds only that id, and reads its file when the content is used. On Drive, the checkpoint and the
 rolling state are each a `.tar.gz` of the JSON and its content files, written to a temporary file
-and uploaded from it in chunks. When a sync pass reads an outbox, the DS downloads each message to
+and uploaded from it in chunks. When the DS requires encryption, it encrypts that file with its own
+key into a second temporary file, one segment at a time, and decrypts a download the same way, so
+no archive is in memory as a whole. When a sync pass reads an outbox, the DS downloads each message to
 a file in `<syftbox>/.cache/watcher_messages/<do_email>/`, reads one message at a time into memory,
 and deletes the folder at the end of the pass.
 
