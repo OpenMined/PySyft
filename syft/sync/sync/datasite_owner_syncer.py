@@ -762,14 +762,24 @@ class DatasiteOwnerSyncer(BaseModelCallbackMixin):
         """Seed the views one time, for an owner that has file hashes but no views.
 
         Each approved peer, and each peer in ``peer_emails``, is taken to hold
-        every file it may read now. The caller reloads the permissions first.
+        every file it may read now. Over a p2p connection that keeps no sent
+        messages, such as WebRTC, the messages that waited for a peer were on
+        the disk that lost the views. So there no peer is taken to hold a file,
+        and each gets every file it may read again. The caller reloads the
+        permissions first.
         """
         delivery_tracker = self.event_cache.delivery_tracker
         if delivery_tracker.is_seeded():
             return
         approved = [p.email for p in self.connection_router.peer_store.approved_peers]
         peers_to_seed = sorted({*approved, *peer_emails})
-        delivery_tracker.seed(self._readable_files_by_peer(peers_to_seed))
+        p2p_con = self.connection_router.connections.p2p_con
+        held_by_peer = (
+            self._readable_files_by_peer(peers_to_seed)
+            if p2p_con.keeps_sent_messages
+            else {}
+        )
+        delivery_tracker.seed(held_by_peer)
 
     def deliver_file_changes(self, peer_emails: list[str]) -> None:
         """Send each peer the files its view lacks, and deletes for the files it

@@ -27,7 +27,10 @@ An owner that lost its views file but kept or restored its file hashes, for
 example one with ``persist_owner_state`` on a new machine, has file hashes but
 no views. ``seed`` then starts the view of each approved peer with every file
 it may read now, so the owner does not send every file again. A view that a
-send already recorded is kept.
+send already recorded is kept. Over a p2p connection that keeps no sent
+messages, such as WebRTC, the messages that waited for a peer were on the same
+disk as the views. There the seed holds no file, and each peer gets every file
+it may read again.
 
 Recording a send
 ----------------

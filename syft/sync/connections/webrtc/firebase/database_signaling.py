@@ -8,21 +8,22 @@ accepted it. Each client reads its own node, signal/{me}, as one stream.
 """
 
 import asyncio
+import logging
 import uuid
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
 from syft.sync.connections.exceptions import ConnectionUnavailableError
+from syft.sync.connections.webrtc.firebase.auth import FirebaseSession
 from syft.sync.connections.webrtc.firebase.database import (
     PATCH_EVENT,
-    FirebaseDatabaseStream,
     FirebaseDatabaseClient,
+    FirebaseDatabaseStream,
     FirebaseStreamEvent,
     email_key,
     email_of_key,
 )
-from syft.sync.connections.webrtc.firebase.auth import FirebaseSession
 from syft.sync.connections.webrtc.firebase.project import FirebaseProject
 from syft.sync.connections.webrtc.firebase.turn import TurnCredentialsClient
 from syft.sync.connections.webrtc.signaling.signaling import (
@@ -31,6 +32,8 @@ from syft.sync.connections.webrtc.signaling.signaling import (
     SignalHandlers,
     Signaling,
 )
+
+logger = logging.getLogger(__name__)
 
 # The fields of a signal, and its types.
 TYPE_FIELD = "type"
@@ -89,7 +92,8 @@ def signals_in_firebase_event(event: FirebaseStreamEvent) -> list[Signal]:
 
 
 def signals_at(path: str, value: Any) -> list[Signal]:
-    """Return the signals in ``value`` at ``path`` of an inbox."""
+    """Return the signals in ``value`` at ``path`` of an inbox. A write below a
+    signal, such as one field of a hello, gives none."""
     parts = [part for part in path.split("/") if part]
     if value is None:
         return []
@@ -107,7 +111,8 @@ def signals_at(path: str, value: Any) -> list[Signal]:
             for sender_key, signals in value.items()
             for signal in signals_at(sender_key, signals)
         ]
-    raise ValueError(f"Expected a path of at most two keys in an inbox, got {path!r}")
+    logger.warning(f"Ignored a write below a signal in an inbox, at {path!r}")
+    return []
 
 
 @dataclass

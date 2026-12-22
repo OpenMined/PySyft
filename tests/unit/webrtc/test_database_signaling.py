@@ -183,3 +183,10 @@ def test_signaling_of_real_project_uses_public_stun(tmp_path):
     )
 
     assert ice_server_set == IceServerSet([{"urls": PUBLIC_STUN_URL}], None)
+
+
+def test_write_below_signal_adds_no_signal():
+    hello_type_path = f"{SENDER_KEY}/hello/{TYPE_FIELD}"
+    event = FirebaseStreamEvent("patch", "/", {hello_type_path: HELLO})
+
+    assert signals_in_firebase_event(event) == []

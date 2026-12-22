@@ -72,6 +72,14 @@ project when no direct path works. The relay is off by default, so that no
 client uses it by accident. Of two peers, the one whose email sorts first
 starts the connection, and only its flag counts. So both peers should pass it.
 
+In the two WebRTC modes, a message to a peer waits in a queue on local disk
+until both peers are online. So these modes need a disk that persists. When the
+disk is lost, as at each Colab runtime reset, the waiting messages are lost too.
+A `webrtc_with_drive` DO then sends each peer every file it may read again.
+
+syft-bg works only with `drive_only`. Its services log in over Google Drive, so
+they see neither the peers nor the messages of a WebRTC mode.
+
 ---
 
 ## Properties
@@ -184,10 +192,16 @@ do_client.reject_peer_request("scientist@example.com")
 
 ### `client.sync(auto_checkpoint=True, checkpoint_threshold=50)`
 
-Sync local state with Google Drive.
+Sync local state with the peers: over Google Drive, or over WebRTC in the
+WebRTC modes.
 
 - **DO**: Pulls incoming messages from approved peers and optionally creates a checkpoint.
 - **DS**: Pushes pending changes and pulls results from peers.
+
+In the WebRTC modes, a sync also opens a channel to each approved peer that has
+none. A channel opens in the background, so a message that waits for this
+client can arrive at a later sync. A failure in the background, such as a
+failed connect to one peer, is logged as an error and does not stop the sync.
 
 ```python
 client.sync()
@@ -337,7 +351,8 @@ do_client.share_job_results(job, share_outputs_with_submitter=True, sync=True)
 ### `client.delete_syftbox(verbose=True, broadcast_delete_events=True)`
 
 Delete all SyftBox state: Google Drive files, the peer list in Firebase in the
-WebRTC modes, local caches, and local folder.
+WebRTC modes, local caches, and local folder. In the WebRTC modes, the client
+then closes its channels to peers. Log in again to use the email.
 
 - `broadcast_delete_events`: Notify approved peers about deleted files before cleanup.
   In the WebRTC modes, the reset waits up to 30 s for the peers to confirm the

@@ -27,8 +27,9 @@ def test_login_with_two_modes_raises():
 
 def test_webrtc_with_drive_login_target_uses_both(tmp_path, monkeypatch):
     monkeypatch.setattr(login, "check_env", lambda: Environment.JUPYTER)
-    monkeypatch.setattr(login.settings, "firebase_project_id", PROJECT_ID)
-    monkeypatch.setattr(login.settings, "firebase_api_key", API_KEY)
+    monkeypatch.setenv("SYFT_FIREBASE_PROJECT_ID", PROJECT_ID)
+    monkeypatch.setenv("SYFT_FIREBASE_API_KEY", API_KEY)
+    monkeypatch.delenv("SYFT_FIREBASE_EMULATOR_HOST", raising=False)
     token_path = tmp_path / "token.json"
 
     target = login._resolve_login_target(

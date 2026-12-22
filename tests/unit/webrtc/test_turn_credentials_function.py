@@ -142,3 +142,27 @@ def test_user_with_peer_gets_credentials(monkeypatch):
 
     assert response.status == 200
     assert json.loads(response.body)["ice_servers"] == ICE_SERVERS
+
+
+def test_user_with_unverified_email_gets_no_credentials(monkeypatch):
+    acl_by_owner_key = {DS_KEY: {DO_KEY: True}}
+    turn_credentials = load_turn_function(
+        monkeypatch,
+        lambda token: {**DS_DECODED_TOKEN, "email_verified": False},
+        acl_by_owner_key,
+    )
+
+    response = turn_credentials(Request({"Authorization": "Bearer ds-token"}))
+
+    assert response.status == 403
+
+
+def test_user_who_refuses_every_peer_gets_no_credentials(monkeypatch):
+    acl_by_owner_key = {DS_KEY: {DO_KEY: False}}
+    turn_credentials = load_turn_function(
+        monkeypatch, accept_ds_token, acl_by_owner_key
+    )
+
+    response = turn_credentials(Request({"Authorization": "Bearer ds-token"}))
+
+    assert response.status == 403

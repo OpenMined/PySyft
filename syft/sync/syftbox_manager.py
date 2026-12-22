@@ -1285,6 +1285,10 @@ class SyftboxManager(BaseModelCallbackMixin):
         """
         Sync local state with the peers.
 
+        A WebRTC failure in the background since the last sync, such as a
+        failed connect to one peer, is logged as an error. It does not fail
+        the sync, nor a call that syncs inside, such as ``create_dataset()``.
+
         Args:
             auto_checkpoint: If True, automatically create checkpoint when
                             event count exceeds threshold (DO only). Has no
@@ -1301,10 +1305,6 @@ class SyftboxManager(BaseModelCallbackMixin):
                           from Drive instead of using the cached copy. Use
                           from background daemons (e.g. syft-bg) where a
                           separate process may have updated the file.
-
-        Raises:
-            ConnectionError: A WebRTC connection failed in the background since
-                the last sync. The sync pass is complete when it raises.
         """
         with self.sync_file_lock():
             self.peer_manager.check_encryption_policy()
@@ -1337,7 +1337,12 @@ class SyftboxManager(BaseModelCallbackMixin):
                 finally:
                     self.datasite_watcher_syncer.sync_down(peer_emails)
 
-            self._connection_router.maybe_raise_background_errors()
+            # A failed connect to one peer must not fail a caller that syncs
+            # inside, such as create_dataset().
+            try:
+                self._connection_router.maybe_raise_background_errors()
+            except ConnectionError as error:
+                logger.error(str(error))
 
     def load_peers(self, force_download: bool = False):
         """Load peers from connection router. Delegates to PeerManager, then
@@ -1575,6 +1580,8 @@ class SyftboxManager(BaseModelCallbackMixin):
         Over WebRTC, the delete events wait in the outgoing queue for each peer.
         The reset waits up to ``DELIVERY_TIMEOUT_SECONDS`` for their receipts,
         then names the peers that did not confirm them: those keep the files.
+        It then closes the channels and the listen on the signaling, so no peer
+        message comes in after the reset. Log in again to use the email.
 
         Args:
             verbose: Print deletion progress.
@@ -1598,6 +1605,8 @@ class SyftboxManager(BaseModelCallbackMixin):
         if broadcast_delete_events and self.has_do_role and peer_emails and file_hashes:
             self._broadcast_delete_events(peer_emails, file_hashes)
             self._wait_and_report_peers_without_receipts()
+        # Else a peer message writes into the folders deleted below.
+        self.close()
 
         # Clear in-memory caches and filesystem cache contents
         self._clear_caches()

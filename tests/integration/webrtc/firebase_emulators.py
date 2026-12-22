@@ -17,6 +17,7 @@ from syft.sync.connections.webrtc.firebase.auth import (
     FirebaseSession,
     firebase_session_path,
     load_refresh_token,
+    save_refresh_token,
     sign_in_with_emailed_link,
 )
 from syft.sync.connections.webrtc.firebase.database import (
@@ -31,6 +32,7 @@ from syft.sync.connections.webrtc.firebase.project import (
     DATABASE_EMULATOR_PORT,
     FirebaseProject,
 )
+from syft.sync.connections.webrtc.firebase.rest import post_json
 from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
 
 # A project id that starts with "demo-" needs no real project and no login.
@@ -159,6 +161,21 @@ def sign_in(email: str, syftbox_folder: Path) -> FirebaseSession:
 def sign_in_database(email: str, syftbox_folder: Path) -> FirebaseDatabaseClient:
     """The Realtime Database of ``email``, signed in to the emulators."""
     return FirebaseDatabaseClient(EMULATOR_PROJECT, sign_in(email, syftbox_folder))
+
+
+def sign_up_database_with_password(
+    email: str, syftbox_folder: Path
+) -> FirebaseDatabaseClient:
+    """The Realtime Database of a user who signed up for ``email`` with a
+    password on the emulators. Nobody verified that email."""
+    reply = post_json(
+        f"{EMULATOR_PROJECT.auth_url}/accounts:signUp?key={EMULATOR_PROJECT.api_key}",
+        {"email": email, "password": "not-the-owner", "returnSecureToken": True},
+    )
+    session_path = firebase_session_path(syftbox_folder, PROJECT_ID)
+    save_refresh_token(session_path, reply["refreshToken"])
+    session = FirebaseSession(EMULATOR_PROJECT, session_path, reply["refreshToken"])
+    return FirebaseDatabaseClient(EMULATOR_PROJECT, session)
 
 
 def sign_in_signaling_with_peers(

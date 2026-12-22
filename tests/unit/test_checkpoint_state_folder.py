@@ -111,6 +111,19 @@ def test_save_deletes_content_of_replaced_event_after_json(tmp_path):
     assert folder.missing_content([first.id, second.id]) == [first.id]
 
 
+def test_save_keeps_content_of_event_added_again(tmp_path):
+    folder = _folder(tmp_path)
+    event = get_mock_event(f"{DO}/a.txt")
+    rolling_state = _rolling_state_with([event], folder)
+    rolling_state.save(folder)
+
+    # A message that arrives again, as after a lost receipt, adds the same event.
+    rolling_state.add_event(StoredFileChangeEvent.from_event(event, folder))
+    rolling_state.save(folder)
+
+    assert folder.missing_content([event.id]) == []
+
+
 def test_fold_copies_content_so_rolling_state_deletes_its_own(tmp_path):
     folder = _folder(tmp_path)
     event = get_mock_event(f"{DO}/a.txt")

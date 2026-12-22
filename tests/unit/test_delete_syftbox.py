@@ -252,3 +252,18 @@ def test_delete_syftbox_names_offline_peer_without_receipts(capsys, monkeypatch)
 
     output = capsys.readouterr().out
     assert f"keep the files of {do_manager.email}: {ds_manager.email}" in output
+
+
+def test_message_after_delete_syftbox_makes_no_folder():
+    ds_manager, do_manager = (
+        SyftboxManager.pair_with_mock_drive_and_mock_webrtc_connection(
+            use_in_memory_cache=False
+        )
+    )
+    grant_job_inbox_access(do_manager, ds_manager.email)
+    job_path = path_for_job(do_manager.email, ds_manager.email)
+
+    do_manager.delete_syftbox()
+    ds_manager._send_file_change(job_path, "Hello, world!")
+
+    assert not do_manager.syftbox_folder.exists()

@@ -55,9 +55,9 @@ def test_login_passes_webrtc_mode_and_relay_to_config(tmp_path, monkeypatch, log
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
     for module in (rds_login, syft.sync.login):
         monkeypatch.setattr(module, "check_env", lambda: Environment.JUPYTER)
-    monkeypatch.setattr(syft.sync.login.settings, "firebase_project_id", PROJECT_ID)
-    monkeypatch.setattr(syft.sync.login.settings, "firebase_api_key", API_KEY)
-    monkeypatch.setattr(syft.sync.login.settings, "firebase_emulator_host", None)
+    monkeypatch.setenv("SYFT_FIREBASE_PROJECT_ID", PROJECT_ID)
+    monkeypatch.setenv("SYFT_FIREBASE_API_KEY", API_KEY)
+    monkeypatch.delenv("SYFT_FIREBASE_EMULATOR_HOST", raising=False)
     signed_in_emails = []
     monkeypatch.setattr(
         rds_login,

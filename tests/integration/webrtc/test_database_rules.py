@@ -27,7 +27,10 @@ from syft.sync.connections.webrtc.firebase.database_signaling import (
     sender_signals_path,
 )
 from syft.sync.connections.webrtc.firebase.rest import FirebaseRequestError
-from tests.integration.webrtc.firebase_emulators import sign_in_database
+from tests.integration.webrtc.firebase_emulators import (
+    sign_in_database,
+    sign_up_database_with_password,
+)
 
 ALICE = "alice@example.com"
 BOB = "bob@example.com"
@@ -169,3 +172,12 @@ def test_signal_of_unknown_type_is_refused(tmp_path):
     goodbye = {TYPE_FIELD: "goodbye", OFFER_ID_FIELD: "r1", SDP_FIELD: "v=0"}
 
     assert_refused(lambda: alice.post(sender_signals_path(BOB, ALICE), goodbye))
+
+
+def test_user_with_unverified_email_is_refused(tmp_path):
+    alice = sign_in_database(ALICE, tmp_path / "alice")
+    alice.put(key_bundle_path(ALICE), "{}")
+    carol = sign_up_database_with_password(CAROL, tmp_path / "carol")
+
+    assert_refused(lambda: carol.get(key_bundle_path(ALICE)))
+    assert_refused(lambda: carol.put(key_bundle_path(CAROL), "{}"))

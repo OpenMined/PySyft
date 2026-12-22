@@ -2,6 +2,7 @@
 Firebase emulators, and messages over real WebRTC on this machine. No Google Drive,
 mock or real, takes part."""
 
+import logging
 import time
 
 import pytest
@@ -95,7 +96,7 @@ def test_do_accepting_with_add_peer_gets_ds_job():
         close(ds_manager, do_manager)
 
 
-def test_sync_finishes_pass_before_reporting_ended_session(webrtc_only_pair):
+def test_sync_finishes_pass_and_logs_ended_session(webrtc_only_pair, caplog):
     ds_manager, do_manager = webrtc_only_pair
     grant_job_inbox_access(do_manager, ds_manager.email)
     job_path = path_for_job(do_manager.email, ds_manager.email)
@@ -104,8 +105,10 @@ def test_sync_finishes_pass_before_reporting_ended_session(webrtc_only_pair):
     end_stream(p2p_of(do_manager)._peer_connections.signaling)
     time.sleep(STREAM_END_SECONDS)
 
-    with pytest.raises(ConnectionError, match="signaling session ended"):
+    with caplog.at_level(logging.ERROR):
         do_manager.sync()
+
+    assert "signaling session ended" in caplog.text
 
     assert (do_manager.syftbox_folder / job_path).read_text() == "Hello, world!"
 

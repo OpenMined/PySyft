@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-from syft.sync.config.config import settings
+from syft.sync.config.config import SyftboxSettings, settings
 from syft.sync.connections.config import ConnectionRouterConfig
 from syft.sync.connections.drive.drive_connections import drive_cached_client_of
 from syft.sync.connections.drive.drive_owner_store import DriveOwnerStoreConnection
@@ -219,25 +219,27 @@ def _maybe_check_drive_versions(target: LoginTarget) -> bool:
 
 def _webrtc_config_from_settings(use_turn_relay: bool) -> WebRTCConfig:
     """Return the Firebase project in the settings, with the TURN relay on if
-    ``use_turn_relay``.
+    ``use_turn_relay``. Each login reads the settings again, so a setting made
+    after syft was imported counts.
 
     Raises:
         ValueError: A Firebase setting is missing.
     """
-    if settings.firebase_project_id is None:
+    firebase_settings = SyftboxSettings()
+    if firebase_settings.firebase_project_id is None:
         raise ValueError(
             "Set SYFT_FIREBASE_PROJECT_ID to the Firebase project for WebRTC, then "
             "log in again."
         )
-    if settings.firebase_api_key is None:
+    if firebase_settings.firebase_api_key is None:
         raise ValueError(
             "Set SYFT_FIREBASE_API_KEY to the web API key of the Firebase project, "
             "then log in again."
         )
     return WebRTCConfig(
-        firebase_project_id=settings.firebase_project_id,
-        firebase_api_key=settings.firebase_api_key,
-        firebase_emulator_host=settings.firebase_emulator_host,
+        firebase_project_id=firebase_settings.firebase_project_id,
+        firebase_api_key=firebase_settings.firebase_api_key,
+        firebase_emulator_host=firebase_settings.firebase_emulator_host,
         use_turn_relay=use_turn_relay,
     )
 
