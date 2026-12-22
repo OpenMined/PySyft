@@ -62,6 +62,9 @@ class DrivePeeringConnection(PeeringConnection):
         # plus "_meta" -> {"version"}. None until the first read.
         self._peers_json_cache: dict[str, dict[str, Any]] | None = None
 
+    def start(self) -> None:
+        self._cached_client.start()
+
     def clone_for_thread(self) -> "DrivePeeringConnection":
         """Peering over a new Drive client, for use from another thread, with
         these caches."""

@@ -137,8 +137,9 @@ def start_client(
 
     Each transport signs in first. The version check can then delete the local
     state, and the key import replaces the keys. Both run before the build,
-    because the build loads that state. The client is complete before the first
-    sync, so that its handlers see the synced files.
+    because the build loads that state. The build makes no network call: the
+    connections start after it. The client is complete before the first sync,
+    so that its handlers see the synced files.
 
     Args:
         wrap_engine: Builds the client that the login returns around its sync
@@ -153,6 +154,7 @@ def start_client(
     )
     sync_engine = SyftboxManager.from_config(manager_config)
     client = wrap_engine(sync_engine)
+    sync_engine.start_connections()
     _init_client_login(
         sync_engine, login_config.sync, login_config.load_peers, repair_pending
     )

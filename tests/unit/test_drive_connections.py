@@ -148,6 +148,32 @@ def test_inbox_messages_are_received_oldest_first_up_to_max(pair):
     ]
 
 
+def test_drive_client_calls_drive_at_first_start_only(monkeypatch):
+    calls = _count_drive_calls(monkeypatch)
+    take_bookmark = mock_drive_service.MockStartPageTokenRequest.execute
+
+    def counted_take_bookmark(self):
+        calls["bookmark"] += 1
+        return take_bookmark(self)
+
+    monkeypatch.setattr(
+        mock_drive_service.MockStartPageTokenRequest, "execute", counted_take_bookmark
+    )
+    backing_store = mock_drive_service.MockDriveBackingStore()
+    service = mock_drive_service.MockDriveService(backing_store, DO)
+
+    cached_client = DriveCachedClient.from_service(DO, service)
+    calls_at_build = sum(calls.values())
+    cached_client.start()
+    calls_at_first_start = dict(calls)
+    cached_client.start()
+
+    assert calls_at_build == 0
+    assert calls_at_first_start["bookmark"] == 1
+    assert calls_at_first_start["list"] > 0
+    assert dict(calls) == calls_at_first_start
+
+
 def _count_drive_calls(monkeypatch) -> Counter:
     """Count mock Drive calls by kind: list, get, update, batch and get_media.
     A batch request also counts each update inside it."""

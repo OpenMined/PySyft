@@ -23,8 +23,10 @@ def test_start_client_signs_in_then_changes_state_then_builds(tmp_path, monkeypa
     monkeypatch.setattr(DriveLogin, "sign_in", record("sign in"))
     monkeypatch.setattr(DriveLogin, "check_versions", record("check versions", False))
     monkeypatch.setattr(client_setup, "_import_key_file", record("import keys"))
+    sync_engine = MagicMock()
+    sync_engine.start_connections = record("start connections")
     monkeypatch.setattr(
-        client_setup.SyftboxManager, "from_config", record("build", MagicMock())
+        client_setup.SyftboxManager, "from_config", record("build", sync_engine)
     )
     monkeypatch.setattr(client_setup, "_init_client_login", record("publish, sync"))
     login_config = prepare_client(
@@ -39,6 +41,7 @@ def test_start_client_signs_in_then_changes_state_then_builds(tmp_path, monkeypa
         "import keys",
         "build",
         "wrap client",
+        "start connections",
         "publish, sync",
     ]
     assert steps == expected_steps

@@ -89,6 +89,9 @@ class DriveOwnerStoreConnection(OwnerStoreConnection):
     def __init__(self, cached_client: DriveCachedClient):
         self._cached_client = cached_client
 
+    def start(self) -> None:
+        self._cached_client.start()
+
     def clone_for_thread(self) -> "DriveOwnerStoreConnection":
         """A store over a new Drive client, for use from another thread."""
         return DriveOwnerStoreConnection(self._cached_client.clone_for_thread())

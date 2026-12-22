@@ -250,25 +250,20 @@ class DriveCachedClient:
     cache: DriveCache = field(default_factory=DriveCache)
     # Shows what changed after its bookmark. None in a copy for another thread.
     changes_feed: DriveChangesFeedAPI | None = field(default=None, init=False)
+    # The connections that share this client each start it; only the first
+    # start calls Drive.
+    _started: bool = field(default=False, init=False)
 
     def __post_init__(self) -> None:
         self.email = lowercase_email(self.email)
 
     @classmethod
     def from_config(cls, config: "GdriveConnectionConfig") -> "DriveCachedClient":
-        return cls.from_token_path(
-            config.email,
-            config.token_path,
-            bookmark_at_build=config.bookmark_at_build,
-        )
+        return cls.from_token_path(config.email, config.token_path)
 
     @classmethod
     def from_token_path(
-        cls,
-        email: str,
-        token_path: Path | None,
-        warm_syftbox_folder_id_cache: bool = True,
-        bookmark_at_build: bool = True,
+        cls, email: str, token_path: Path | None
     ) -> "DriveCachedClient":
         """Log in with the OAuth token at ``token_path``, or with Colab's own
         login when ``token_path`` is None."""
@@ -278,17 +273,11 @@ class DriveCachedClient:
             else None
         )
         new_service = partial(build_drive_service, credentials, environment=check_env())
-        return cls._build(
-            email, new_service, warm_syftbox_folder_id_cache, bookmark_at_build
-        )
+        return cls._build(email, new_service)
 
     @classmethod
     def from_service(
-        cls,
-        email: str,
-        mock_service: "MockDriveService",
-        warm_syftbox_folder_id_cache: bool = True,
-        bookmark_at_build: bool = True,
+        cls, email: str, mock_service: "MockDriveService"
     ) -> "DriveCachedClient":
         """A client for ``email`` over the backing store of ``mock_service``,
         for tests."""
@@ -297,36 +286,26 @@ class DriveCachedClient:
         )
 
         new_service = partial(MockDriveService, mock_service._backing_store, email)
-        return cls._build(
-            email, new_service, warm_syftbox_folder_id_cache, bookmark_at_build
-        )
+        return cls._build(email, new_service)
 
     @classmethod
-    def _build(
-        cls,
-        email: str,
-        new_service: Callable[[], Any],
-        warm_syftbox_folder_id_cache: bool,
-        bookmark_at_build: bool,
-    ) -> "DriveCachedClient":
+    def _build(cls, email: str, new_service: Callable[[], Any]) -> "DriveCachedClient":
         """A client over a Drive service from ``new_service``, which also builds
-        the service of each copy for another thread.
-
-        Args:
-            warm_syftbox_folder_id_cache: If True, eagerly resolve the personal
-                SyftBox folder id (2-3 API calls). Pass False when the caller
-                seeds the caches.
-            bookmark_at_build: If True, take the changes feed's bookmark now (1
-                API call). Pass False for a client that never loads peers; the
-                feed then takes it at its first read.
-        """
+        the service of each copy for another thread. It makes no Drive call:
+        ``start()`` makes the first ones."""
         cached_client = cls(GDriveClient(new_service(), new_service), email)
         cached_client.changes_feed = DriveChangesFeedAPI(cached_client.client)
-        if bookmark_at_build:
-            cached_client.changes_feed.take_bookmark()
-        if warm_syftbox_folder_id_cache:
-            cached_client.get_personal_syftbox_folder_id()
         return cached_client
+
+    def start(self) -> None:
+        """Take the changes feed's bookmark, so the first load of peers sees
+        what peers share from now on, and find or create the personal SyftBox
+        folder. Only the first start calls Drive: three to five calls."""
+        if self._started:
+            return
+        self.changes_feed.take_bookmark()
+        self.get_personal_syftbox_folder_id()
+        self._started = True
 
     def clone_for_thread(self) -> "DriveCachedClient":
         """A copy over a new Drive client, for use from another thread, that

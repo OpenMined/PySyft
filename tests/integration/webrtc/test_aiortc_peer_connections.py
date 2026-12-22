@@ -20,7 +20,10 @@ from syft.sync.connections.webrtc.real.aiortc_peer_connections import (
 )
 from syft.sync.connections.webrtc.signaling.local_signaling import LocalSignaling
 from syft.sync.connections.webrtc.signaling.signaling import IceServerSet
-from syft.sync.connections.webrtc.webrtc_p2p import WebRTCP2PConnection
+from syft.sync.connections.webrtc.webrtc_p2p import (
+    AiortcP2PConnection,
+    WebRTCP2PConnection,
+)
 from tests.integration.webrtc.utils import accept_and_connect_to_peers
 
 DO = "do@example.com"
@@ -586,8 +589,10 @@ def test_direct_connect_cancels_reconnect_of_relayed_connection(monkeypatch, cap
 
 def test_second_connection_of_email_closes_first(tmp_path, capsys):
     signaling = LocalSignaling()
-    first = WebRTCP2PConnection.open_over_aiortc(DO, tmp_path / "first", signaling)
-    second = WebRTCP2PConnection.open_over_aiortc(DO, tmp_path / "second", signaling)
+    first = AiortcP2PConnection(DO, tmp_path / "first", signaling)
+    first.start()
+    second = AiortcP2PConnection(DO, tmp_path / "second", signaling)
+    second.start()
     try:
         with pytest.raises(ConnectionError, match="not open"):
             first.accept_peers([DS])

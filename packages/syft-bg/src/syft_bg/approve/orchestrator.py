@@ -108,6 +108,7 @@ class ApprovalOrchestrator(BaseOrchestrator):
                 force_ignore_peer_version=config.force_ignore_peer_version,
             )
         client = SyftRDSClient.from_config(rds_config)
+        client.sync_engine.start_connections()
 
         return cls(client=client, config=config)
 

@@ -739,6 +739,7 @@ class SyftboxManager(BaseModelCallbackMixin):
                 force_ignore_peer_version=force_ignore_peer_version,
             )
         )
+        manager.start_connections()
         return manager
 
     @classmethod
@@ -772,6 +773,7 @@ class SyftboxManager(BaseModelCallbackMixin):
                 force_ignore_peer_version=force_ignore_peer_version,
             )
         )
+        manager.start_connections()
         return manager
 
     @classmethod
@@ -804,6 +806,7 @@ class SyftboxManager(BaseModelCallbackMixin):
         )
 
         receiver_manager = cls.from_config(receiver_config)
+        receiver_manager.start_connections()
 
         sender_config = SyftboxManagerConfig.for_google_drive_testing_connection(
             email=ds_email,
@@ -817,6 +820,7 @@ class SyftboxManager(BaseModelCallbackMixin):
             collection_specs=collection_specs,
         )
         sender_manager = cls.from_config(sender_config)
+        sender_manager.start_connections()
 
         # Write version files if version checking is enabled
         if check_versions:
@@ -1054,6 +1058,8 @@ class SyftboxManager(BaseModelCallbackMixin):
         callbacks a test pair needs and both version files published."""
         do_manager = cls.from_config(do_config, do_connections)
         ds_manager = cls.from_config(ds_config, ds_connections)
+        do_manager.start_connections()
+        ds_manager.start_connections()
         # DS -> DO: a written file is proposed to the DO
         ds_manager.file_writer.add_callback(
             "write_file", ds_manager.datasite_watcher_syncer.on_file_change
@@ -1452,6 +1458,18 @@ class SyftboxManager(BaseModelCallbackMixin):
             except Exception:
                 pass
 
+    def start_connections(self) -> None:
+        """Make the first calls of each connection to its service: on Drive,
+        the changes feed's bookmark and the SyftBox folders; over WebRTC, the
+        channels to peers. Building the manager makes no such call, so the
+        login calls this once the client is built.
+
+        Raises:
+            ConnectionError: An earlier WebRTC client of the same email in this
+                process fails to close its signaling.
+        """
+        self._connection_router.start()
+
     def close(self) -> None:
         """Close the channels to peers of this client, and its listen on the
         signaling, in the WebRTC modes. A Drive client keeps nothing open.
@@ -1634,7 +1652,10 @@ class SyftboxManager(BaseModelCallbackMixin):
         if isinstance(drive_service, mock_drive_service.MockDriveService):
             # A new connection to the same backing store
             cached_client = DriveCachedClient.from_service(self.email, drive_service)
-            return SyftboxManager.from_config(
+            copy = SyftboxManager.from_config(
                 new_config, DriveTransport(cached_client).connections()
             )
-        return SyftboxManager.from_config(new_config)
+        else:
+            copy = SyftboxManager.from_config(new_config)
+        copy.start_connections()
+        return copy

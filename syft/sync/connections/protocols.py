@@ -49,6 +49,10 @@ class RouterConnection:
     def reset_caches(self) -> None:
         """Forget what was cached from the connection."""
 
+    def start(self) -> None:
+        """Make the first calls to the service of the connection. The build of
+        a connection makes none, so the client calls this once it is built."""
+
 
 class P2PConnection(RouterConnection, ABC):
     """Messages between peers, kept until the recipient has processed them.

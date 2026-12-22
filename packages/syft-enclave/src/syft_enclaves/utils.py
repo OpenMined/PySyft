@@ -61,12 +61,13 @@ def create_clients(configs) -> tuple:
     from syft_enclaves.client import SyftEnclaveClient
 
     backing_store = MockDriveBackingStore()
-    return tuple(
-        SyftEnclaveClient.from_config(
-            c, connections=_mock_connections(backing_store, c.sync.email)
-        )
-        for c in configs
-    )
+    clients = []
+    for config in configs:
+        connections = _mock_connections(backing_store, config.sync.email)
+        client = SyftEnclaveClient.from_config(config, connections=connections)
+        client.start_connections()
+        clients.append(client)
+    return tuple(clients)
 
 
 def _mock_connections(backing_store: MockDriveBackingStore, email: str) -> Connections:

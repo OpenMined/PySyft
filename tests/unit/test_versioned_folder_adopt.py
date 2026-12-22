@@ -98,9 +98,7 @@ def test_any_version_of_needs_same_name_around_version():
 def test_personal_folder_lookup_skips_old_p2p_folder():
     # '#{email}' also matches a P2P folder name. Adopting one would rename it.
     service = MockDriveService(MockDriveBackingStore(), EMAIL)
-    cached_client = DriveCachedClient.from_service(
-        EMAIL, service, warm_syftbox_folder_id_cache=False
-    )
+    cached_client = DriveCachedClient.from_service(EMAIL, service)
     p2p_name = f"syft_datasite#0.0.1#bob@example.com#inbox#{EMAIL}"
     cached_client.create_folder(p2p_name, cached_client.get_syftbox_folder_id())
     cached_client.reset_caches()

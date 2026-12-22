@@ -23,9 +23,7 @@ def _read_remote_version(
     from syft.sync.connections.drive.drive_cached_client import DriveCachedClient
     from syft.sync.connections.drive.drive_peering import DrivePeeringConnection
 
-    cached_client = DriveCachedClient.from_token_path(
-        email=email, token_path=token_path, bookmark_at_build=False
-    )
+    cached_client = DriveCachedClient.from_token_path(email, token_path)
     peer_info = DrivePeeringConnection(cached_client).read_own_peer_info()
     return peer_info.version_info if peer_info else None
 

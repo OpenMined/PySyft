@@ -35,12 +35,7 @@ class DriveLogin(TransportLogin):
         Raises:
             ValueError: The login is another Google account.
         """
-        drive_client = DriveCachedClient.from_token_path(
-            self.email,
-            self.token_path,
-            warm_syftbox_folder_id_cache=False,
-            bookmark_at_build=False,
-        )
+        drive_client = DriveCachedClient.from_token_path(self.email, self.token_path)
         account = drive_client.authenticated_email()
         if lowercase_email(account) != self.email:
             raise ValueError(

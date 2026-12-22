@@ -19,7 +19,7 @@ from syft.sync.connections.webrtc.firebase.database_signaling import (
 )
 from syft.sync.connections.webrtc.firebase.project import FirebaseProject
 from syft.sync.connections.webrtc.webrtc_collections import WebRTCCollectionsConnection
-from syft.sync.connections.webrtc.webrtc_p2p import WebRTCP2PConnection
+from syft.sync.connections.webrtc.webrtc_p2p import AiortcP2PConnection
 from syft.sync.platforms.webrtc_platform import WebRTCPlatform
 
 if TYPE_CHECKING:
@@ -50,9 +50,7 @@ class WebRTCTransport(Transport):
         return cls(email, syftbox_folder, database, signaling)
 
     def connections(self) -> Connections:
-        p2p_con = WebRTCP2PConnection.open_over_aiortc(
-            self.email, self.syftbox_folder, self.signaling
-        )
+        p2p_con = AiortcP2PConnection(self.email, self.syftbox_folder, self.signaling)
         peering_config = FirebaseDatabasePeeringConfig(self.email)
         return Connections(
             p2p_con=p2p_con,

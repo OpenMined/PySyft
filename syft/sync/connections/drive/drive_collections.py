@@ -92,6 +92,9 @@ class DriveCollectionsConnection(CollectionsConnection):
     def __init__(self, cached_client: DriveCachedClient):
         self._cached_client = cached_client
 
+    def start(self) -> None:
+        self._cached_client.start()
+
     def clone_for_thread(self) -> "DriveCollectionsConnection":
         """Collections over a new Drive client, for use from another thread."""
         return DriveCollectionsConnection(self._cached_client.clone_for_thread())

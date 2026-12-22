@@ -294,6 +294,11 @@ class ConnectionRouter(BaseModel):
         last call, if there are any."""
         self.connections.p2p_con.maybe_raise_background_errors()
 
+    def start(self) -> None:
+        """Make the first calls of each connection to its service."""
+        for connection in self.connections.all():
+            connection.start()
+
     def close(self) -> None:
         """Close the channels to peers of the p2p connection."""
         self.connections.p2p_con.close()

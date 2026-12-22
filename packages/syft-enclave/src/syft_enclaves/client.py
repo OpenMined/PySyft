@@ -839,6 +839,11 @@ class SyftEnclaveClient:
         rds.job_client = EnclaveJobClient(rds.job_client)
         return cls(rds, data_owners=data_owners)
 
+    def start_connections(self) -> None:
+        """Make the first calls of each connection to its service. Building the
+        client makes none; see ``SyftboxManager.start_connections()``."""
+        self._rds.sync_engine.start_connections()
+
     @classmethod
     def from_sync_engine(cls, sync_engine: SyftboxManager) -> "SyftEnclaveClient":
         """Return an enclave client around ``sync_engine``, with no data
@@ -890,7 +895,9 @@ class SyftEnclaveClient:
         # Note: We do not currently provide the ability to load encryption keys passed during creation of enclave.
         # To be able to support loading existing enclave private keys, we need to have Key release flow , like we have for releasing
         # token.json for enclaves, currently each time an enclave boots up, we get a fresh key pair.
-        return cls.from_config(config, data_owners=data_owners)
+        client = cls.from_config(config, data_owners=data_owners)
+        client.start_connections()
+        return client
 
     @classmethod
     def quad_with_mock_drive_service_connection(

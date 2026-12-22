@@ -93,6 +93,7 @@ def test_removed_peer_info_file_is_not_read_again():
 
 def test_feed_drops_own_file_another_process_deleted():
     do_cached_client, _ = pair_with_mock_service(DO, DS)
+    do_cached_client.start()
     other_process = DriveCachedClient.from_service(
         DO, do_cached_client.client.drive_service
     )
@@ -108,6 +109,7 @@ def test_feed_drops_own_file_another_process_deleted():
 
 def test_feed_leaves_out_message_files():
     do_cached_client, ds_cached_client = pair_with_mock_service(DO, DS)
+    do_cached_client.start()
     DrivePeeringConnection(ds_cached_client).open_channels(DO)
     DriveP2PConnection(ds_cached_client).send(
         DO, "msgv2_1.0_abc.tar.gz", b"job", MessageKind.PROPOSED_CHANGES

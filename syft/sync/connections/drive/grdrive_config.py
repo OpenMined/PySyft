@@ -19,9 +19,6 @@ class GdriveConnectionConfig(ConnectionConfig):
 
     email: str
     token_path: Path | None = None
-    # Take the changes feed's bookmark when the client is built. Else the first
-    # load_peers takes it, and misses what peers shared before then.
-    bookmark_at_build: bool = True
 
     @field_validator("email")
     @classmethod
