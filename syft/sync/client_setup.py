@@ -27,7 +27,7 @@ from syft.sync.utils.print_utils import (
     print_client_connected,
     print_client_connecting,
 )
-from syft.sync.utils.syftbox_utils import check_env, lowercase_email
+from syft.sync.utils.syftbox_utils import check_env
 
 # The client that a login returns, such as a SyftRDSClient.
 ClientT = TypeVar("ClientT")
@@ -39,13 +39,6 @@ class TransportMode(Enum):
     DRIVE_ONLY = "drive_only"
     WEBRTC_ONLY = "webrtc_only"
     WEBRTC_WITH_DRIVE = "webrtc_with_drive"
-
-
-@dataclass(frozen=True)
-class LoginTarget:
-    email: str
-    # The login of each connection of the client.
-    connection_router_config: ConnectionRouterConfig
 
 
 @dataclass(frozen=True)
@@ -114,10 +107,13 @@ def prepare_client(
             path.
     """
     mode = _transport_mode(drive_only, webrtc_only, webrtc_with_drive)
-    target = _resolve_login_target(email, token_path, mode, use_webrtc_turn_relay)
-    collections_config = target.connection_router_config.collections_con
+    router_config = _resolve_router_config(
+        email, token_path, mode, use_webrtc_turn_relay
+    )
+    collections_config = router_config.collections_con
     manager_config = _manager_config(
-        target,
+        email,
+        router_config,
         has_do_role=has_do_role,
         has_ds_role=has_ds_role,
         skip_peer_on_patch_version_diff=skip_peer_on_patch_version_diff,
@@ -137,9 +133,10 @@ def start_client(
 
     Each transport signs in first. The version check can then delete the local
     state, and the key import replaces the keys. Both run before the build,
-    because the build loads that state. The build makes no network call: the
-    connections start after it. The client is complete before the first sync,
-    so that its handlers see the synced files.
+    because the build loads that state. The build makes no network call, except
+    the Google login of a Colab notebook: the connections start after it. The
+    client is complete before the first sync, so that its handlers see the
+    synced files.
 
     Args:
         wrap_engine: Builds the client that the login returns around its sync
@@ -185,13 +182,13 @@ def _transport_mode(
     return chosen_modes[0] if chosen_modes else TransportMode.DRIVE_ONLY
 
 
-def _resolve_login_target(
+def _resolve_router_config(
     email: str | None,
     token_path: str | Path | None,
     mode: TransportMode,
     use_webrtc_turn_relay: bool,
-) -> LoginTarget:
-    """Resolve what a login connects to.
+) -> ConnectionRouterConfig:
+    """Return the login of each connection of a login in ``mode``.
 
     Raises:
         ValueError: ``email`` is None. Or ``mode`` is ``WEBRTC_ONLY``, and
@@ -209,23 +206,21 @@ def _resolve_login_target(
         raise ValueError(
             "A login needs an email: pass email=... to login_do() or login_ds()."
         )
-    email = lowercase_email(email)
     if mode == TransportMode.WEBRTC_ONLY:
         if token_path is not None:
             raise ValueError(
                 f"A webrtc_only login takes no token_path, got {token_path!r}"
             )
         webrtc_config = _webrtc_config_from_settings(use_webrtc_turn_relay)
-        return LoginTarget(email, ConnectionRouterConfig.one_connection(webrtc_config))
+        return ConnectionRouterConfig.one_connection(webrtc_config)
     drive_config = GdriveConnectionConfig(
         email=email, token_path=_drive_token_path(token_path)
     )
     if mode == TransportMode.DRIVE_ONLY:
-        return LoginTarget(email, ConnectionRouterConfig.one_connection(drive_config))
-    webrtc_with_drive_router_config = ConnectionRouterConfig.webrtc_with_drive(
+        return ConnectionRouterConfig.one_connection(drive_config)
+    return ConnectionRouterConfig.webrtc_with_drive(
         _webrtc_config_from_settings(use_webrtc_turn_relay), drive_config
     )
-    return LoginTarget(email, webrtc_with_drive_router_config)
 
 
 def _drive_token_path(token_path: str | Path | None) -> str | Path | None:
@@ -264,19 +259,17 @@ def _webrtc_config_from_settings(use_turn_relay: bool) -> WebRTCConfig:
     )
 
 
-def _manager_config(target: LoginTarget, **config_kwargs) -> SyftboxManagerConfig:
-    """The config of a manager that logs in to ``target``, on Colab or in
-    Jupyter."""
+def _manager_config(
+    email: str, router_config: ConnectionRouterConfig, **config_kwargs
+) -> SyftboxManagerConfig:
+    """The config of the manager of ``email`` over ``router_config``, on Colab
+    or in Jupyter."""
     if check_env() == Environment.COLAB:
         return SyftboxManagerConfig.for_colab(
-            email=target.email,
-            connection_router_config=target.connection_router_config,
-            **config_kwargs,
+            email=email, connection_router_config=router_config, **config_kwargs
         )
     return SyftboxManagerConfig.for_jupyter(
-        email=target.email,
-        connection_router_config=target.connection_router_config,
-        **config_kwargs,
+        email=email, connection_router_config=router_config, **config_kwargs
     )
 
 

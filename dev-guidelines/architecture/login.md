@@ -17,7 +17,8 @@ A login builds a client in three layers. The code is in `syft/sync/login.py` and
    2. Check the version files on the transport of the peering. Only Google Drive has a version
       check. It can prompt the user, and delete the state.
    3. Copy the key file into the syftbox.
-   4. Build the sync engine. This loads the local state, and calls no service.
+   4. Build the sync engine. This loads the local state, and calls no service. One exception:
+      on Colab, the Drive service gets its credentials from the Google login of the notebook.
    5. Build the client that the login returns around the engine, with `wrap_engine`.
    6. Start the connections. Google Drive takes the bookmark of its changes feed and finds the
       SyftBox folder. WebRTC opens aiortc.
@@ -35,13 +36,15 @@ Each `ConnectionConfig` names the classes of its transport, such as Google Drive
 - `transport_class`: a `Transport`, which builds a connection for each job of the router.
 - `transport_name`, `stores_owner_state` and `carries_collections`: what the transport supports.
 
-A new transport adds a config, a login class and a transport class in its own package. The
-shared code does not change.
+A new transport adds a config, a login class and a transport class in its own package.
+`start_client()` and `SyftboxManager._connections_from_config()` do not change. Layers 1 and 2
+do: a new mode needs a flag in each login and in `prepare_client()`, a member of `TransportMode`,
+and a branch in `_resolve_router_config()`.
 
 ## A client built outside a login
 
 Code that builds a client with `from_config()` must then start its connections:
 `SyftboxManager.start_connections()`, through `sync_engine` for a `SyftRDSClient`, or
-`SyftEnclaveClient.start_connections()`. Without that call, the changes feed of a Google Drive
-client misses the changes that peers make before its first read. The p2p connection of a WebRTC
-client stays closed.
+`SyftEnclaveClient.start_connections()`. Without that call, a Google Drive client raises
+`RuntimeError` at its first load of peers, because its changes feed has no bookmark. The p2p
+connection of a WebRTC client stays closed, and raises `ConnectionError` at its first use.

@@ -1461,8 +1461,9 @@ class SyftboxManager(BaseModelCallbackMixin):
     def start_connections(self) -> None:
         """Make the first calls of each connection to its service: on Drive,
         the changes feed's bookmark and the SyftBox folders; over WebRTC, the
-        channels to peers. Building the manager makes no such call, so the
-        login calls this once the client is built.
+        aiortc loop. The channels to peers open later, at ``load_peers()``.
+        Building the manager makes no such call, so the login calls this once
+        the client is built.
 
         Raises:
             ConnectionError: An earlier WebRTC client of the same email in this

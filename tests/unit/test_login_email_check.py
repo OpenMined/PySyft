@@ -17,9 +17,9 @@ OTHER_ACCOUNT = "someone-else@gmail.com"
 def drive_token_authenticates_as(monkeypatch, account: str) -> None:
     """Make every Drive token authenticate as ``account``, on a mock Drive."""
 
-    def from_token_path(email, token_path, **kwargs):
+    def from_token_path(email, token_path):
         mock_service = MockDriveService(MockDriveBackingStore(), account)
-        return DriveCachedClient.from_service(account, mock_service, **kwargs)
+        return DriveCachedClient.from_service(account, mock_service)
 
     monkeypatch.setattr(DriveCachedClient, "from_token_path", from_token_path)
 
