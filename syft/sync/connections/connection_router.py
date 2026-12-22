@@ -1,9 +1,10 @@
-import io
 import logging
+import shutil
+import tempfile
 import warnings
-from collections.abc import Callable, Container, Iterator
+from collections.abc import Container, Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING, BinaryIO, List, Optional
+from typing import TYPE_CHECKING, List, Optional
 
 from pydantic import BaseModel
 from syft_migration import MigratableObject, protocol_version_at_least
@@ -37,6 +38,10 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+# The temporary file that holds a checkpoint or rolling state archive in its
+# encrypted form.
+ENCRYPTED_ARCHIVE_FILE_NAME = "encrypted_archive"
 
 
 class ConnectionRouter(BaseModel):
@@ -623,97 +628,97 @@ class ConnectionRouter(BaseModel):
     # WATCHER STATE (self-encrypted at rest when encryption enabled)
     # =========================================================================
 
-    def watcher_upload_checkpoint(self, peer_email: str, archive: BinaryIO) -> None:
-        """Save all of ``archive``, the checkpoint archive of ``peer_email``, in
-        place of the previous one."""
-        self.connections.watcher_store_con.put_checkpoint(
-            peer_email, self._encrypted_for_self_if_needed(archive)
-        )
+    def watcher_upload_checkpoint(self, peer_email: str, archive_path: Path) -> None:
+        """Save the file ``archive_path``, the checkpoint archive of
+        ``peer_email``, in place of the previous one. With encryption, it is
+        first encrypted into a temporary file, which is deleted after the
+        upload."""
+        with tempfile.TemporaryDirectory() as temp_folder:
+            upload_path = archive_path
+            if self.peer_store.requires_encryption:
+                upload_path = Path(temp_folder) / ENCRYPTED_ARCHIVE_FILE_NAME
+                self.peer_store.encrypt_file_for_self(archive_path, upload_path)
+            with open(upload_path, "rb") as upload_file:
+                self.connections.watcher_store_con.put_checkpoint(
+                    peer_email, upload_file
+                )
 
-    def watcher_download_checkpoint(self, peer_email: str, target: BinaryIO) -> bool:
-        """Write the saved checkpoint archive of ``peer_email`` to ``target``,
-        decrypted, and move back to its start. False if there is none.
-
-        Raises:
-            ValueError: if this DS key cannot decrypt it.
-        """
-        return self._download_watcher_state(
-            self.connections.watcher_store_con.get_checkpoint,
-            peer_email,
-            target,
-            "checkpoint",
-        )
-
-    def watcher_upload_rolling_state(self, peer_email: str, archive: BinaryIO) -> None:
-        """Save all of ``archive``, the rolling state archive of ``peer_email``,
-        in place of the previous one."""
-        self.connections.watcher_store_con.put_rolling_state(
-            peer_email, self._encrypted_for_self_if_needed(archive)
-        )
-
-    def watcher_download_rolling_state(self, peer_email: str, target: BinaryIO) -> bool:
-        """Write the saved rolling state archive of ``peer_email`` to
-        ``target``, decrypted, and move back to its start. False if there is
-        none.
+    def watcher_download_checkpoint(self, peer_email: str, target_path: Path) -> bool:
+        """Write the saved checkpoint archive of ``peer_email``, decrypted, to
+        the file ``target_path``. False if there is none.
 
         Raises:
             ValueError: if this DS key cannot decrypt it.
         """
-        return self._download_watcher_state(
-            self.connections.watcher_store_con.get_rolling_state,
-            peer_email,
-            target,
-            "rolling state",
-        )
-
-    def _encrypted_for_self_if_needed(self, archive: BinaryIO) -> BinaryIO:
-        """All of ``archive``, encrypted with this DS key when this client
-        requires encryption. Encryption needs the whole archive in memory."""
-        archive.seek(0)
-        if not self.peer_store.requires_encryption:
-            return archive
-        return io.BytesIO(self.peer_store.encrypt_for_self(archive.read()))
-
-    def _download_watcher_state(
-        self,
-        download: Callable[[str, BinaryIO], bool],
-        peer_email: str,
-        target: BinaryIO,
-        kind: str,
-    ) -> bool:
-        """Write what ``download`` gives for ``peer_email`` to ``target``,
-        decrypted when this client requires encryption, and move back to the
-        start of ``target``. ``kind`` names the state in errors.
-
-        Raises:
-            ValueError: if this DS key cannot decrypt it.
-        """
-        if self.peer_store.requires_encryption:
-            encrypted = io.BytesIO()
-            if not download(peer_email, encrypted):
+        with open(target_path, "wb") as target:
+            if not self.connections.watcher_store_con.get_checkpoint(
+                peer_email, target
+            ):
                 return False
-            target.write(
-                self._decrypt_watcher_state(encrypted.getvalue(), kind, peer_email)
+        if self.peer_store.requires_encryption:
+            self._decrypt_watcher_state_in_place(target_path, "checkpoint", peer_email)
+        return True
+
+    def watcher_upload_rolling_state(self, peer_email: str, archive_path: Path) -> None:
+        """Save the file ``archive_path``, the rolling state archive of
+        ``peer_email``, in place of the previous one. With encryption, it is
+        first encrypted into a temporary file, which is deleted after the
+        upload."""
+        with tempfile.TemporaryDirectory() as temp_folder:
+            upload_path = archive_path
+            if self.peer_store.requires_encryption:
+                upload_path = Path(temp_folder) / ENCRYPTED_ARCHIVE_FILE_NAME
+                self.peer_store.encrypt_file_for_self(archive_path, upload_path)
+            with open(upload_path, "rb") as upload_file:
+                self.connections.watcher_store_con.put_rolling_state(
+                    peer_email, upload_file
+                )
+
+    def watcher_download_rolling_state(
+        self, peer_email: str, target_path: Path
+    ) -> bool:
+        """Write the saved rolling state archive of ``peer_email``, decrypted,
+        to the file ``target_path``. False if there is none.
+
+        Raises:
+            ValueError: if this DS key cannot decrypt it.
+        """
+        with open(target_path, "wb") as target:
+            if not self.connections.watcher_store_con.get_rolling_state(
+                peer_email, target
+            ):
+                return False
+        if self.peer_store.requires_encryption:
+            self._decrypt_watcher_state_in_place(
+                target_path, "rolling state", peer_email
             )
-        elif not download(peer_email, target):
-            return False
-        target.seek(0)
         return True
 
     def watcher_peers_with_saved_state(self) -> list[str]:
         """The DOs whose checkpoint or rolling state the DS saved."""
         return self.connections.watcher_store_con.peers_with_saved_state()
 
-    def _decrypt_watcher_state(self, data: bytes, kind: str, peer_email: str) -> bytes:
-        """``data`` decrypted with this DS key. ``kind`` names the state in errors.
+    def _decrypt_watcher_state_in_place(
+        self, archive_path: Path, kind: str, peer_email: str
+    ) -> None:
+        """Replace the encrypted file ``archive_path`` with its content,
+        decrypted with this DS key one segment at a time. The encrypted file is
+        first moved to a temporary file, which is deleted afterwards. ``kind``
+        names the state in errors.
 
         Raises:
-            ValueError: if this DS key cannot decrypt it.
+            ValueError: if this DS key cannot decrypt it. ``archive_path`` is
+                then deleted.
         """
-        try:
-            return self.peer_store.decrypt_and_verify_for_self_if_needed(data)
-        except ValueError as e:
-            raise ValueError(
-                f"This DS key cannot decrypt the {kind} of {peer_email}. Log in "
-                "with the key_file of the key that saved it."
-            ) from e
+        with tempfile.TemporaryDirectory() as temp_folder:
+            encrypted_path = Path(temp_folder) / ENCRYPTED_ARCHIVE_FILE_NAME
+            shutil.move(archive_path, encrypted_path)
+            try:
+                self.peer_store.decrypt_and_verify_file_for_self(
+                    encrypted_path, archive_path
+                )
+            except ValueError as e:
+                raise ValueError(
+                    f"This DS key cannot decrypt the {kind} of {peer_email}. Log "
+                    "in with the key_file of the key that saved it."
+                ) from e
