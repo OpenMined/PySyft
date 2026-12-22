@@ -20,8 +20,9 @@ A login builds a client in three layers. The code is in `syft/sync/login.py` and
    4. Build the sync engine. This loads the local state, and calls no service. One exception:
       on Colab, the Drive service gets its credentials from the Google login of the notebook.
    5. Build the client that the login returns around the engine, with `wrap_engine`.
-   6. Start the connections. Google Drive takes the bookmark of its changes feed and finds the
-      SyftBox folder. WebRTC opens aiortc.
+   6. Start the connections. Google Drive takes the bookmark of its changes feed. It finds the
+      personal SyftBox folder, creates it, or renames the folder of an earlier client version.
+      It raises on a folder of a later version. WebRTC starts the aiortc loop.
    7. Publish the own peer info, then sync and load the peers, as the login asks.
 
 The version check can delete the local state, and the key import replaces the keys. Therefore both
@@ -47,4 +48,5 @@ Code that builds a client with `from_config()` must then start its connections:
 `SyftboxManager.start_connections()`, through `sync_engine` for a `SyftRDSClient`, or
 `SyftEnclaveClient.start_connections()`. Without that call, a Google Drive client raises
 `RuntimeError` at its first load of peers, because its changes feed has no bookmark. The p2p
-connection of a WebRTC client stays closed, and raises `ConnectionError` at its first use.
+connection of a WebRTC client stays closed, and raises `ConnectionError` at its first load of
+peers.
