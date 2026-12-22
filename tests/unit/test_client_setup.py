@@ -1,11 +1,19 @@
 """Layer 3 of a login: each transport signs in first, and the steps that
 change the local state run before the build, which loads that state."""
 
+from pathlib import Path
 from unittest.mock import MagicMock
 
 from syft.sync import client_setup
 from syft.sync.client_setup import prepare_client, start_client
+from syft.sync.connections.drive.drive_cached_client import DriveCachedClient
 from syft.sync.connections.drive.drive_login import DriveLogin
+from syft.sync.connections.drive.drive_peering import DrivePeeringConnection
+from syft.sync.connections.drive.mock_drive_service import (
+    MockDriveBackingStore,
+    MockDriveService,
+)
+from syft.sync.login import login_do
 
 EMAIL = "do@example.com"
 
@@ -45,3 +53,20 @@ def test_start_client_signs_in_then_changes_state_then_builds(tmp_path, monkeypa
         "publish, sync",
     ]
     assert steps == expected_steps
+
+
+def test_drive_login_on_mock_drive_publishes_peer_info(tmp_path, monkeypatch):
+    backing_store = MockDriveBackingStore()
+
+    def from_token_path(email, token_path):
+        return DriveCachedClient.from_service(
+            email, MockDriveService(backing_store, email)
+        )
+
+    monkeypatch.setattr(DriveCachedClient, "from_token_path", from_token_path)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+
+    login_do(EMAIL, token_path=tmp_path / "token.json")
+
+    peering = DrivePeeringConnection(from_token_path(EMAIL, None))
+    assert peering.read_own_peer_info() is not None

@@ -20,22 +20,23 @@ from unittest.mock import Mock
 import pytest
 
 from syft.migrations import own_state_registry
+from syft.sync import login_utils
 from syft.sync.checkpoints.checkpoint import CHECKPOINT_CANONICAL_NAME, Checkpoint
-from syft.sync.connections.drive.gdrive_client import GDriveClient
 from syft.sync.connections.drive.drive_cache import DriveFileFilter
 from syft.sync.connections.drive.drive_cached_client import (
     DriveCachedClient,
     _is_any_version_of,
     _partition_by_version,
 )
+from syft.sync.connections.drive.drive_connections import drive_cached_client_of
+from syft.sync.connections.drive.gdrive_client import GDriveClient
+from syft.sync.connections.drive.gdrive_retry import execute_with_retries
 from syft.sync.connections.drive.mock_drive_service import (
     MockDriveBackingStore,
     MockDriveService,
 )
-from syft.sync.connections.drive.gdrive_retry import execute_with_retries
 from syft.sync.syftbox_manager import SyftboxManager
 from syft.version import SYFT_VERSION
-from syft.sync.connections.drive.drive_connections import drive_cached_client_of
 
 EMAIL = "alice@example.com"
 
@@ -105,6 +106,27 @@ def test_personal_folder_lookup_skips_old_p2p_folder():
 
     assert cached_client.find_personal_syftbox_folder_id() is None
     assert cached_client.find_file_id(DriveFileFilter(name=p2p_name)) is not None
+
+
+def test_version_check_keeps_name_of_earlier_personal_folder(monkeypatch):
+    backing_store = MockDriveBackingStore()
+    owner = DriveCachedClient.from_service(
+        EMAIL, MockDriveService(backing_store, EMAIL)
+    )
+    earlier_folder_name = f"0.1.0#{EMAIL}"
+    owner.create_folder(earlier_folder_name, owner.get_syftbox_folder_id())
+    monkeypatch.setattr(
+        DriveCachedClient,
+        "from_token_path",
+        lambda email, token_path: DriveCachedClient.from_service(
+            email, MockDriveService(backing_store, email)
+        ),
+    )
+
+    login_utils._read_remote_version(EMAIL, None)
+
+    owner.reset_caches()
+    assert owner.find_file_id(DriveFileFilter(name=earlier_folder_name)) is not None
 
 
 # ---------- adoption --------------------------------------------------------
