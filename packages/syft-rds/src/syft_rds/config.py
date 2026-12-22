@@ -155,15 +155,12 @@ class SyftRDSClientConfig(BaseModel):
         has_ds_role=False,
         **kw,
     ) -> "SyftRDSClientConfig":
-        carries_datasets = connection_router_config.collections_con.carries_collections
         sync = SyftboxManagerConfig.for_jupyter(
             email=email,
             connection_router_config=connection_router_config,
             has_do_role=has_do_role,
             has_ds_role=has_ds_role,
-            # A client whose collections go over a transport that carries none,
-            # such as WebRTC, registers no dataset specs.
-            collection_specs=DATASET_COLLECTION_SPECS if carries_datasets else [],
+            collection_specs=DATASET_COLLECTION_SPECS,
             **kw,
         )
         return cls._compose(sync)
@@ -177,15 +174,12 @@ class SyftRDSClientConfig(BaseModel):
         has_ds_role=False,
         **kw,
     ) -> "SyftRDSClientConfig":
-        carries_datasets = connection_router_config.collections_con.carries_collections
         sync = SyftboxManagerConfig.for_colab(
             email=email,
             connection_router_config=connection_router_config,
             has_do_role=has_do_role,
             has_ds_role=has_ds_role,
-            # A client whose collections go over a transport that carries none,
-            # such as WebRTC, registers no dataset specs.
-            collection_specs=DATASET_COLLECTION_SPECS if carries_datasets else [],
+            collection_specs=DATASET_COLLECTION_SPECS,
             **kw,
         )
         return cls._compose(sync)

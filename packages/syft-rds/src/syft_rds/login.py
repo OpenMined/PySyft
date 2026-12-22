@@ -5,26 +5,19 @@
     rds_client.datasets
     rds_client.jobs
 
-These build a composed ``SyftRDSClientConfig`` (which owns the sync + job +
-dataset sub-configs), construct a self-contained ``SyftRDSClient`` from it
+These prepare the client with ``syft.sync.client_setup.prepare_client()``,
+with the dataset collection specs, then start it with ``start_client()``,
+which builds the ``SyftRDSClient`` around its sync engine.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from syft.sync.client_setup import (
-    ClientSetup,
-    _import_key_file,
-    _init_client_login,
-    _resolve_login_target,
-    _transport_mode,
-)
-from syft.sync.environments.environment import Environment
+from syft.sync.client_setup import prepare_client, start_client
 from syft.sync.login import _maybe_fetch_colab_email
-from syft.sync.utils.syftbox_utils import check_env
 from syft_rds.client import SyftRDSClient
-from syft_rds.config import SyftRDSClientConfig
+from syft_rds.config import DATASET_COLLECTION_SPECS
 
 
 def _login(
@@ -43,47 +36,25 @@ def _login(
     webrtc_with_drive: bool = False,
     use_webrtc_turn_relay: bool = False,
 ) -> SyftRDSClient:
-    """Shared RDS login.
-
-    Mirrors the pre-split ``syft`` login flow: detect the environment,
-    resolve login params
-    """
-    mode = _transport_mode(drive_only, webrtc_only, webrtc_with_drive)
-    email = _maybe_fetch_colab_email(email, webrtc_only)
-    target = _resolve_login_target(email, token_path, mode, use_webrtc_turn_relay)
-
-    if check_env() == Environment.COLAB:
-        config = SyftRDSClientConfig.for_colab(
-            email=target.email,
-            connection_router_config=target.connection_router_config,
-            has_do_role=has_do_role,
-            has_ds_role=has_ds_role,
-            skip_peer_on_patch_version_diff=skip_peer_on_patch_version_diff,
-            encryption=encryption,
-        )
-    else:
-        config = SyftRDSClientConfig.for_jupyter(
-            email=target.email,
-            connection_router_config=target.connection_router_config,
-            has_do_role=has_do_role,
-            has_ds_role=has_ds_role,
-            skip_peer_on_patch_version_diff=skip_peer_on_patch_version_diff,
-            encryption=encryption,
-        )
-
-    setup = ClientSetup(config.sync, key_file, sync, load_peers)
-    for transport_login in setup.transport_logins():
-        transport_login.sign_in()
-    repair_pending = setup.peering_login().check_versions()
-    _import_key_file(key_file, config.sync.syftbox_folder, target.email)
-    client = SyftRDSClient.from_config(config)
-    _init_client_login(
-        client.sync_engine,
+    """The login of ``login_do()`` and ``login_ds()``, with the roles of the
+    client."""
+    login_config = prepare_client(
+        email=_maybe_fetch_colab_email(email, webrtc_only),
+        token_path=token_path,
+        has_do_role=has_do_role,
+        has_ds_role=has_ds_role,
+        skip_peer_on_patch_version_diff=skip_peer_on_patch_version_diff,
+        encryption=encryption,
+        key_file=key_file,
+        drive_only=drive_only,
+        webrtc_only=webrtc_only,
+        webrtc_with_drive=webrtc_with_drive,
+        use_webrtc_turn_relay=use_webrtc_turn_relay,
         sync=sync,
         load_peers=load_peers,
-        repair_pending=repair_pending,
+        collection_specs=DATASET_COLLECTION_SPECS,
     )
-    return client
+    return start_client(login_config, wrap_engine=SyftRDSClient.from_sync_engine)
 
 
 def login_do(

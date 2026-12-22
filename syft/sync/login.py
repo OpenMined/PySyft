@@ -78,7 +78,7 @@ def login_ds(
             peers, the one whose email sorts first starts the connection, and
             only its flag counts. So both peers should pass True.
     """
-    setup = prepare_client(
+    login_config = prepare_client(
         email=_maybe_fetch_colab_email(email, webrtc_only),
         token_path=token_path,
         has_ds_role=True,
@@ -92,7 +92,8 @@ def login_ds(
         sync=sync,
         load_peers=load_peers,
     )
-    return start_client(setup)
+    # The client of syft is its sync engine.
+    return start_client(login_config, wrap_engine=lambda sync_engine: sync_engine)
 
 
 def login_do(
@@ -128,7 +129,7 @@ def login_do(
             peers, the one whose email sorts first starts the connection, and
             only its flag counts. So both peers should pass True.
     """
-    setup = prepare_client(
+    login_config = prepare_client(
         email=_maybe_fetch_colab_email(email, webrtc_only),
         token_path=token_path,
         has_do_role=True,
@@ -142,4 +143,5 @@ def login_do(
         sync=sync,
         load_peers=load_peers,
     )
-    return start_client(setup)
+    # The client of syft is its sync engine.
+    return start_client(login_config, wrap_engine=lambda sync_engine: sync_engine)

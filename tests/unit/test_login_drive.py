@@ -15,13 +15,13 @@ EMAIL = "do@example.com"
 def test_drive_login_target_holds_token_path(tmp_path):
     token_path = tmp_path / "token.json"
 
-    setup = prepare_client(
+    login_config = prepare_client(
         email=EMAIL, token_path=token_path, has_do_role=True, drive_only=True
     )
 
     drive_config = GdriveConnectionConfig(email=EMAIL, token_path=token_path)
     expected = ConnectionRouterConfig.one_connection(drive_config)
-    assert setup.manager_config.connection_router_config == expected
+    assert login_config.manager_config.connection_router_config == expected
 
 
 def test_drive_version_check_gives_repair_flag(tmp_path, monkeypatch):
@@ -35,12 +35,12 @@ def test_drive_version_check_gives_repair_flag(tmp_path, monkeypatch):
         drive_login, "handle_potential_version_mismatches_on_login", check_versions
     )
     token_path = tmp_path / "token.json"
-    setup = prepare_client(email=EMAIL, token_path=token_path, has_do_role=True)
+    login_config = prepare_client(email=EMAIL, token_path=token_path, has_do_role=True)
 
-    repair_pending = setup.peering_login().check_versions()
+    repair_pending = login_config.peering_login().check_versions()
 
     assert repair_pending is True
-    syftbox_folder = setup.manager_config.syftbox_folder
+    syftbox_folder = login_config.manager_config.syftbox_folder
     assert checked_logins == [(EMAIL, token_path, syftbox_folder)]
 
 

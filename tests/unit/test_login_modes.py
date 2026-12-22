@@ -35,7 +35,7 @@ def test_webrtc_with_drive_login_target_uses_both(tmp_path, monkeypatch):
     monkeypatch.delenv("SYFT_FIREBASE_EMULATOR_HOST", raising=False)
     token_path = tmp_path / "token.json"
 
-    setup = prepare_client(
+    login_config = prepare_client(
         email=EMAIL, token_path=token_path, has_do_role=True, webrtc_with_drive=True
     )
 
@@ -44,7 +44,7 @@ def test_webrtc_with_drive_login_target_uses_both(tmp_path, monkeypatch):
     )
     drive_config = GdriveConnectionConfig(email=EMAIL, token_path=token_path)
     expected = ConnectionRouterConfig.webrtc_with_drive(webrtc_config, drive_config)
-    assert setup.manager_config.connection_router_config == expected
+    assert login_config.manager_config.connection_router_config == expected
 
 
 @pytest.mark.parametrize(
@@ -62,8 +62,8 @@ def test_login_signs_in_to_each_transport_of_its_mode(
     monkeypatch.setenv("SYFT_FIREBASE_API_KEY", API_KEY)
     monkeypatch.delenv("SYFT_FIREBASE_EMULATOR_HOST", raising=False)
 
-    setup = prepare_client(
+    login_config = prepare_client(
         email=EMAIL, token_path=token_path, has_do_role=True, **{mode_flag: True}
     )
 
-    assert [type(login) for login in setup.transport_logins()] == login_types
+    assert [type(login) for login in login_config.transport_logins()] == login_types

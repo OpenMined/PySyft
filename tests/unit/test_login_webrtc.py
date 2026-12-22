@@ -31,26 +31,26 @@ def firebase_settings(monkeypatch):
     monkeypatch.delenv("SYFT_FIREBASE_EMULATOR_HOST", raising=False)
 
 
-def prepare_webrtc_only_client(**kwargs) -> client_setup.ClientSetup:
+def prepare_webrtc_only_client(**kwargs) -> client_setup.LoginConfig:
     return prepare_client(email=EMAIL, has_do_role=True, webrtc_only=True, **kwargs)
 
 
 def test_webrtc_login_reads_firebase_settings(firebase_settings):
-    setup = prepare_webrtc_only_client()
+    login_config = prepare_webrtc_only_client()
 
     webrtc_config = WebRTCConfig(
         firebase_project_id=PROJECT_ID, firebase_api_key=API_KEY
     )
     expected = ConnectionRouterConfig.one_connection(webrtc_config)
-    assert setup.manager_config.connection_router_config == expected
+    assert login_config.manager_config.connection_router_config == expected
 
 
 def test_webrtc_login_reads_emulator_host_setting(firebase_settings, monkeypatch):
     monkeypatch.setenv("SYFT_FIREBASE_EMULATOR_HOST", "127.0.0.1")
 
-    setup = prepare_webrtc_only_client()
+    login_config = prepare_webrtc_only_client()
 
-    router_config = setup.manager_config.connection_router_config
+    router_config = login_config.manager_config.connection_router_config
     assert router_config.p2p_con.firebase_emulator_host == "127.0.0.1"
 
 
@@ -61,9 +61,9 @@ def test_webrtc_login_runs_no_drive_version_check(firebase_settings, monkeypatch
     monkeypatch.setattr(
         drive_login, "handle_potential_version_mismatches_on_login", read_drive
     )
-    setup = prepare_webrtc_only_client()
+    login_config = prepare_webrtc_only_client()
 
-    assert setup.peering_login().check_versions() is False
+    assert login_config.peering_login().check_versions() is False
 
 
 def test_webrtc_only_login_on_colab_asks_google_nothing(monkeypatch):
@@ -77,9 +77,9 @@ def test_webrtc_only_login_on_colab_asks_google_nothing(monkeypatch):
 
 
 def test_use_webrtc_turn_relay_turns_relay_on(firebase_settings):
-    setup = prepare_webrtc_only_client(use_webrtc_turn_relay=True)
+    login_config = prepare_webrtc_only_client(use_webrtc_turn_relay=True)
 
-    router_config = setup.manager_config.connection_router_config
+    router_config = login_config.manager_config.connection_router_config
     assert router_config.p2p_con.use_turn_relay is True
 
 

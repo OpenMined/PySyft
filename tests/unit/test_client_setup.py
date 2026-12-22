@@ -27,17 +27,18 @@ def test_start_client_signs_in_then_changes_state_then_builds(tmp_path, monkeypa
         client_setup.SyftboxManager, "from_config", record("build", MagicMock())
     )
     monkeypatch.setattr(client_setup, "_init_client_login", record("publish, sync"))
-    setup = prepare_client(
+    login_config = prepare_client(
         email=EMAIL, token_path=tmp_path / "token.json", has_do_role=True
     )
 
-    start_client(setup)
+    start_client(login_config, wrap_engine=record("wrap client"))
 
     expected_steps = [
         "sign in",
         "check versions",
         "import keys",
         "build",
+        "wrap client",
         "publish, sync",
     ]
     assert steps == expected_steps

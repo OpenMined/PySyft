@@ -16,20 +16,24 @@ def test_login_restores_uploaded_key_file(tmp_path, monkeypatch):
     earlier = PeerStore.create(email=EMAIL, keys_path=uploaded)
 
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
-    for module in (enclave_login, client_setup):
-        monkeypatch.setattr(module, "check_env", lambda: Environment.JUPYTER)
+    monkeypatch.setattr(client_setup, "check_env", lambda: Environment.JUPYTER)
     monkeypatch.setattr(DriveLogin, "sign_in", lambda login: None)
     monkeypatch.setattr(DriveLogin, "check_versions", lambda login: False)
-    monkeypatch.setattr(enclave_login, "_init_client_login", lambda *a, **kw: None)
-    configs = []
+    manager_configs = []
+    monkeypatch.setattr(
+        client_setup.SyftboxManager,
+        "from_config",
+        classmethod(lambda cls, config: manager_configs.append(config) or MagicMock()),
+    )
+    monkeypatch.setattr(client_setup, "_init_client_login", lambda *a, **kw: None)
     monkeypatch.setattr(
         enclave_login.SyftEnclaveClient,
-        "from_config",
-        classmethod(lambda cls, config: configs.append(config) or MagicMock()),
+        "from_sync_engine",
+        classmethod(lambda cls, sync_engine: MagicMock()),
     )
 
     enclave_login.login_do(EMAIL, token_path=tmp_path / "token.json", key_file=uploaded)
 
-    keys_path = configs[0].sync.peer_manager_config.crypto_keys_path
+    keys_path = manager_configs[0].peer_manager_config.crypto_keys_path
     restored = PeerStore.create(email=EMAIL, keys_path=keys_path)
     assert restored.get_public_bundle() == earlier.get_public_bundle()

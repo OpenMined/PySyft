@@ -3,18 +3,17 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
-from syft.sync.utils.syftbox_utils import lowercase_email
 from syft_datasets import Dataset
 from syft_datasets.dataset_manager import SyftDatasetManager
+from syft_job.job import JobInfo, JobsList
+from syft_job.job_storage import JobRef
+from syft_job.models import JobStatus
 from syft_job.read_permissions import (
     OUTPUTS,
     ReadPermissions,
     merge_read_permissions,
     warn_if_submitter_not_named,
 )
-from syft_job.job import JobInfo, JobsList
-from syft_job.job_storage import JobRef
-from syft_job.models import JobStatus
 from syft_perms.syftperm_context import SyftPermContext
 from syft_rds import SyftRDSClient, SyftRDSClientConfig
 from syft_rds.waiting import JobCheck, JobStatusArg, wait_for_job
@@ -25,6 +24,8 @@ from syft.sync.connections.protocols import Connections
 from syft.sync.encryption_policy import EncryptionPolicy
 from syft.sync.peers.peer import Peer
 from syft.sync.peers.peer_list import PeerList
+from syft.sync.syftbox_manager import SyftboxManager
+from syft.sync.utils.syftbox_utils import lowercase_email
 from syft.sync.utils.waiting import (
     DEFAULT_POLL_INTERVAL,
     DEFAULT_WAIT_TIMEOUT,
@@ -837,6 +838,15 @@ class SyftEnclaveClient:
         rds = SyftRDSClient.from_config(config, connections)
         rds.job_client = EnclaveJobClient(rds.job_client)
         return cls(rds, data_owners=data_owners)
+
+    @classmethod
+    def from_sync_engine(cls, sync_engine: SyftboxManager) -> "SyftEnclaveClient":
+        """Return an enclave client around ``sync_engine``, with no data
+        owners. Its job client is an ``EnclaveJobClient``, as in
+        ``from_config()``."""
+        rds = SyftRDSClient.from_sync_engine(sync_engine)
+        rds.job_client = EnclaveJobClient(rds.job_client)
+        return cls(rds)
 
     @classmethod
     def for_enclave(

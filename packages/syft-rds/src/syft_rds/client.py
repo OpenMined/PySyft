@@ -170,6 +170,20 @@ class SyftRDSClient(BaseModel):
         """``connections`` replace the ones ``config.sync`` describes; tests
         pass them over a mock Drive (see ``SyftboxManager.from_config``)."""
         sync_engine = SyftboxManager.from_config(config.sync, connections)
+        return cls._around_sync_engine(sync_engine, config)
+
+    @classmethod
+    def from_sync_engine(cls, sync_engine: SyftboxManager) -> "SyftRDSClient":
+        """Return an RDS client around ``sync_engine``. Its job and dataset
+        configs come from the config of ``sync_engine``."""
+        assert sync_engine.config is not None, "the sync engine has a config"
+        config = SyftRDSClientConfig._compose(sync_engine.config)
+        return cls._around_sync_engine(sync_engine, config)
+
+    @classmethod
+    def _around_sync_engine(
+        cls, sync_engine: SyftboxManager, config: "SyftRDSClientConfig"
+    ) -> "SyftRDSClient":
         # The job client selects a job protocol version per peer from the
         # schema the peer advertises, as the dataset manager does for layouts.
         job_client = JobClient.from_config(
@@ -204,28 +218,8 @@ class SyftRDSClient(BaseModel):
         ``JobClient`` has the DS job folders + install sources.
         """
 
-        def _build(mgr: SyftboxManager) -> "SyftRDSClient":
-            assert mgr.config is not None, "paired managers are built from a config"
-            # Compose via the config so the sub-configs are derived (and
-            # alignment-checked) exactly as they are on the from_config path.
-            config = SyftRDSClientConfig._compose(mgr.config)
-            return cls(
-                sync_engine=mgr,
-                job_client=JobClient.from_config(
-                    config.job,
-                    peer_schema=_peer_schema_lookup(mgr, "syft-job"),
-                ),
-                job_runner=(
-                    SyftJobRunner.from_config(config.job) if mgr.has_do_role else None
-                ),
-                dataset_manager=SyftDatasetManager.from_config(
-                    config.dataset,
-                    peer_schema=_peer_schema_lookup(mgr, "syft-dataset"),
-                ),
-            )
-
-        ds_rds = _build(ds_mgr)
-        do_rds = _build(do_mgr)
+        ds_rds = cls.from_sync_engine(ds_mgr)
+        do_rds = cls.from_sync_engine(do_mgr)
         do_rds._on_peers_loaded()
         for peer in do_mgr.peer_manager.approved_peers:
             do_rds._on_peer_approved(peer.email)

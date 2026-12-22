@@ -1,4 +1,4 @@
-"""The setup of a client at login: prepare its config, then start it.
+"""The login of a client: prepare its config, then start it.
 
 A login runs in three layers. Layer 1 is the API that the user calls, such as
 ``login_do()``. Layer 2 is ``prepare_client()``. It reads only the settings and
@@ -8,9 +8,11 @@ of the client, Google Drive or Firebase, with the same steps for each. Then it
 checks the versions and builds the client.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from typing import TypeVar
 
 from syft.sync.config.config import SyftboxSettings, settings
 from syft.sync.connections.base_connection import ConnectionConfig, TransportLogin
@@ -20,11 +22,15 @@ from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
 from syft.sync.environments.environment import Environment
 from syft.sync.peers.peer_store import datasite_crypto_keys_path, import_key_file
 from syft.sync.syftbox_manager import SyftboxManager, SyftboxManagerConfig
+from syft.sync.sync.collection_spec import CollectionSyncSpec
 from syft.sync.utils.print_utils import (
     print_client_connected,
     print_client_connecting,
 )
 from syft.sync.utils.syftbox_utils import check_env, lowercase_email
+
+# The client that a login returns, such as a SyftRDSClient.
+ClientT = TypeVar("ClientT")
 
 
 class TransportMode(Enum):
@@ -43,7 +49,7 @@ class LoginTarget:
 
 
 @dataclass(frozen=True)
-class ClientSetup:
+class LoginConfig:
     """What a login prepares before it connects: the config of the client,
     and what the login does with the client."""
 
@@ -94,9 +100,15 @@ def prepare_client(
     use_webrtc_turn_relay: bool = False,
     sync: bool = True,
     load_peers: bool = True,
-) -> ClientSetup:
-    """Return the setup of a login. The arguments are those of ``login_do()``
+    collection_specs: list[CollectionSyncSpec] | None = None,
+) -> LoginConfig:
+    """Return the config of a login. The arguments are those of ``login_do()``
     and ``login_ds()``, with the roles of the client.
+
+    Args:
+        collection_specs: The collections that the client syncs, such as the
+            datasets of syft-rds. A client whose collections go over a
+            transport that carries none, such as WebRTC, registers none.
 
     Raises:
         ValueError: The arguments do not make a valid login. For example, two
@@ -106,31 +118,48 @@ def prepare_client(
     """
     mode = _transport_mode(drive_only, webrtc_only, webrtc_with_drive)
     target = _resolve_login_target(email, token_path, mode, use_webrtc_turn_relay)
+    collections_config = target.connection_router_config.collections_con
     manager_config = _manager_config(
         target,
         has_do_role=has_do_role,
         has_ds_role=has_ds_role,
         skip_peer_on_patch_version_diff=skip_peer_on_patch_version_diff,
         encryption=encryption,
+        collection_specs=(
+            collection_specs if collections_config.carries_collections else None
+        ),
     )
-    return ClientSetup(manager_config, key_file, sync, load_peers)
+    return LoginConfig(manager_config, key_file, sync, load_peers)
 
 
-def start_client(setup: ClientSetup) -> SyftboxManager:
+def start_client(
+    login_config: LoginConfig, wrap_engine: Callable[[SyftboxManager], ClientT]
+) -> ClientT:
     """Run the steps of a login that use services and the disk, and return the
     client.
 
     Each transport signs in first. The version check can then delete the local
     state, and the key import replaces the keys. Both run before the build,
-    because the build loads that state.
+    because the build loads that state. The client is complete before the first
+    sync, so that its handlers see the synced files.
+
+    Args:
+        wrap_engine: Builds the client that the login returns around its sync
+            engine, such as ``SyftRDSClient.from_sync_engine``.
     """
-    for transport_login in setup.transport_logins():
+    for transport_login in login_config.transport_logins():
         transport_login.sign_in()
-    repair_pending = setup.peering_login().check_versions()
-    config = setup.manager_config
-    _import_key_file(setup.key_file, config.syftbox_folder, config.email)
-    client = SyftboxManager.from_config(config)
-    return _init_client_login(client, setup.sync, setup.load_peers, repair_pending)
+    repair_pending = login_config.peering_login().check_versions()
+    manager_config = login_config.manager_config
+    _import_key_file(
+        login_config.key_file, manager_config.syftbox_folder, manager_config.email
+    )
+    sync_engine = SyftboxManager.from_config(manager_config)
+    client = wrap_engine(sync_engine)
+    _init_client_login(
+        sync_engine, login_config.sync, login_config.load_peers, repair_pending
+    )
+    return client
 
 
 def _transport_mode(
