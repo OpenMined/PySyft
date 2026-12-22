@@ -12,7 +12,7 @@ from syft.sync.environments.environment import Environment
 EMAIL = "do@example.com"
 
 
-def test_drive_login_target_holds_token_path(tmp_path):
+def test_drive_login_config_holds_token_path(tmp_path):
     token_path = tmp_path / "token.json"
 
     login_config = prepare_client(

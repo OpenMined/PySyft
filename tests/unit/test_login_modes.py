@@ -29,7 +29,7 @@ def test_login_with_two_modes_raises():
         )
 
 
-def test_webrtc_with_drive_login_target_uses_both(tmp_path, monkeypatch):
+def test_webrtc_with_drive_login_config_uses_both(tmp_path, monkeypatch):
     monkeypatch.setenv("SYFT_FIREBASE_PROJECT_ID", PROJECT_ID)
     monkeypatch.setenv("SYFT_FIREBASE_API_KEY", API_KEY)
     monkeypatch.delenv("SYFT_FIREBASE_EMULATOR_HOST", raising=False)
