@@ -52,9 +52,11 @@ from syft.sync.sync.datasite_watcher_syncer import (
     DatasiteWatcherSyncerConfig,
 )
 from syft.sync.utils.path_filters import is_normal_syncable_path
+from syft.sync.utils.print_utils import print_peer_removed
 from syft.sync.utils.waiting import (
     DEFAULT_POLL_INTERVAL,
     DEFAULT_WAIT_TIMEOUT,
+    wait_for,
 )
 from syft.sync.utils.syftbox_utils import (
     random_email,
@@ -147,6 +149,9 @@ class SyftboxManagerConfig(BaseModel):
     # log, rolling state, checkpoints. Off for datasites that can never
     # restore (see syft-enclave's EnclaveSettings).
     persist_owner_state: bool = True
+    # Remove the peers that deleted their SyftBox at each load_peers(). Off in
+    # the enclave mode, where an enclave starts a new SyftBox at each boot.
+    auto_remove_peers: bool = True
     # The login each connection of the router uses. Only the manager reads
     # it: it builds the connections from it and shares them with every part.
     # None when the caller passes connections to SyftboxManager.from_config
@@ -495,6 +500,7 @@ class SyftboxManager(BaseModelCallbackMixin):
     peer_manager: PeerManager | None = None
     has_do_role: bool = False
     has_ds_role: bool = False
+    auto_remove_peers: bool = True
     config: SyftboxManagerConfig | None = None
 
     _executor: ThreadPoolExecutor = PrivateAttr(
@@ -612,6 +618,7 @@ class SyftboxManager(BaseModelCallbackMixin):
             peer_manager=peer_manager,
             has_do_role=config.has_do_role,
             has_ds_role=config.has_ds_role,
+            auto_remove_peers=config.auto_remove_peers,
             config=config,
         )
         return manager_res
@@ -784,12 +791,11 @@ class SyftboxManager(BaseModelCallbackMixin):
             # other as connected at start.
             for manager in (sender_manager, receiver_manager):
                 manager.peer_manager.forget_states_at_start()
-            # DS creates peer request
             sender_manager.add_peer(receiver_manager.email, sync=False)
-            # The changes feed of the DO may not show the request yet.
-            receiver_manager.approve_peer_request(
-                sender_manager.email, peer_must_exist=False
+            receiver_manager._wait_for_peer_request(
+                sender_manager.email, poll_interval=TEST_PAIR_POLL_INTERVAL
             )
+            receiver_manager.approve_peer_request(sender_manager.email)
             # Each side needs the other's folders and policy before it sends.
             sender_manager.wait_until_peered(
                 receiver_manager.email, poll_interval=TEST_PAIR_POLL_INTERVAL
@@ -1170,10 +1176,32 @@ class SyftboxManager(BaseModelCallbackMixin):
             force_download: If True, re-fetch SYFT_peers.json from Drive
                 instead of using the cached copy.
         """
-        cast(PeerManager, self.peer_manager).load_peers(force_download=force_download)
+        peer_manager = cast(PeerManager, self.peer_manager)
+        peer_manager.load_peers(force_download=force_download)
+        if self.auto_remove_peers:
+            self._remove_peers_that_deleted_syftbox()
         if self.has_ds_role:
             self._init_new_watcher_peer_states()
         self._emit_peers_loaded()
+
+    def _remove_peers_that_deleted_syftbox(self) -> None:
+        """Remove each peer that deleted its SyftBox, as the last load found it."""
+        for peer in self.peer_manager.peers_that_deleted_syftbox:
+            self._remove_peer(peer.email)
+
+    def _remove_peer(self, peer_email: str) -> None:
+        """Remove a peer that deleted its SyftBox: from my peers, and from what
+        this client keeps locally. A DS deletes what it received from the peer.
+        A DO forgets what it sent the peer, so it sends everything again when
+        the peer is added again. The local data goes first: when its deletion
+        fails, the peer stays, and the next load removes it again."""
+        if self.has_ds_role:
+            watcher_cache = self.datasite_watcher_syncer.datasite_watcher_cache
+            watcher_cache.delete_peer_data(peer_email)
+        if self.has_do_role:
+            self.datasite_owner_syncer.event_cache.delivery_tracker.reset(peer_email)
+        self.peer_manager.remove_peer(peer_email)
+        print_peer_removed(peer_email, deleted_received_data=self.has_ds_role)
 
     def _init_new_watcher_peer_states(self) -> None:
         """Set up the watcher state of each syncable peer that has none yet,
@@ -1268,6 +1296,36 @@ class SyftboxManager(BaseModelCallbackMixin):
                     printed_reason = str(error)
                     print(f"Waiting for {peer_email}: {printed_reason}")
                 time.sleep(min(poll_interval, remaining_seconds))
+
+    def _wait_for_peer_request(
+        self,
+        peer_email: str,
+        timeout: float = DEFAULT_WAIT_TIMEOUT,
+        poll_interval: float = DEFAULT_POLL_INTERVAL,
+    ) -> None:
+        """Load the peers until ``peer_email`` shows as requesting or approved.
+
+        A DO that approved a request it could not see yet would find the peer's
+        channels gone at its next load, and remove the peer.
+
+        Raises:
+            TimeoutError: the request did not show within ``timeout`` seconds.
+        """
+
+        def find_request() -> bool | None:
+            self.load_peers()
+            peer = self.peer_manager.get_cached_peer(peer_email)
+            if peer is None:
+                return None
+            return True if peer.is_requested_by_peer or peer.is_approved else None
+
+        wait_for(
+            find_request,
+            f"the peer request of {peer_email}",
+            describe=lambda: "this client does not see it yet",
+            timeout=timeout,
+            poll_interval=poll_interval,
+        )
 
     def _send_file_change(self, path: str | Path, content: str):
         self.file_writer.write_file(path, content)

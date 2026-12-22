@@ -68,6 +68,14 @@ def print_peer_connection_established(peer_email: str) -> None:
     print("   Run client.sync() to start syncing.")
 
 
+def print_peer_removed(peer_email: str, deleted_received_data: bool) -> None:
+    print(f"\n⚠️  {peer_email} deleted its SyftBox, or stopped sharing it with you.")
+    print("   It is no longer your peer, and your folders with it are deleted.")
+    if deleted_received_data:
+        print("   So is the data you received from it, with the results of your jobs.")
+    print(f"   To connect again, run: client.add_peer('{peer_email}')")
+
+
 def print_peer_already_connected(peer_email: str, state: str) -> None:
     print(f"ℹ️  Already have a connection with {peer_email} (state: {state}).")
     print("   Use force=True to resend the request.")

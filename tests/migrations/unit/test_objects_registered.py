@@ -26,6 +26,7 @@ OWN_STATE_OBJECTS = {
     "RollingState",
     "StoredCheckpoint",
     "StoredRollingState",
+    "PeerRegistry",
 }
 
 

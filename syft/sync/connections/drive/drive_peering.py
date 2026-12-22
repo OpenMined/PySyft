@@ -8,8 +8,7 @@ feed fills, and else with a search.
 
 from __future__ import annotations
 
-import json
-from typing import TYPE_CHECKING, Any, Callable, Optional, cast
+from typing import TYPE_CHECKING, Callable, Optional, cast
 
 from pydantic import BaseModel, field_validator
 from syft_migration import MigrationError
@@ -25,8 +24,13 @@ from syft.sync.connections.drive.gdrive_retry import (
     execute_with_retries,
     raise_unavailable,
 )
-from syft.sync.connections.naming import PEERS_META_KEY, SYFT_PEERS_VERSION
 from syft.sync.connections.protocols import PeeringConnection
+from syft.sync.peers.peer import PeerState
+from syft.sync.peers.peer_registry import (
+    PeerRegistry,
+    PeerRegistryEntry,
+    load_peer_registry,
+)
 from syft.sync.version.exceptions import UnreadablePeerInfoError
 
 if TYPE_CHECKING:
@@ -58,22 +62,20 @@ class DrivePeeringConnection(PeeringConnection):
 
     def __init__(self, cached_client: DriveCachedClient):
         self._cached_client = cached_client
-        # SYFT_peers.json as loaded: peer email -> {"state", "public_encryption_bundle"},
-        # plus "_meta" -> {"version"}. None until the first read.
-        self._peers_json_cache: dict[str, dict[str, Any]] | None = None
+        # SYFT_peers.json as loaded. None until the first read.
+        self._peer_registry_cache: PeerRegistry | None = None
 
     def clone_for_thread(self) -> "DrivePeeringConnection":
         """Peering over a new Drive client, for use from another thread, with
         these caches."""
         clone = DrivePeeringConnection(self._cached_client.clone_for_thread())
-        clone._peers_json_cache = (
-            dict(self._peers_json_cache) if self._peers_json_cache is not None else None
-        )
+        if self._peer_registry_cache is not None:
+            clone._peer_registry_cache = self._peer_registry_cache.model_copy(deep=True)
         return clone
 
     def reset_caches(self) -> None:
         self._cached_client.reset_caches()
-        self._peers_json_cache = None
+        self._peer_registry_cache = None
 
     def whoami(self) -> str:
         """Return the email of the Google account behind the Drive service."""
@@ -103,6 +105,12 @@ class DrivePeeringConnection(PeeringConnection):
             outbox_id = self._cached_client.create_peer_datasite_folder(peer, "outbox")
         self._cached_client.client.add_permission(outbox_id, peer, write=True)
 
+    def close_channels(self, peer: str) -> None:
+        """Delete my inbox and outbox folders for peer's datasite, and forget
+        the ids of peer's folders for mine, which peer may have deleted."""
+        self._cached_client.delete_peer_datasite_folders(peer)
+        self._cached_client.forget_own_datasite_folder_ids(peer)
+
     def _get_peers_file_id(self) -> str | None:
         """Find SYFT_peers.json file in /SyftBox folder"""
         peers_file_filter = DriveFileFilter(
@@ -110,109 +118,107 @@ class DrivePeeringConnection(PeeringConnection):
         )
         return self._cached_client.find_file_id(peers_file_filter)
 
-    def _download_peers_json(self) -> dict[str, dict[str, Any]]:
-        """Fetch peers JSON from GDrive. Returns empty dict if not found.
-
-        Maps each peer email to ``{"state": str, "public_encryption_bundle":
-        dict}``, and ``_meta`` to ``{"version": int}``.
+    def _download_peer_registry(self) -> PeerRegistry:
+        """Fetch SYFT_peers.json from GDrive. An empty registry when there is
+        no file.
 
         Raises:
             ConnectionUnavailableError: when Drive cannot be reached.
-            ValueError: when the file is not valid JSON.
+            ValueError: when the file is not a PeerRegistry this client reads.
         """
         with raise_unavailable("Could not read the peers file from Drive."):
             file_id = self._get_peers_file_id()
             if file_id is None:
-                return {}
+                return PeerRegistry()
             file_data = self._cached_client.client.download_file(file_id)
         try:
-            return json.loads(file_data.decode("utf-8"))
+            return load_peer_registry(file_data)
         except ValueError as e:
             raise ValueError(f"Could not read the peers file: {e}") from e
 
-    def read_peer_registry(
-        self, force_download: bool = False
-    ) -> dict[str, dict[str, Any]]:
-        """Return peers JSON, using the in-memory cache when available."""
-        if self._peers_json_cache is not None and not force_download:
-            return self._peers_json_cache
-        self._peers_json_cache = self._download_peers_json()
-        return self._peers_json_cache
+    def read_peer_registry(self, force_download: bool = False) -> PeerRegistry:
+        """Return SYFT_peers.json, using the in-memory cache when available."""
+        if self._peer_registry_cache is not None and not force_download:
+            return self._peer_registry_cache
+        self._peer_registry_cache = self._download_peer_registry()
+        return self._peer_registry_cache
 
-    def _write_peers_json(self, peers_data: dict[str, dict[str, Any]]):
-        """Write peers JSON to GDrive. Creates or updates the file."""
-        peers_data = {
-            **peers_data,
-            PEERS_META_KEY: {"version": SYFT_PEERS_VERSION},
-        }
+    def _write_peer_registry(self, peer_registry: PeerRegistry) -> str:
+        """Write SYFT_peers.json to GDrive. Creates or updates the file."""
         syftbox_folder_id = self._cached_client.get_syftbox_folder_id()
         file_id = self._get_peers_file_id()
 
-        # Convert to JSON bytes
-        json_data = json.dumps(peers_data, indent=2)
+        json_data = peer_registry.model_dump_json(indent=2)
         file_payload, _ = self._cached_client.client.create_file_payload(json_data)
 
         if file_id is None:
             file_id = self._cached_client.create_file(
                 SYFT_PEERS_FILE, syftbox_folder_id, file_payload
             )
-            self._peers_json_cache = peers_data
-            return file_id
         else:
-            # Update existing file
             execute_with_retries(
                 self._cached_client.client.drive_service.files().update(
                     fileId=file_id, media_body=file_payload
                 )
             )
-            self._peers_json_cache = peers_data
-            return file_id
+        self._peer_registry_cache = peer_registry
+        return file_id
 
     def update_peer_registry(
         self,
         peer: str,
         state: str,
         public_encryption_bundle: dict | None = None,
+        syftbox_id: str | None = None,
+        force_download: bool = False,
     ):
-        """Update a single peer's state in the JSON file.
+        """Update a single peer's state in SYFT_peers.json.
 
-        Preserves existing fields when updating state.
+        Preserves existing fields when updating state. ``force_download`` reads
+        the file again first, so the write keeps what another process wrote.
         """
-        peers_data = self.read_peer_registry()
-        existing = peers_data.get(peer, {})
-        existing["state"] = state
+        peer_registry = self.read_peer_registry(force_download=force_download)
+        new_state = PeerState(state)
+        entry = peer_registry.peers.setdefault(peer, PeerRegistryEntry(state=new_state))
+        entry.state = new_state
         if public_encryption_bundle is not None:
-            existing["public_encryption_bundle"] = public_encryption_bundle
-        peers_data[peer] = existing
-        self._write_peers_json(peers_data)
+            entry.public_encryption_bundle = public_encryption_bundle
+        if syftbox_id is not None:
+            entry.syftbox_id = syftbox_id
+        self._write_peer_registry(peer_registry)
 
-    def incoming_peer_requests(self) -> list[str]:
-        """Get list of pending peer requests.
+    def record_syftbox_ids(self, syftbox_id_by_peer: dict[str, str]) -> None:
+        """Record the SyftBox id of each peer, in one read and one write of
+        SYFT_peers.json. The file is read again first, so the write keeps what
+        another process wrote."""
+        peer_registry = self.read_peer_registry(force_download=True)
+        for peer, syftbox_id in syftbox_id_by_peer.items():
+            # Another process may have removed the peer since this one loaded it.
+            if peer in peer_registry.peers:
+                peer_registry.peers[peer].syftbox_id = syftbox_id
+        self._write_peer_registry(peer_registry)
 
-        Lists the syft_datasite#version#{self}#... folders that peers own: the
-        peers who made folders for our datasite. Filters out already-accepted
-        or rejected peers from SYFT_peers.json.
+    def remove_from_peer_registry(self, peer: str) -> None:
+        """Delete the entry of ``peer`` from SYFT_peers.json. The file is read
+        again first, so the write keeps what another process wrote."""
+        peer_registry = self.read_peer_registry(force_download=True)
+        peer_registry.peers.pop(peer, None)
+        self._write_peer_registry(peer_registry)
+
+    def peers_with_channels_to_me(self) -> set[str]:
+        """Get the peers who created folders for our datasite.
+
+        Lists the syft_datasite#version#{self}#... folders that peers own. A
+        peer's folders count only when the peer owns them.
         """
         peer_folders = self._cached_client.list_peer_folders(
             (f"{GDRIVE_P2P_FOLDER_DATASITE_PREFIX}#", f"#{self._cached_client.email}#")
         )
-        all_peers = {
+        return {
             GdriveP2PFolder.from_name(cast(str, f.name)).peer_email
             for f in peer_folders
             if self._is_own_inbox_outbox_folder(cast(str, f.name), f.owner_email)
         }
-
-        peers_data = self.read_peer_registry()
-        pending_peers = []
-        for peer_email in all_peers:
-            undecided = peers_data.get(peer_email, {}).get("state") not in [
-                "accepted",
-                "rejected",
-            ]
-            if undecided:
-                pending_peers.append(peer_email)
-
-        return pending_peers
 
     def _is_own_inbox_outbox_folder(self, name: str, owner_email: str | None) -> bool:
         """Whether the folder ``name``, owned by ``owner_email``, is an inbox or

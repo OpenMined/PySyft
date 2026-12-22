@@ -26,6 +26,7 @@ from syft.sync.connections.types import MessageKind, RawMessage, SendStatus
 
 if TYPE_CHECKING:
     from syft.sync.connections.base_connection import FileCollection
+    from syft.sync.peers.peer_registry import PeerRegistry
     from syft.sync.version.peer_info import PeerInfo
 
 # How far before ``after`` a connection that can return processed messages
@@ -323,7 +324,12 @@ class PeeringConnection(RouterConnection, ABC):
         """Create the message channels with ``peer`` and let it write to them."""
 
     @abstractmethod
-    def incoming_peer_requests(self) -> list[str]:
+    def close_channels(self, peer: str) -> None:
+        """Delete the message channels that I opened with ``peer``, and forget
+        what I know of the channels ``peer`` opened with me."""
+
+    @abstractmethod
+    def peers_with_channels_to_me(self) -> set[str]:
         """Emails of peers who opened channels towards me."""
 
     @abstractmethod
@@ -334,14 +340,32 @@ class PeeringConnection(RouterConnection, ABC):
 
     # -- peer list (SYFT_peers.json) -------------------------------------------
     @abstractmethod
-    def read_peer_registry(self, force_download: bool = False) -> dict:
-        """My record of every peer and its state, keyed by email."""
+    def read_peer_registry(self, force_download: bool = False) -> "PeerRegistry":
+        """My record of every peer, SYFT_peers.json."""
 
     @abstractmethod
     def update_peer_registry(
-        self, peer: str, state: str, public_encryption_bundle: dict | None = None
+        self,
+        peer: str,
+        state: str,
+        public_encryption_bundle: dict | None = None,
+        syftbox_id: str | None = None,
+        force_download: bool = False,
     ) -> None:
-        """Record ``peer``'s state, and its key bundle when given."""
+        """Record ``peer``'s state, and its key bundle and SyftBox id when given.
+
+        ``force_download`` reads the registry again first, so the write keeps
+        what another process wrote.
+        """
+
+    @abstractmethod
+    def record_syftbox_ids(self, syftbox_id_by_peer: dict[str, str]) -> None:
+        """Record the SyftBox id of each peer (peer email -> SyftBox id) in
+        one write, keeping what another process wrote."""
+
+    @abstractmethod
+    def remove_from_peer_registry(self, peer: str) -> None:
+        """Delete my record of ``peer``, keeping what another process wrote."""
 
     # -- key bundles -----------------------------------------------------------
     @abstractmethod

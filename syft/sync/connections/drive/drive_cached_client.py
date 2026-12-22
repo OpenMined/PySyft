@@ -573,6 +573,26 @@ class DriveCachedClient:
         )
         return self.create_folder(folder.as_string(), self.get_syftbox_folder_id())
 
+    def delete_peer_datasite_folders(self, peer_email: str) -> None:
+        """Delete my inbox and outbox folders for peer's datasite, with my files
+        in them, from Drive and the cache. Drive moves the files of the peer
+        there to the root of its My Drive."""
+        folder_ids = [
+            self.get_peer_datasite_inbox_id(peer_email),
+            self.get_peer_datasite_outbox_id(peer_email),
+        ]
+        self.delete_files([fid for fid in folder_ids if fid is not None])
+
+    def forget_own_datasite_folder_ids(self, peer_email: str) -> None:
+        """Drop the folders peer made for my datasite from the cache, so the
+        next lookup finds the folders peer makes next."""
+        peer_folder_filter = DriveFileFilter(
+            name_contains=(f"{GDRIVE_P2P_FOLDER_DATASITE_PREFIX}#", f"#{self.email}#"),
+            owner_email=peer_email,
+            is_folder=True,
+        )
+        self.cache.remove([f.file_id for f in self.cache.find(peer_folder_filter)])
+
     def find_p2p_folder_id(
         self,
         datasite_email: str,
