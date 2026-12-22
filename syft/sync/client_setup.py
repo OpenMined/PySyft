@@ -65,10 +65,7 @@ class LoginConfig:
         first. Each connection config names its login class: Google Drive for
         drive_only, Firebase for webrtc_only, and both for webrtc_with_drive."""
         router_config = self.manager_config.connection_router_config
-        transport_configs = [router_config.peering_con]
-        for connection_config in router_config.connection_configs():
-            if connection_config not in transport_configs:
-                transport_configs.append(connection_config)
+        transport_configs = router_config.transport_configs()
         return [self._transport_login(config) for config in transport_configs]
 
     def peering_login(self) -> TransportLogin:

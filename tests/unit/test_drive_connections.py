@@ -16,6 +16,7 @@ from unittest.mock import Mock
 import pytest
 from googleapiclient.errors import HttpError
 
+from syft.sync.connections.drive.drive_connections import DriveTransport
 import syft.sync.connections.connection_router as connection_router_module
 from syft.sync.connections.connection_router import ConnectionRouter
 from syft.sync.connections.drive import drive_p2p, mock_drive_service
@@ -91,7 +92,7 @@ def pair():
 
 def test_drive_connections_do_every_job():
     do_cached_client, _ = pair_with_mock_service(DO, DS)
-    connections = SyftboxManager._drive_connections(do_cached_client)
+    connections = DriveTransport(do_cached_client).connections()
     assert isinstance(connections, Connections)
     assert isinstance(connections.p2p_con, P2PConnection)
     assert isinstance(connections.owner_store_con, OwnerStoreConnection)
@@ -821,8 +822,10 @@ def test_peering_publishes_peer_info_the_peer_can_read(pair):
 def _router_with_mock_p2p():
     do_cached_client, _ = pair_with_mock_service(DO, DS)
     p2p = Mock(spec=DriveP2PConnection)
-    connections = SyftboxManager._drive_connections(do_cached_client).model_copy(
-        update={"p2p_con": p2p}
+    connections = (
+        DriveTransport(do_cached_client)
+        .connections()
+        .model_copy(update={"p2p_con": p2p})
     )
     router = ConnectionRouter(
         connections=connections, peer_store=_store_knowing(DO, DS)

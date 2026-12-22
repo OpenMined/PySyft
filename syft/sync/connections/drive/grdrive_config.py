@@ -4,12 +4,15 @@ from typing import ClassVar
 from pydantic import field_validator
 
 from syft.sync.connections.base_connection import ConnectionConfig, TransportLogin
+from syft.sync.connections.protocols import Transport
+from syft.sync.connections.drive.drive_connections import DriveTransport
 from syft.sync.connections.drive.drive_login import DriveLogin
 from syft.sync.utils.syftbox_utils import lowercase_email
 
 
 class GdriveConnectionConfig(ConnectionConfig):
     login_class: ClassVar[type[TransportLogin]] = DriveLogin
+    transport_class: ClassVar[type[Transport]] = DriveTransport
     transport_name: ClassVar[str] = "Google Drive"
     stores_owner_state: ClassVar[bool] = True
     carries_collections: ClassVar[bool] = True

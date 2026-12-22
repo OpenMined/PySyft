@@ -9,7 +9,9 @@ from typing import ClassVar
 from pydantic import ConfigDict, ValidationInfo, field_validator
 
 from syft.sync.connections.base_connection import ConnectionConfig, TransportLogin
+from syft.sync.connections.protocols import Transport
 from syft.sync.connections.webrtc.firebase.firebase_login import FirebaseLogin
+from syft.sync.connections.webrtc.webrtc_transport import WebRTCTransport
 
 
 class WebRTCConfig(ConnectionConfig):
@@ -18,6 +20,7 @@ class WebRTCConfig(ConnectionConfig):
 
     model_config = ConfigDict(frozen=True)
     login_class: ClassVar[type[TransportLogin]] = FirebaseLogin
+    transport_class: ClassVar[type[Transport]] = WebRTCTransport
     transport_name: ClassVar[str] = "WebRTC"
     # A WebRTC client has no store, and no collections yet.
     stores_owner_state: ClassVar[bool] = False

@@ -1,8 +1,11 @@
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import ClassVar, Self
+from typing import TYPE_CHECKING, ClassVar, Self
 
 from pydantic import BaseModel
+
+if TYPE_CHECKING:
+    from syft.sync.connections.protocols import Transport
 
 
 class FileCollection(BaseModel):
@@ -51,6 +54,7 @@ class ConnectionConfig(BaseModel):
     as ``GdriveConnectionConfig``."""
 
     login_class: ClassVar[type[TransportLogin]]
+    transport_class: ClassVar[type["Transport"]]
     # The name of the transport in messages, such as "Google Drive".
     transport_name: ClassVar[str]
     # Whether an owner store over this transport keeps the owner state: the

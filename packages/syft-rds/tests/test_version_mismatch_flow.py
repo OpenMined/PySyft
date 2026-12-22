@@ -7,6 +7,7 @@ earlier version are reused so a peer that has not upgraded still finds them.
 
 from unittest.mock import patch
 
+from syft.sync.connections.drive.drive_connections import DriveTransport
 from syft.sync.connections.drive.drive_peering import DrivePeeringConnection
 from syft.sync.connections.drive.gdrive_client import GOOGLE_FOLDER_MIME_TYPE
 from syft.sync.connections.drive.drive_cached_client import (
@@ -22,7 +23,6 @@ from syft.version import SYFT_VERSION
 
 from dataset_test_utils import create_test_project_folder, create_tmp_dataset_files
 from syft.sync.connections.drive.drive_connections import drive_cached_client_of
-from syft.sync.syftbox_manager import SyftboxManager
 
 NEW_VERSION = "99.0.0"
 
@@ -76,7 +76,7 @@ def _reinitialize_manager(
     mock_service = MockDriveService(backing_store, email)
     cached_client = DriveCachedClient.from_service(email, mock_service)
     manager = SyftRDSClient.from_config(
-        config, SyftboxManager._drive_connections(cached_client)
+        config, DriveTransport(cached_client).connections()
     )
 
     if has_ds_role:

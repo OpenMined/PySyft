@@ -1,10 +1,10 @@
 from syft_rds import SyftRDSClientConfig
+from syft.sync.connections.drive.drive_connections import DriveTransport
 from syft.sync.connections.drive.mock_drive_service import (
     MockDriveBackingStore,
     MockDriveService,
 )
 from syft.sync.connections.drive.drive_cached_client import DriveCachedClient
-from syft.sync.syftbox_manager import SyftboxManager
 from syft.sync.connections.protocols import Connections
 
 
@@ -71,9 +71,7 @@ def create_clients(configs) -> tuple:
 
 def _mock_connections(backing_store: MockDriveBackingStore, email: str) -> Connections:
     service = MockDriveService(backing_store, email)
-    return SyftboxManager._drive_connections(
-        DriveCachedClient.from_service(email, service)
-    )
+    return DriveTransport(DriveCachedClient.from_service(email, service)).connections()
 
 
 def setup_callbacks(managers: tuple):

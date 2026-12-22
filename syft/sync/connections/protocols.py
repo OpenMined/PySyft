@@ -25,7 +25,10 @@ from syft.sync.platforms.base_platform import BasePlatform
 from syft.sync.connections.types import MessageKind, RawMessage, SendStatus
 
 if TYPE_CHECKING:
-    from syft.sync.connections.base_connection import FileCollection
+    from syft.sync.connections.base_connection import (
+        ConnectionConfig,
+        FileCollection,
+    )
     from syft.sync.version.peer_info import PeerInfo
 
 # How far before ``after`` a connection that can return processed messages
@@ -448,3 +451,20 @@ class Connections(BaseModel):
     def all(self) -> list[RouterConnection]:
         """The connections, in ``CONNECTION_FIELDS`` order."""
         return [getattr(self, name) for name in CONNECTION_FIELDS]
+
+
+class Transport(ABC):
+    """The connections of a client over one transport, such as Google Drive or
+    WebRTC. Each ``ConnectionConfig`` names its transport class."""
+
+    @classmethod
+    @abstractmethod
+    def from_config(
+        cls, config: ConnectionConfig, email: str, syftbox_folder: Path
+    ) -> Self:
+        """Return the transport of ``config`` for the client of ``email``."""
+
+    @abstractmethod
+    def connections(self) -> Connections:
+        """Return a connection over this transport for each job of the
+        router. Call it once."""
