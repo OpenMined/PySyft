@@ -103,6 +103,7 @@ def test_do_cache_aware_sync_gdrive():
         check_versions=False,
     )
     new_do_manager = SyftboxManager.from_config(new_do_config)
+    new_do_manager.start_connections()
 
     # Verify the new manager's cache loaded existing events from disk
     new_cache = new_do_manager.datasite_owner_syncer.event_cache
@@ -204,6 +205,7 @@ def test_ds_cache_aware_sync_gdrive():
         check_versions=False,
     )
     new_ds_manager = SyftboxManager.from_config(new_ds_config)
+    new_ds_manager.start_connections()
     # A new login finds the DO's peer info with Drive's search, which can take
     # 1-2 minutes to show a file that another account shared.
     new_ds_manager.wait_until_peered(EMAIL_DO, poll_interval=TEST_PAIR_POLL_INTERVAL)

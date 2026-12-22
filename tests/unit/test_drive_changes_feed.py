@@ -59,18 +59,14 @@ def test_peering_and_sync_work_while_search_hides_shared_files():
     assert len(ds_cache.rolling_state_per_peer[DO].events) == 1
 
 
-def test_feed_without_bookmark_warns_then_reads_changes():
+def test_feed_read_without_bookmark_raises():
     ds_manager, _ = SyftboxManager.pair_with_mock_drive_service_connection(
         email1=DO, email2=DS, add_peers=False
     )
-    cached_client = _cached_client(ds_manager)
-    late_feed = DriveChangesFeedAPI(cached_client.client)
-    with pytest.warns(UserWarning, match="bookmark only now"):
-        assert late_feed.read_new_changes() == []
-    store = cached_client.client.drive_service._backing_store
-    store.add_file(MockDriveFile(name="new_file", owners=[{"emailAddress": DS}]))
+    unstarted_feed = DriveChangesFeedAPI(_cached_client(ds_manager).client)
 
-    assert [c.name for c in late_feed.read_new_changes()] == ["new_file"]
+    with pytest.raises(RuntimeError, match="start_connections"):
+        unstarted_feed.read_new_changes()
 
 
 def test_removed_peer_info_file_is_not_read_again():

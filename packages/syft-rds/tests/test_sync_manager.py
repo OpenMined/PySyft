@@ -1272,6 +1272,8 @@ def test_in_memory_connection_load_state():
     ds_manager2 = SyftRDSClient.from_config(
         ds_config2, DriveTransport(ds_cached_client2).connections()
     )
+    do_manager2.sync_engine.start_connections()
+    ds_manager2.sync_engine.start_connections()
 
     # Load peers
     do_manager2.load_peers()

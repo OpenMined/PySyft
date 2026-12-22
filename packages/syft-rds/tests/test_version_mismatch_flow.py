@@ -78,6 +78,7 @@ def _reinitialize_manager(
     manager = SyftRDSClient.from_config(
         config, DriveTransport(cached_client).connections()
     )
+    manager.sync_engine.start_connections()
 
     if has_ds_role:
         manager.sync_engine.file_writer.add_callback(
