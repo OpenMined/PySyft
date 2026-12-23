@@ -89,11 +89,11 @@ An events message is a `.tar.gz` file named `syfteventsmessagev3_{timestamp}_{uu
 proposal file name starts with `msgv2`. Before a message is sent to a peer, it is converted to the
 protocol version the peer speaks, and encrypted when the pair uses encryption.
 
-The layout of an events message depends on the syft protocol of the pair. From protocol 1, it holds
+The layout of an events message follows from its object version. A `FileChangeEventsMessageV1` holds
 `message.json`, the message without the content of its events, and a `content/<event id>` file for
-each change, the same layout as the local copy of the DS. In protocol 0, it holds one JSON with the
-content of each event inside it, binary content in base64. A client reads both layouts. The DO sends
-the protocol 0 layout to a peer whose protocol it does not know yet.
+each change, the same layout as the local copy of the DS. A `FileChangeEventsMessageV0`, which a
+peer on protocol 0 gets, holds one JSON with the content of each event inside it, binary content in
+base64. The JSON names the version, so a client knows how to read the rest.
 
 ## Finding folders and files on Drive
 

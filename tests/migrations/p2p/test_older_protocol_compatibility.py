@@ -104,10 +104,10 @@ def test_events_message_reads_and_round_trips(fixture: Path):
 
     # Upgrade-on-write: what the current code re-emits, as either protocol
     # sends it, carries identity fields.
-    for rewritten in (message.as_compressed_data(), message.as_content_archive()):
-        assert "canonical_name" in _events_message_json(rewritten)
-        restored = FileChangeEventsMessage.from_compressed_data(rewritten)
-        assert restored.events == message.events
+    rewritten = message.as_compressed_data()
+    assert "canonical_name" in _events_message_json(rewritten)
+    restored = FileChangeEventsMessage.from_compressed_data(rewritten)
+    assert restored.events == message.events
 
 
 @released_fixtures

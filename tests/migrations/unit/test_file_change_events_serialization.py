@@ -13,6 +13,7 @@ from syft.sync.events.file_change_event import (
     FileChangeEvent,
     FileChangeEventsMessage,
     FileChangeEventsMessageV0,
+    FileChangeEventsMessageV1,
     FileChangeEventV0,
 )
 from syft.sync.messages.proposed_filechange import ProposedFileChange
@@ -22,9 +23,8 @@ from syft_migration import MigrationError
 from tests.unit.utils import memory_checkpoint_state_folder
 
 DO_EMAIL = "do@test.org"
-# The two layouts of an events message: protocol 0 and protocol 1.
-LAYOUTS = pytest.mark.parametrize(
-    "layout", ["as_compressed_data", "as_content_archive"]
+MESSAGE_VERSIONS = pytest.mark.parametrize(
+    "message_class", [FileChangeEventsMessageV0, FileChangeEventsMessageV1]
 )
 
 
@@ -45,7 +45,7 @@ def _make_event(content) -> FileChangeEvent:
 def test_envelope_registered_items_not():
     assert client_registry.versions("FileChangeEventsMessage")
     assert not client_registry.versions("FileChangeEvent")
-    assert FileChangeEventsMessage is FileChangeEventsMessageV0
+    assert FileChangeEventsMessage is FileChangeEventsMessageV1
     assert FileChangeEvent is FileChangeEventV0
 
 
@@ -81,12 +81,12 @@ def _content_archive(
     return archive
 
 
-@LAYOUTS
-def test_round_trip_text_binary_and_deletion(layout):
+@MESSAGE_VERSIONS
+def test_round_trip_text_binary_and_deletion(message_class):
     for content in ["hello", b"\x00\x01binary", None]:
-        original = FileChangeEventsMessage(events=[_make_event(content)])
+        original = message_class(events=[_make_event(content)])
         restored = FileChangeEventsMessage.from_compressed_data(
-            getattr(original, layout)()
+            original.as_compressed_data()
         )
         assert restored.events[0].content == content
         assert restored.events[0].content_type == original.events[0].content_type
@@ -116,7 +116,7 @@ def test_identity_fields_on_the_wire():
         FileChangeEventsMessage(events=[_make_event("x")]).model_dump_json()
     )
     assert data["canonical_name"] == "FileChangeEventsMessage"
-    assert data["version"] == "0"
+    assert data["version"] == "1"
 
 
 def test_blob_without_identity_fields_refused():
@@ -162,7 +162,7 @@ def test_content_archive_keeps_content_out_of_json():
     )
     message = FileChangeEventsMessage(events=[text, binary, delete])
 
-    files = _archive_files_by_name(message.as_content_archive())
+    files = _archive_files_by_name(message.as_compressed_data())
 
     message_json = json.loads(files.pop(MESSAGE_JSON_NAME))
     assert all("content" not in event for event in message_json["events"])
@@ -172,18 +172,18 @@ def test_content_archive_keeps_content_out_of_json():
     }
 
 
-@LAYOUTS
-def test_extract_events_writes_content_to_folder(layout):
+@MESSAGE_VERSIONS
+def test_extract_events_writes_content_to_folder(message_class):
     text, binary, delete = (
         _make_event("hello"),
         _make_event(b"\x00\xff"),
         _make_event(None),
     )
-    message = FileChangeEventsMessage(events=[text, binary, delete])
+    message = message_class(events=[text, binary, delete])
     checkpoint_state_folder = memory_checkpoint_state_folder(DO_EMAIL)
 
     stored = FileChangeEventsMessage.extract_events(
-        io.BytesIO(getattr(message, layout)()), checkpoint_state_folder
+        io.BytesIO(message.as_compressed_data()), checkpoint_state_folder
     )
 
     assert [e.id for e in stored] == [text.id, binary.id, delete.id]

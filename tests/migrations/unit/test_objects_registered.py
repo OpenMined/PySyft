@@ -4,7 +4,7 @@ import syft
 from syft.migrations.registry import client_registry, own_state_registry
 from syft.sync.events.file_change_event import (
     FileChangeEventsMessage,
-    FileChangeEventsMessageV0,
+    FileChangeEventsMessageV1,
 )
 from syft.sync.messages.proposed_filechange import (
     ProposedFileChangesMessage,
@@ -36,7 +36,7 @@ def test_versioned_objects_registered_and_aliased():
 
     # The current-version aliases resolve to the latest class of each object.
     assert VersionInfo is VersionInfoV0
-    assert FileChangeEventsMessage is FileChangeEventsMessageV0
+    assert FileChangeEventsMessage is FileChangeEventsMessageV1
     assert ProposedFileChangesMessage is ProposedFileChangesMessageV0
 
     # The protocol schema covers every object and resolves a current version.

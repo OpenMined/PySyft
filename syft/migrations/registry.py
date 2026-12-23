@@ -20,10 +20,6 @@ PROTOCOL_NAME = "syft"
 # Incrementing version of the syft protocol.
 SYFT_CLIENT_PROTOCOL_VERSION = "1"
 
-# The first syft protocol whose events messages carry the content of each change
-# as its own file (``FileChangeEventsMessage.as_content_archive()``).
-EVENTS_CONTENT_FILES_PROTOCOL_VERSION = "1"
-
 # Oldest syft protocol this release still reads. "0" refuses no peer.
 # Raise it only when the code drops support for a released protocol, because a
 # peer below the floor cannot exchange syft messages with this release.
@@ -43,8 +39,8 @@ client_registry = MigrationRegistry(
 client_migration_service = MigrationService(registry=client_registry)
 
 
-def load_current(data: dict, canonical_name: str) -> MigratableObject:
-    """Load ``data`` as a ``canonical_name`` and migrate it to the latest version.
+def get_versioned_class(data: dict, canonical_name: str) -> type[MigratableObject]:
+    """The class of the ``canonical_name`` version that ``data`` names.
 
     Raises:
         MigrationError: when ``data`` is not a ``canonical_name`` of a version this
@@ -56,7 +52,17 @@ def load_current(data: dict, canonical_name: str) -> MigratableObject:
             f"Expected a {canonical_name}, found "
             f"{found if found else 'data without identity fields'}"
         )
-    obj = client_migration_service.load(data)
+    return client_registry.get_class(canonical_name, data.get("version"))
+
+
+def load_current(data: dict, canonical_name: str) -> MigratableObject:
+    """Load ``data`` as a ``canonical_name`` and migrate it to the latest version.
+
+    Raises:
+        MigrationError: when ``data`` is not a ``canonical_name`` of a version this
+            release knows, such as a file written by an unsupported syft release.
+    """
+    obj = get_versioned_class(data, canonical_name).model_validate(data)
     return client_migration_service.migrate(
         obj, client_registry.latest_version(canonical_name)
     )

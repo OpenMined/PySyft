@@ -25,7 +25,6 @@ import pytest
 from syft.migrations import SYFT_CLIENT_PROTOCOL_VERSION, client_registry
 from syft.sync.events.file_change_event import (
     MESSAGE_JSON_NAME,
-    FileChangeEventsMessageV0,
     FileChangeEventV0,
 )
 from syft.sync.messages.proposed_filechange import ProposedFileChangesMessageV0
@@ -64,51 +63,40 @@ def pair(request):
 
 
 @pytest.fixture
-def v1_wire_envelopes():
-    """Throwaway V1 envelope classes, as the next release would ship them.
+def proposed_message_v1():
+    """A throwaway V1 of the proposals message, as the next release would ship it.
 
-    Subclassing a registered class inherits its registry, so these register
-    into the global client_registry; the teardown pops them back out so no
-    other test sees a version "1" (the registry has no deregister API).
+    Subclassing a registered class inherits its registry, so it registers into
+    the global client_registry; the teardown pops it back out so no other test
+    sees a version "1" (the registry has no deregister API).
     """
+    canonical_name = "ProposedFileChangesMessage"
 
     class ProposedFileChangesMessageV1(ProposedFileChangesMessageV0):
         version: str = "1"
 
-    class FileChangeEventsMessageV1(FileChangeEventsMessageV0):
-        version: str = "1"
-
-    for canonical_name, v0, v1 in (
-        (
-            "ProposedFileChangesMessage",
-            ProposedFileChangesMessageV0,
-            ProposedFileChangesMessageV1,
+    client_registry.register_migration(
+        canonical_name=canonical_name,
+        from_version="0",
+        to_version="1",
+        fn=lambda obj: ProposedFileChangesMessageV1(
+            **obj.model_dump(exclude={"version"})
         ),
-        (
-            "FileChangeEventsMessage",
-            FileChangeEventsMessageV0,
-            FileChangeEventsMessageV1,
+    )
+    client_registry.register_migration(
+        canonical_name=canonical_name,
+        from_version="1",
+        to_version="0",
+        fn=lambda obj: ProposedFileChangesMessageV0(
+            **obj.model_dump(exclude={"version"})
         ),
-    ):
-        client_registry.register_migration(
-            canonical_name=canonical_name,
-            from_version="0",
-            to_version="1",
-            fn=lambda obj, v1=v1: v1(**obj.model_dump(exclude={"version"})),
-        )
-        client_registry.register_migration(
-            canonical_name=canonical_name,
-            from_version="1",
-            to_version="0",
-            fn=lambda obj, v0=v0: v0(**obj.model_dump(exclude={"version"})),
-        )
+    )
 
-    yield ProposedFileChangesMessageV1, FileChangeEventsMessageV1
+    yield ProposedFileChangesMessageV1
 
-    for canonical_name in ("ProposedFileChangesMessage", "FileChangeEventsMessage"):
-        client_registry.objects[canonical_name].pop("1", None)
-        client_registry.migrations.get(canonical_name, {}).pop(("0", "1"), None)
-        client_registry.migrations.get(canonical_name, {}).pop(("1", "0"), None)
+    client_registry.objects[canonical_name].pop("1")
+    client_registry.migrations[canonical_name].pop(("0", "1"))
+    client_registry.migrations[canonical_name].pop(("1", "0"))
 
 
 def _wire_version(manager, peer_email: str, raw: bytes) -> str:
@@ -141,14 +129,13 @@ def _raw_outbox_versions(ds_manager, do_email: str) -> list[str]:
 
 
 def test_v1_proposal_downgrades_for_protocol0_peer(
-    pair, v1_wire_envelopes, advertised_schemas
+    pair, proposed_message_v1, advertised_schemas
 ):
     ds_manager, do_manager = pair
-    v1_proposed, _ = v1_wire_envelopes
     # The DO advertises client protocol 0, which knows message version 0 only.
     advertised_schemas[do_manager.email, "syft"] = _client_schema("0")
 
-    message = v1_proposed(**mock_message().model_dump(exclude={"version"}))
+    message = proposed_message_v1(**mock_message().model_dump(exclude={"version"}))
     ds_manager._connection_router.watcher_send_proposed_file_changes_message(
         do_manager.email, message
     )
@@ -159,16 +146,12 @@ def test_v1_proposal_downgrades_for_protocol0_peer(
     )
 
 
-def test_v1_events_message_downgrades_for_protocol0_peer(
-    pair, v1_wire_envelopes, advertised_schemas
-):
+def test_v1_events_message_downgrades_for_protocol0_peer(pair, advertised_schemas):
     ds_manager, do_manager = pair
-    _, v1_events = v1_wire_envelopes
     advertised_schemas[ds_manager.email, "syft"] = _client_schema("0")
 
-    message = v1_events(
-        **get_mock_events_messages(1)[0].model_dump(exclude={"version"})
-    )
+    [message] = get_mock_events_messages(1)
+    assert message.version == "1"
     do_manager._connection_router.owner_write_event_messages_to_outbox(
         ds_manager.email, message
     )

@@ -20,7 +20,11 @@ from syft.sync.checkpoints.rolling_state import (
 from syft.sync.connections.exceptions import ConnectionUnavailableError
 from syft.sync.connections.types import MessageKind
 from syft.sync.encryption_policy import EncryptionPolicy
-from syft.sync.events.file_change_event import FileChangeEvent, FileChangeEventsMessage
+from syft.sync.events.file_change_event import (
+    FileChangeEvent,
+    FileChangeEventsMessage,
+    FileChangeEventsMessageV0,
+)
 from syft.sync.syftbox_manager import SyftboxManager, SyftboxManagerConfig
 from syft.sync.sync.caches import datasite_watcher_cache
 from syft.sync.sync.caches.cache_file_writer_connection import (
@@ -464,13 +468,14 @@ def test_do_state_saved_under_email_without_case(monkeypatch):
 
 def test_message_with_change_without_content_skipped():
     ds_manager, do_manager = _pair_on_disk()
-    bad_message = FileChangeEventsMessage(
+    bad_message = FileChangeEventsMessageV0(
         events=[
             get_mock_event(f"{do_manager.email}/no_content.txt"),
             get_mock_event(f"{do_manager.email}/beside_bad_change.txt"),
         ]
     )
     # The model refuses a change without content, so only raw bytes carry one.
+    # Version 0 has the content inside the JSON.
     data = json.loads(bad_message.model_dump_json())
     data["events"][0]["content"] = None
     do_manager._connection_router.connections.p2p_con.send(

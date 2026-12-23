@@ -75,7 +75,7 @@ The `syft` package keeps `VersionInfo` in one file, `syft/sync/version/version_i
 
 ## Worked example
 
-Every object in the repository has one version, `"0"`. Take a next version of `VersionInfo` as the example. V1 adds a field. Therefore the upgrade migration sets a default value for the field, and the downgrade migration removes it.
+Take a next version of `VersionInfo` as the example. V1 adds a field. Therefore the upgrade migration sets a default value for the field, and the downgrade migration removes it.
 
 `VersionInfo` is also a special case. A peer reads `SYFT_version.json` to learn the protocol that this client speaks. Every supported client must parse every newer version of that file. A new version of `VersionInfo` can therefore add an optional field only.
 

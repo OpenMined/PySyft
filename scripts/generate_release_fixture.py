@@ -109,10 +109,9 @@ def main() -> None:
         proposed.as_compressed_data()
     )
 
-    # As this release sends it to a peer on its own protocol.
     events = build_events_message(proposed)
     (target / events.message_filepath.as_string()).write_bytes(
-        events.as_content_archive()
+        events.as_compressed_data()
     )
 
     print(f"Wrote {target}")

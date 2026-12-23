@@ -11,7 +11,6 @@ from pydantic import BaseModel
 from syft_migration import MigratableObject, protocol_version_at_least
 
 from syft.migrations import (
-    EVENTS_CONTENT_FILES_PROTOCOL_VERSION,
     PROTOCOL_NAME,
     SYFT_CLIENT_PROTOCOL_VERSION,
     client_migration_service,
@@ -191,24 +190,12 @@ class ConnectionRouter(BaseModel):
         self, recipient_email: str, events_message: FileChangeEventsMessage
     ) -> SendStatus:
         events_message = self._downgrade_for_peer(events_message, recipient_email)
-        data = self._serialize_events_message_for_peer(events_message, recipient_email)
+        data = events_message.as_compressed_data()
         data = self.peer_store.encrypt_if_needed(recipient_email, data)
         fname = events_message.message_filepath.as_string()
         return self.connections.p2p_con.send(
             recipient_email, fname, data, MessageKind.FILE_EVENTS
         )
-
-    def _serialize_events_message_for_peer(
-        self, events_message: FileChangeEventsMessage, recipient_email: str
-    ) -> bytes:
-        """``events_message`` as the protocol of the pair sends it. A peer
-        whose protocol is not known yet gets the protocol 0 layout, which
-        every release reads."""
-        if self.pair_speaks_protocol(
-            recipient_email, EVENTS_CONTENT_FILES_PROTOCOL_VERSION
-        ):
-            return events_message.as_content_archive()
-        return events_message.as_compressed_data()
 
     def watcher_receive_events_messages(
         self,
