@@ -290,13 +290,13 @@ def memory_checkpoint_state_folder(peer_email: str) -> CheckpointStateFolder:
     )
 
 
-def outbox_events(
+def read_outbox_events(
     router: ConnectionRouter, do_email: str
 ) -> list[list[StoredFileChangeEvent]]:
     """The events of each message that ``do_email`` put in the outbox for the
     client of ``router``, with their content in a folder in memory."""
-    folder = memory_checkpoint_state_folder(do_email)
-    received = router.watcher_receive_events_messages(do_email, folder)
+    checkpoint_state_folder = memory_checkpoint_state_folder(do_email)
+    received = router.watcher_receive_events_messages(do_email, checkpoint_state_folder)
     return [events for _, events in received]
 
 
@@ -305,9 +305,9 @@ def apply_events_message(
 ) -> None:
     """Apply ``message`` from ``peer_email`` as ``cache`` receives it: the
     content of its changes goes to the checkpoint state folder of the peer first."""
-    folder = cache._local_checkpoint_state_folder(peer_email)
+    checkpoint_state_folder = cache._local_checkpoint_state_folder(peer_email)
     archive = io.BytesIO(message.as_content_archive())
-    events = FileChangeEventsMessage.read_stored_events(archive, folder)
+    events = FileChangeEventsMessage.extract_events(archive, checkpoint_state_folder)
     cache.apply_events(events, peer_email)
 
 

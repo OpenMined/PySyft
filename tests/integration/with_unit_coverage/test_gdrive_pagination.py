@@ -75,11 +75,11 @@ def test_pagination_and_early_termination():
     )
 
     after = FileChangeEventsMessageFileName(timestamp=checkpoint_timestamp)
-    folder = memory_checkpoint_state_folder(EMAIL_DO)
+    checkpoint_state_folder = memory_checkpoint_state_folder(EMAIL_DO)
     new_messages = [
         raw
         for raw, _ in connection_router.watcher_receive_events_messages(
-            EMAIL_DO, folder, after=after.as_string()
+            EMAIL_DO, checkpoint_state_folder, after=after.as_string()
         )
     ]
 

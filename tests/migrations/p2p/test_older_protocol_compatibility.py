@@ -113,9 +113,11 @@ def test_events_message_reads_and_round_trips(fixture: Path):
 @released_fixtures
 def test_events_message_stores_content_in_folder(fixture: Path):
     blob = _single(fixture, "syfteventsmessagev3_*.tar.gz").read_bytes()
-    folder = memory_checkpoint_state_folder("do@test.org")
+    checkpoint_state_folder = memory_checkpoint_state_folder("do@test.org")
 
-    stored = FileChangeEventsMessage.read_stored_events(io.BytesIO(blob), folder)
+    stored = FileChangeEventsMessage.extract_events(
+        io.BytesIO(blob), checkpoint_state_folder
+    )
 
     events = {e.path_in_datasite.name: e for e in stored}
     assert events["notes.txt"].content == "hello from the release fixture"

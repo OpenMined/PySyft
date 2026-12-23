@@ -312,8 +312,8 @@ class StoredRollingStateV1(MigratableObject, registry=own_state_registry):
         """
         # A DS rolling state with its content inside the JSON is not read: only
         # dev builds saved one, no release did.
-        json_files = read_content_archive(source, {ROLLING_STATE_JSON_NAME}, folder)
-        return cls.from_json(json_files[ROLLING_STATE_JSON_NAME], folder)
+        json_by_name = read_content_archive(source, {ROLLING_STATE_JSON_NAME}, folder)
+        return cls.from_json(json_by_name[ROLLING_STATE_JSON_NAME], folder)
 
 
 # Current-version aliases: callers always work with the latest version.

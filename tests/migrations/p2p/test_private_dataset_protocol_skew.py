@@ -12,7 +12,7 @@ from syft_datasets.config import protocol_dir_name
 from syft_datasets.migrations.registry import DATASET_PROTOCOL_VERSION
 from syft_rds import SyftRDSClient
 
-from tests.unit.utils import create_tmp_dataset_files, outbox_events
+from tests.unit.utils import create_tmp_dataset_files, read_outbox_events
 
 
 @pytest.fixture
@@ -24,7 +24,7 @@ def pair():
 
 def _shipped_private_paths(ds_manager, do_manager) -> list[str]:
     """The private-file paths of the events the DO put in our outbox."""
-    messages = outbox_events(
+    messages = read_outbox_events(
         ds_manager.sync_engine._connection_router, do_manager.email
     )
     return [

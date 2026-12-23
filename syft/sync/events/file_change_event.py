@@ -275,30 +275,30 @@ def _message_fields_with_content(tar: tarfile.TarFile) -> dict[str, Any]:
     return message_fields
 
 
-def _stored_events_of(
-    message_json: bytes, folder: CheckpointStateFolder
+def _load_stored_events(
+    message_json: bytes, checkpoint_state_folder: CheckpointStateFolder
 ) -> list[StoredFileChangeEvent]:
-    """The events of the events message JSON ``message_json``, their content
-    in ``folder``.
+    """Load the events of the events message JSON ``message_json``, whose
+    content is in ``checkpoint_state_folder``.
 
     Raises:
         MigrationError: if ``message_json`` is not an events message of a
             version this client reads.
-        ValueError: if an event is not valid, or ``folder`` has no content for
-            a change.
+        ValueError: if an event is not valid, or ``checkpoint_state_folder``
+            has no content for a change.
     """
     message_fields = json.loads(message_json)
     # The message without its events goes through load_current, which refuses
     # an identity or a version this client does not read.
     fields_without_events = {**message_fields, "events": []}
     load_current(fields_without_events, EVENTS_MESSAGE_CANONICAL_NAME)
-    context = folder.validation_context()
+    context = checkpoint_state_folder.validation_context()
     events = [
         StoredFileChangeEvent.model_validate(event, context=context)
         for event in message_fields["events"]
     ]
     change_ids = [event.id for event in events if not event.is_deleted]
-    missing_ids = folder.missing_content(change_ids)
+    missing_ids = checkpoint_state_folder.missing_content(change_ids)
     if missing_ids:
         raise ValueError(
             f"The events message has no content for the changes {missing_ids}."
@@ -361,12 +361,13 @@ class FileChangeEventsMessageV0(MigratableObject, registry=client_registry):
         return load_current(message_fields, EVENTS_MESSAGE_CANONICAL_NAME)
 
     @classmethod
-    def read_stored_events(
-        cls, source: BinaryIO, folder: CheckpointStateFolder
+    def extract_events(
+        cls, source: BinaryIO, checkpoint_state_folder: CheckpointStateFolder
     ) -> list[StoredFileChangeEvent]:
-        """The events of the message in the tar.gz ``source``, as either syft
-        protocol sends it. The content of each change goes to ``folder``, one
-        file at a time, and the events hold none of it.
+        """Extract the events message in the tar.gz ``source``, as either syft
+        protocol sends it: write the content of each change to
+        ``checkpoint_state_folder``, one file at a time, and return the events,
+        which hold none of it.
 
         Raises:
             MigrationError: if ``source`` is not an events message of a version
@@ -377,14 +378,17 @@ class FileChangeEventsMessageV0(MigratableObject, registry=client_registry):
             tarfile.TarError: if ``source`` is not a tar.gz.
         """
         json_names = {MESSAGE_JSON_NAME, COMPRESSED_DATA_MEMBER_NAME}
-        json_files = read_content_archive(source, json_names, folder)
-        if COMPRESSED_DATA_MEMBER_NAME not in json_files:
-            return _stored_events_of(json_files[MESSAGE_JSON_NAME], folder)
+        json_by_name = read_content_archive(source, json_names, checkpoint_state_folder)
+        if COMPRESSED_DATA_MEMBER_NAME not in json_by_name:
+            return _load_stored_events(
+                json_by_name[MESSAGE_JSON_NAME], checkpoint_state_folder
+            )
         # Protocol 0 has the content inside the JSON, so it is in memory.
-        message_fields = json.loads(json_files[COMPRESSED_DATA_MEMBER_NAME])
+        message_fields = json.loads(json_by_name[COMPRESSED_DATA_MEMBER_NAME])
         message = load_current(message_fields, EVENTS_MESSAGE_CANONICAL_NAME)
         return [
-            StoredFileChangeEvent.from_event(event, folder) for event in message.events
+            StoredFileChangeEvent.from_event(event, checkpoint_state_folder)
+            for event in message.events
         ]
 
 

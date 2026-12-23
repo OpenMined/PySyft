@@ -244,18 +244,18 @@ class ConnectionRouter(BaseModel):
         )
         for raw in received:
             try:
-                events = self._read_events_message(raw, checkpoint_state_folder)
+                events = self._extract_events_from_message(raw, checkpoint_state_folder)
             except SyftPeerNotReadyError as e:
                 warnings.warn(f"Outbox messages of {sender_email} wait: {e}")
                 return
             yield raw, events
 
-    def _read_events_message(
+    def _extract_events_from_message(
         self, raw: RawMessage, checkpoint_state_folder: CheckpointStateFolder
     ) -> list[StoredFileChangeEvent] | None:
-        """The events of ``raw``, verified, decrypted and decoded, with their
-        content in ``checkpoint_state_folder``; or None with a warning when
-        ``raw`` can never be read.
+        """Verify, decrypt and decode ``raw``, write the content of its changes
+        to ``checkpoint_state_folder``, and return its events; or None with a
+        warning when ``raw`` can never be read.
 
         Raises:
             SyftPeerNotReadyError: when the peer is not set up yet.
@@ -264,7 +264,7 @@ class ConnectionRouter(BaseModel):
         """
         try:
             data = self.peer_store.decrypt_and_verify_if_needed(raw.sender, raw.data)
-            return FileChangeEventsMessage.read_stored_events(
+            return FileChangeEventsMessage.extract_events(
                 io.BytesIO(data), checkpoint_state_folder
             )
         except (SyftPeerNotReadyError, OSError):

@@ -221,7 +221,7 @@ def test_a_current_protocol_peer_gets_the_current_version(pair, advertised_schem
     assert _raw_proposal_version(do_manager, ds_manager.email) == "0"
 
 
-def _raw_outbox_file_names(ds_manager, do_email: str) -> list[list[str]]:
+def _read_outbox_file_names(ds_manager, do_email: str) -> list[list[str]]:
     """The names of the files in each of the DO's outbox blobs for us."""
     peer_store = ds_manager.peer_manager.peer_store
     p2p = ds_manager._connection_router.connections.p2p_con
@@ -249,7 +249,7 @@ def test_events_message_to_protocol0_ds_holds_content_in_json(pair, pin_syft_pro
     do_manager.load_peers()
 
     event = _send_one_event(ds_manager, do_manager)
-    file_names = _raw_outbox_file_names(ds_manager, do_manager.email)
+    file_names = _read_outbox_file_names(ds_manager, do_manager.email)
     ds_manager.sync()
 
     assert file_names == [[COMPRESSED_DATA_MEMBER_NAME]]
@@ -261,7 +261,7 @@ def test_events_message_to_protocol1_ds_carries_content_files(pair):
     ds_manager, do_manager = pair
 
     event = _send_one_event(ds_manager, do_manager)
-    file_names = _raw_outbox_file_names(ds_manager, do_manager.email)
+    file_names = _read_outbox_file_names(ds_manager, do_manager.email)
     ds_manager.sync()
 
     assert file_names == [[MESSAGE_JSON_NAME, content_member_name(event.id)]]

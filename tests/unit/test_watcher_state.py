@@ -374,8 +374,8 @@ def test_watcher_state_off_keeps_no_content():
     apply_events_message(cache, FileChangeEventsMessage(events=[event]), do_email)
 
     assert cache.file_connection.read_file(f"{do_email}/a.txt") == event.content
-    folder = cache._local_checkpoint_state_folder(do_email)
-    assert folder.missing_content([event.id]) == [event.id]
+    checkpoint_state_folder = cache._local_checkpoint_state_folder(do_email)
+    assert checkpoint_state_folder.missing_content([event.id]) == [event.id]
 
 
 def test_in_memory_cache_restores_watcher_state():
@@ -646,7 +646,7 @@ def test_sync_parses_no_content_into_memory(encryption, monkeypatch):
     assert received_path.read_bytes() == content
 
 
-def _full_disk(*args, **kwargs):
+def _raise_disk_full(*args, **kwargs):
     raise OSError(errno.ENOSPC, "No space left on device")
 
 
@@ -654,7 +654,7 @@ def test_disk_error_keeps_message_for_next_sync(monkeypatch):
     ds_manager, do_manager = _pair_on_disk()
     event = get_mock_event(f"{do_manager.email}/a.txt")
     _send_to_ds(do_manager, ds_manager, [event])
-    monkeypatch.setattr(CheckpointStateFolder, "write_content", _full_disk)
+    monkeypatch.setattr(CheckpointStateFolder, "write_content", _raise_disk_full)
 
     with pytest.raises(OSError):
         ds_manager.sync()

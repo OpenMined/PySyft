@@ -122,18 +122,18 @@ def read_content_archive(
         ValueError: if the archive holds a member with any other name.
         tarfile.TarError: if ``source`` is not a tar.gz.
     """
-    json_files: dict[str, bytes] = {}
+    json_by_name: dict[str, bytes] = {}
     with tarfile.open(fileobj=source, mode="r|gz") as tar:
         for member in tar:
             data = tar.extractfile(member)
             content_id = _content_id(member)
             if member.isfile() and member.name in json_names:
-                json_files[member.name] = data.read()
+                json_by_name[member.name] = data.read()
             elif content_id is not None:
                 folder.write_content(content_id, data)
             else:
                 raise ValueError(f"The archive holds an unknown file {member.name!r}.")
-    return json_files
+    return json_by_name
 
 
 def content_member_name(content_id: UUID) -> str:
