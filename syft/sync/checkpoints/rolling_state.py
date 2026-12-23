@@ -224,11 +224,14 @@ class StoredRollingStateV1(MigratableObject, registry=own_state_registry):
         return [event.id for event in self.events if not event.is_deleted]
 
     def add_event(self, event: StoredFileChangeEvent) -> None:
-        """Add ``event``, in place of the event of the same path."""
-        same_path = [
-            e for e in self.events if e.path_in_datasite == event.path_in_datasite
+        """Add ``event``, in place of the event of the same path. The same event
+        added again keeps its content, as when a message arrives twice."""
+        replaced = [
+            e
+            for e in self.events
+            if e.path_in_datasite == event.path_in_datasite and e.id != event.id
         ]
-        self._drop_content_of(same_path)
+        self._drop_content_of(replaced)
         self.events = [
             e for e in self.events if e.path_in_datasite != event.path_in_datasite
         ]

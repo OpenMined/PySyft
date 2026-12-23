@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, PrivateAttr, field_validator
 from syft.sync.utils.syftbox_utils import lowercase_email
 from syft.sync.callback_mixin import BaseModelCallbackMixin
 from syft.sync.checkpoints.checkpoint import DEFAULT_CHECKPOINT_EVENT_THRESHOLD
+from syft.sync.connections.config import ConnectionRouterConfig
 from syft.sync.connections.connection_router import ConnectionRouter
 from syft.sync.connections.drive import mock_drive_service
 from syft.sync.connections.drive.drive_cached_client import DriveCachedClient
@@ -25,6 +26,32 @@ from syft.sync.connections.drive.drive_watcher_store import (
     DriveWatcherStoreConnection,
 )
 from syft.sync.connections.drive.grdrive_config import GdriveConnectionConfig
+from syft.sync.connections.noop_owner_store import NoopOwnerStoreConnection
+from syft.sync.connections.noop_watcher_store import NoopWatcherStoreConnection
+from syft.sync.connections.protocols import Connections
+from syft.sync.connections.webrtc.firebase.auth import FirebaseSession
+from syft.sync.connections.webrtc.firebase.database import FirebaseDatabaseClient
+from syft.sync.connections.webrtc.firebase.database_peering import (
+    FirebaseDatabasePeeringConfig,
+    FirebaseDatabasePeeringConnection,
+)
+from syft.sync.connections.webrtc.firebase.database_signaling import (
+    FirebaseSignaling,
+)
+from syft.sync.connections.webrtc.firebase.project import FirebaseProject
+from syft.sync.connections.webrtc.mock.fake_peer_connections import (
+    FakeNetwork,
+    FakePeerConnections,
+)
+from syft.sync.connections.webrtc.peer_connections import PeerConnections
+from syft.sync.connections.webrtc.signaling.local_signaling import LocalSignaling
+from syft.sync.connections.webrtc.webrtc_collections import WebRTCCollectionsConnection
+from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
+from syft.sync.connections.webrtc.webrtc_p2p import (
+    DELIVERY_TIMEOUT_SECONDS,
+    WebRTCP2PConnection,
+)
+from syft.sync.encryption_policy import EncryptionPolicy
 from syft.sync.events.file_change_event import (
     FileChangeEvent,
     FileChangeEventsMessage,
@@ -33,8 +60,10 @@ from syft.sync.file_writer import FileWriter
 from syft.sync.job_file_change_handler import JobFileChangeHandler
 from syft.sync.peers.peer import Peer, PeerNotReadyError
 from syft.sync.peers.peer_list import PeerList
-from syft.sync.encryption_policy import EncryptionPolicy
+from syft.sync.peers.peer_store import PeerStore
 from syft.sync.platforms.base_platform import BasePlatform
+from syft.sync.platforms.gdrive_files_platform import GdriveFilesPlatform
+from syft.sync.platforms.webrtc_platform import WebRTCPlatform
 from syft.sync.sync.caches.datasite_owner_cache import (
     DataSiteOwnerEventCacheConfig,
 )
@@ -52,25 +81,14 @@ from syft.sync.sync.datasite_watcher_syncer import (
     DatasiteWatcherSyncerConfig,
 )
 from syft.sync.utils.path_filters import is_normal_syncable_path
-from syft.sync.utils.waiting import (
-    DEFAULT_POLL_INTERVAL,
-    DEFAULT_WAIT_TIMEOUT,
-)
 from syft.sync.utils.syftbox_utils import (
     random_email,
     random_syftbox_folder_for_testing,
 )
-from syft.sync.peers.peer_store import PeerStore
-from syft.sync.connections.config import ConnectionRouterConfig
-from syft.sync.platforms.gdrive_files_platform import GdriveFilesPlatform
-from syft.sync.connections.protocols import Connections
-from syft.sync.connections.webrtc.mock.fake_peer_connections import (
-    FakeNetwork,
-    FakePeerConnections,
+from syft.sync.utils.waiting import (
+    DEFAULT_POLL_INTERVAL,
+    DEFAULT_WAIT_TIMEOUT,
 )
-from syft.sync.connections.webrtc.signaling.local_signaling import LocalSignaling
-from syft.sync.connections.webrtc.peer_connections import PeerConnections
-from syft.sync.connections.webrtc.webrtc_p2p import WebRTCP2PConnection
 from syft.sync.version.peer_manager import (
     PeerManager,
     PeerManagerConfig,
@@ -130,6 +148,50 @@ def default_collection_variants(
     return [layout.variant for layout in spec.layouts]
 
 
+def resolve_persist_owner_state(
+    connection_router_config: ConnectionRouterConfig, persist_owner_state: bool | None
+) -> bool:
+    """Return whether the DO keeps its owner state. With None, it does unless
+    the owner store is WebRTC: a webrtc_only DO keeps no owner state, and
+    restarts from its local caches.
+
+    Raises:
+        ValueError: ``persist_owner_state`` is True, and the owner store is
+            WebRTC.
+    """
+    owner_store_over_webrtc = isinstance(
+        connection_router_config.owner_store_con, WebRTCConfig
+    )
+    if persist_owner_state is None:
+        return not owner_store_over_webrtc
+    if persist_owner_state and owner_store_over_webrtc:
+        raise ValueError(
+            "A webrtc_only client keeps no owner state: pass no "
+            "persist_owner_state, or False, got True"
+        )
+    return persist_owner_state
+
+
+def check_no_collection_specs_over_webrtc(
+    connection_router_config: ConnectionRouterConfig,
+    collection_specs: list["CollectionSyncSpec"],
+) -> None:
+    """Check that the collections of ``collection_specs`` have a transport.
+
+    Raises:
+        ValueError: The collections go over WebRTC, and collection specs come
+            with them.
+    """
+    collections_over_webrtc = isinstance(
+        connection_router_config.collections_con, WebRTCConfig
+    )
+    if collections_over_webrtc and collection_specs:
+        raise ValueError(
+            "Datasets do not go over WebRTC yet: pass no collection_specs with "
+            f"webrtc_only, got {collection_specs}"
+        )
+
+
 def _peer_email_of(email_or_peer: str | Peer) -> str:
     """The email of ``email_or_peer``, in lowercase as a typed email may not be."""
     if isinstance(email_or_peer, Peer):
@@ -167,10 +229,13 @@ class SyftboxManagerConfig(BaseModel):
     def for_colab(
         cls,
         email: str,
+        # The login of each connection.
+        connection_router_config: ConnectionRouterConfig,
         has_ds_role: bool = False,
         has_do_role: bool = False,
         encryption: bool | None = None,
-        persist_owner_state: bool = True,
+        # None: by the mode. A webrtc_only client keeps no owner state.
+        persist_owner_state: bool | None = None,
         persist_watcher_state: bool = True,
         freeze_private_datasets: bool = True,
         skip_peer_on_patch_version_diff: Optional[
@@ -194,8 +259,11 @@ class SyftboxManagerConfig(BaseModel):
             syftbox_folder, email, collection_specs
         )
         collection_variants = default_collection_variants(collection_specs)
-        connection_router_config = ConnectionRouterConfig.one_connection(
-            GdriveConnectionConfig(email=email, token_path=None)
+        check_no_collection_specs_over_webrtc(
+            connection_router_config, collection_specs
+        )
+        persist_owner_state = resolve_persist_owner_state(
+            connection_router_config, persist_owner_state
         )
         datasite_owner_syncer_config = DatasiteOwnerSyncerConfig(
             email=email,
@@ -249,11 +317,13 @@ class SyftboxManagerConfig(BaseModel):
     def for_jupyter(
         cls,
         email: str,
+        # The login of each connection.
+        connection_router_config: ConnectionRouterConfig,
         has_ds_role: bool = False,
         has_do_role: bool = False,
-        token_path: Path | None = None,
         encryption: bool | None = None,
-        persist_owner_state: bool = True,
+        # None: by the mode. A webrtc_only client keeps no owner state.
+        persist_owner_state: bool | None = None,
         persist_watcher_state: bool = True,
         freeze_private_datasets: bool = True,
         skip_peer_on_patch_version_diff: Optional[
@@ -278,8 +348,11 @@ class SyftboxManagerConfig(BaseModel):
         )
         collection_variants = default_collection_variants(collection_specs)
 
-        connection_router_config = ConnectionRouterConfig.one_connection(
-            GdriveConnectionConfig(email=email, token_path=token_path)
+        check_no_collection_specs_over_webrtc(
+            connection_router_config, collection_specs
+        )
+        persist_owner_state = resolve_persist_owner_state(
+            connection_router_config, persist_owner_state
         )
         datasite_owner_syncer_config = DatasiteOwnerSyncerConfig(
             email=email,
@@ -571,6 +644,11 @@ class SyftboxManager(BaseModelCallbackMixin):
 
         ``connections`` replace the ones ``config`` describes.
         Tests pass one over a mock Drive, some with a fake p2p.
+
+        Login (``syft.sync.login``) gets the credentials of the connections,
+        and may prompt for them. This method only loads saved credentials. One
+        exception: on Colab, the Google Drive service gets its credentials from
+        Colab's own login.
         """
         peer_store = PeerManager.peer_store_from_config(
             config.peer_manager_config, email=config.email
@@ -624,16 +702,39 @@ class SyftboxManager(BaseModelCallbackMixin):
                 "The config names no connections: set connection_router_config, "
                 "or pass connections to SyftboxManager.from_config"
             )
-        drive_config = connection_router_config.p2p_con
-        if not (
-            isinstance(drive_config, GdriveConnectionConfig)
-            and connection_router_config.uses_one_connection()
-        ):
-            raise NotImplementedError(
-                "Only one Google Drive login for every connection is built so far"
+        p2p_config = connection_router_config.p2p_con
+        store_config = connection_router_config.owner_store_con
+        uses_one_connection = connection_router_config.uses_one_connection()
+        if uses_one_connection and isinstance(p2p_config, GdriveConnectionConfig):
+            cached_client = DriveCachedClient.from_config(p2p_config)
+            return SyftboxManager._drive_connections(cached_client)
+        if uses_one_connection and isinstance(p2p_config, WebRTCConfig):
+            return SyftboxManager._webrtc_only_connections(config, p2p_config)
+        if SyftboxManager._is_webrtc_with_drive(connection_router_config):
+            cached_client = DriveCachedClient.from_config(store_config)
+            return SyftboxManager._webrtc_with_drive_connections(
+                config, p2p_config, cached_client
             )
-        cached_client = DriveCachedClient.from_config(drive_config)
-        return SyftboxManager._drive_connections(cached_client)
+        raise NotImplementedError(
+            f"No connections are built for {connection_router_config!r}"
+        )
+
+    @staticmethod
+    def _is_webrtc_with_drive(
+        connection_router_config: ConnectionRouterConfig,
+    ) -> bool:
+        """Return whether ``connection_router_config`` is the
+        ``webrtc_with_drive`` mode: WebRTC and Firebase for p2p and peering,
+        Google Drive for the rest."""
+        p2p_config = connection_router_config.p2p_con
+        store_config = connection_router_config.owner_store_con
+        mode_config = ConnectionRouterConfig.webrtc_with_drive(p2p_config, store_config)
+        has_mode_shape = connection_router_config == mode_config
+        return (
+            has_mode_shape
+            and isinstance(p2p_config, WebRTCConfig)
+            and isinstance(store_config, GdriveConnectionConfig)
+        )
 
     @staticmethod
     def _drive_connections(cached_client: DriveCachedClient) -> Connections:
@@ -646,6 +747,68 @@ class SyftboxManager(BaseModelCallbackMixin):
             peering_con=DrivePeeringConnection(cached_client),
             platform=GdriveFilesPlatform(),
         )
+
+    @staticmethod
+    def _webrtc_only_connections(
+        config: SyftboxManagerConfig, webrtc_config: WebRTCConfig
+    ) -> Connections:
+        """The connections of the ``webrtc_only`` mode: WebRTC and Firebase
+        for p2p and peering, and no Google Drive."""
+        p2p_con, peering_con = (
+            SyftboxManager._webrtc_p2p_and_firebase_peering_connections(
+                config, webrtc_config
+            )
+        )
+        return Connections(
+            p2p_con=p2p_con,
+            owner_store_con=NoopOwnerStoreConnection(),
+            watcher_store_con=NoopWatcherStoreConnection(),
+            collections_con=WebRTCCollectionsConnection(),
+            peering_con=peering_con,
+            platform=WebRTCPlatform(),
+        )
+
+    @staticmethod
+    def _webrtc_with_drive_connections(
+        config: SyftboxManagerConfig,
+        webrtc_config: WebRTCConfig,
+        cached_client: DriveCachedClient,
+    ) -> Connections:
+        """The connections of the ``webrtc_with_drive`` mode: WebRTC and
+        Firebase for p2p and peering, and the Google Drive of ``cached_client``
+        for the stores and the collections."""
+        p2p_con, peering_con = (
+            SyftboxManager._webrtc_p2p_and_firebase_peering_connections(
+                config, webrtc_config
+            )
+        )
+        return Connections(
+            p2p_con=p2p_con,
+            owner_store_con=DriveOwnerStoreConnection(cached_client),
+            watcher_store_con=DriveWatcherStoreConnection(cached_client),
+            collections_con=DriveCollectionsConnection(cached_client),
+            peering_con=peering_con,
+            platform=WebRTCPlatform(),
+        )
+
+    @staticmethod
+    def _webrtc_p2p_and_firebase_peering_connections(
+        config: SyftboxManagerConfig, webrtc_config: WebRTCConfig
+    ) -> tuple[WebRTCP2PConnection, FirebaseDatabasePeeringConnection]:
+        """The p2p and the peering connections of a client through the
+        Firebase project of ``webrtc_config``, over the session that the login
+        saved."""
+        project = FirebaseProject.from_config(webrtc_config)
+        session = FirebaseSession.from_saved(project, config.syftbox_folder)
+        database = FirebaseDatabaseClient(project, session)
+        signaling = FirebaseSignaling.from_project(
+            project, session, database, webrtc_config.use_turn_relay
+        )
+        p2p_con = WebRTCP2PConnection.open_over_aiortc(
+            config.email, config.syftbox_folder, signaling
+        )
+        peering_config = FirebaseDatabasePeeringConfig(config.email)
+        return p2p_con, FirebaseDatabasePeeringConnection(peering_config, database)
 
     @classmethod
     def for_colab(
@@ -664,6 +827,9 @@ class SyftboxManager(BaseModelCallbackMixin):
         manager = cls.from_config(
             SyftboxManagerConfig.for_colab(
                 email=email,
+                connection_router_config=ConnectionRouterConfig.one_connection(
+                    GdriveConnectionConfig(email=email)
+                ),
                 has_ds_role=has_ds_role,
                 has_do_role=has_do_role,
                 encryption=encryption,
@@ -690,14 +856,15 @@ class SyftboxManager(BaseModelCallbackMixin):
         ] = None,  # None: value is determined by the role
         force_ignore_peer_version: bool = False,
     ):
-        if token_path is not None:
-            token_path = Path(token_path)
+        drive_config = GdriveConnectionConfig(email=email, token_path=token_path)
         manager = cls.from_config(
             SyftboxManagerConfig.for_jupyter(
                 email=email,
+                connection_router_config=ConnectionRouterConfig.one_connection(
+                    drive_config
+                ),
                 has_ds_role=has_ds_role,
                 has_do_role=has_do_role,
-                token_path=token_path,
                 encryption=encryption,
                 persist_owner_state=persist_owner_state,
                 persist_watcher_state=persist_watcher_state,
@@ -891,7 +1058,8 @@ class SyftboxManager(BaseModelCallbackMixin):
 
         signaling = LocalSignaling()
         return cls._mock_drive_and_webrtc_pair(
-            lambda: AiortcPeerConnections(signaling), **kwargs
+            lambda: AiortcPeerConnections(signaling),
+            **kwargs,
         )
 
     @classmethod
@@ -902,7 +1070,8 @@ class SyftboxManager(BaseModelCallbackMixin):
         **config_kwargs: Any,
     ) -> tuple["SyftboxManager", "SyftboxManager"]:
         """(ds_manager, do_manager) over one mock Drive, their p2p replaced by a
-        ``WebRTCP2PConnection`` on each side and the DS connected to the DO."""
+        ``WebRTCP2PConnection`` on each side. With ``add_peers``, the approval
+        gives both sides their peers, and the two connect."""
         do_config, ds_config = cls._mock_pair_configs(**config_kwargs)
         do_connections, ds_connections = cls._mock_drive_connections(
             do_config, ds_config
@@ -911,7 +1080,6 @@ class SyftboxManager(BaseModelCallbackMixin):
         ds_p2p = WebRTCP2PConnection(ds_config.email, ds_config.syftbox_folder)
         do_p2p.open(make_peer_connections())
         ds_p2p.open(make_peer_connections())
-        ds_p2p.connect(do_config.email)
         return cls._test_pair(
             do_config,
             do_connections.model_copy(update={"p2p_con": do_p2p}),
@@ -1020,10 +1188,14 @@ class SyftboxManager(BaseModelCallbackMixin):
         verbose: bool = True,
         sync: bool = True,
     ):
-        """Add a peer. Delegates to PeerManager, then sets up the watcher state
-        of each new syncable peer."""
+        """Add a peer. Delegates to PeerManager, then gives the approved peers to
+        the connections, opens a channel to the new peer if it is approved, and
+        sets up the watcher state of each new syncable peer."""
         peer_email = lowercase_email(peer_email)
         self.peer_manager.add_peer(peer_email, force=force, verbose=verbose)
+        approved_emails = self._accept_approved_peers()
+        if peer_email in approved_emails:
+            self._connection_router.maybe_connect_to_peers([peer_email])
         if self.has_ds_role:
             self._init_new_watcher_peer_states()
         self._emit_peers_loaded()
@@ -1111,7 +1283,11 @@ class SyftboxManager(BaseModelCallbackMixin):
         ignore_peer_version: bool = False,
     ):
         """
-        Sync local state with Google Drive.
+        Sync local state with the peers.
+
+        A WebRTC failure in the background since the last sync, such as a
+        failed connect to one peer, is logged as an error. It does not fail
+        the sync, nor a call that syncs inside, such as ``create_dataset()``.
 
         Args:
             auto_checkpoint: If True, automatically create checkpoint when
@@ -1161,16 +1337,30 @@ class SyftboxManager(BaseModelCallbackMixin):
                 finally:
                     self.datasite_watcher_syncer.sync_down(peer_emails)
 
+            # A failed connect to one peer must not fail a caller that syncs
+            # inside, such as create_dataset().
+            try:
+                self._connection_router.maybe_raise_background_errors()
+            except ConnectionError as error:
+                logger.error(str(error))
+
     def load_peers(self, force_download: bool = False):
         """Load peers from connection router. Delegates to PeerManager, then
-        sets up the watcher state of each new syncable peer, restoring the state
-        it saved when the DS saves its state.
+        gives the approved peers to the connections, opens a channel to each of
+        them that has none, and sets up the watcher state of each new syncable
+        peer, restoring the state it saved when the DS saves its state.
+
+        Each sync runs this, so it also reconnects: over WebRTC, nothing else
+        opens a channel again after it drops, or after its peer comes back
+        online.
 
         Args:
             force_download: If True, re-fetch SYFT_peers.json from Drive
                 instead of using the cached copy.
         """
         cast(PeerManager, self.peer_manager).load_peers(force_download=force_download)
+        approved_emails = self._accept_approved_peers()
+        self._connection_router.maybe_connect_to_peers(approved_emails)
         if self.has_ds_role:
             self._init_new_watcher_peer_states()
         self._emit_peers_loaded()
@@ -1197,11 +1387,15 @@ class SyftboxManager(BaseModelCallbackMixin):
         verbose: bool = True,
         peer_must_exist: bool = True,
     ):
-        """Approve a pending peer request. Delegates to PeerManager."""
+        """Approve a pending peer request, give the approved peers to the
+        connections, and open a channel to the new peer. Delegates to
+        PeerManager."""
         peer_email = _peer_email_of(email_or_peer)
         self.peer_manager.approve_peer_request(
             peer_email, verbose=verbose, peer_must_exist=peer_must_exist
         )
+        self._accept_approved_peers()
+        self._connection_router.maybe_connect_to_peers([peer_email])
         self._post_approve_peer_do(peer_email)
 
     def _post_approve_peer_do(self, email_or_peer: str | Peer):
@@ -1210,6 +1404,13 @@ class SyftboxManager(BaseModelCallbackMixin):
         )
         self._emit_peers_loaded()
         self._emit("peer_approved", peer_email)
+
+    def _accept_approved_peers(self) -> list[str]:
+        """Give the connections the approved peers, the only peers this client
+        exchanges messages with, and return their emails."""
+        approved_emails = [peer.email for peer in self.peer_manager.approved_peers]
+        self._connection_router.accept_peers(approved_emails)
+        return approved_emails
 
     def _emit_peers_loaded(self) -> None:
         self._emit("peers_loaded")
@@ -1298,6 +1499,20 @@ class SyftboxManager(BaseModelCallbackMixin):
             self.datasite_watcher_syncer.datasite_watcher_cache.clear_cache()
         self.peer_manager.clear_caches()
 
+    def _wait_and_report_peers_without_receipts(self) -> None:
+        """Wait for the receipts of the delete events, and name the peers that
+        did not confirm them. Over WebRTC, the reset deletes the outgoing queue,
+        so such a peer never gets the events."""
+        peers_without_receipts = self._connection_router.wait_for_receipts(
+            DELIVERY_TIMEOUT_SECONDS
+        )
+        if peers_without_receipts:
+            print(
+                f"{_ANSI_RED}These peers did not confirm the delete events within "
+                f"{DELIVERY_TIMEOUT_SECONDS} s, so they keep the files of "
+                f"{self.email}: {', '.join(peers_without_receipts)}{_ANSI_RESET}"
+            )
+
     def _broadcast_delete_events(
         self,
         peer_emails: list[str],
@@ -1337,16 +1552,36 @@ class SyftboxManager(BaseModelCallbackMixin):
             except Exception:
                 pass
 
+    def close(self) -> None:
+        """Close the channels to peers of this client, and its listen on the
+        signaling, in the WebRTC modes. A Drive client keeps nothing open.
+
+        A later login of the same email in this process closes the earlier
+        client by itself.
+
+        Raises:
+            ConnectionError: The signaling fails to close. The channels close
+                all the same.
+        """
+        self._connection_router.close()
+
     def delete_syftbox(
         self, verbose: bool = True, broadcast_delete_events: bool = True
     ):
         """
-        Delete all SyftBox state: Google Drive files, local caches, and local folder.
+        Delete all SyftBox state: Google Drive files, the peer list in Firebase in
+        the WebRTC modes, local caches, and local folder.
 
         Drive moves a file that loses its folder to the root of its owner. We use
         two strategies to ensure complete cleanup:
         1. Gather all files by traversing the SyftBox folder hierarchy
         2. Find the syft-tagged files in My Drive root (orphaned files)
+
+        Over WebRTC, the delete events wait in the outgoing queue for each peer.
+        The reset waits up to ``DELIVERY_TIMEOUT_SECONDS`` for their receipts,
+        then names the peers that did not confirm them: those keep the files.
+        It then closes the channels and the listen on the signaling, so no peer
+        message comes in after the reset. Log in again to use the email.
 
         Args:
             verbose: Print deletion progress.
@@ -1362,12 +1597,16 @@ class SyftboxManager(BaseModelCallbackMixin):
 
         start = time.time()
         deleted = self._connection_router.delete_all()
+        self._connection_router.delete_peer_registry()
         if verbose:
             print(f"Deleted {deleted} files/folders in {time.time() - start:.2f}s")
 
         # Broadcast delete events after file deletion but before cache reset
         if broadcast_delete_events and self.has_do_role and peer_emails and file_hashes:
             self._broadcast_delete_events(peer_emails, file_hashes)
+            self._wait_and_report_peers_without_receipts()
+        # Else a peer message writes into the folders deleted below.
+        self.close()
 
         # Clear in-memory caches and filesystem cache contents
         self._clear_caches()

@@ -336,6 +336,13 @@ class DriveCachedClient:
     def reset_caches(self) -> None:
         self.cache.clear()
 
+    def authenticated_email(self) -> str:
+        """Return the email of the Google account behind the Drive service."""
+        about = execute_with_retries(
+            self.client.drive_service.about().get(fields="user(emailAddress)")
+        )
+        return about["user"]["emailAddress"]
+
     # -- finding, creating and deleting ----------------------------------------
 
     def find_files(self, file_filter: DriveFileFilter) -> list[DriveFileMetadata]:

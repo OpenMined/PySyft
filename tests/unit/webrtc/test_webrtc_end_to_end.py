@@ -1,5 +1,6 @@
 """Managers that send their messages over WebRTC joined by FakePeerConnections."""
 
+import logging
 from pathlib import Path
 
 from syft_rds import SyftRDSClient
@@ -70,3 +71,35 @@ def test_job_round_trip_goes_over_webrtc():
     [output_path] = ds.job_client.jobs[-1].output_paths
     assert Path(output_path).read_text().strip() == "42"
     assert drive_message_files(do.sync_engine, ds.email) == []
+
+
+def test_approval_connects_to_new_peer_at_once(monkeypatch):
+    ds_manager, do_manager = (
+        SyftboxManager.pair_with_mock_drive_and_mock_webrtc_connection(add_peers=False)
+    )
+    ds_manager.add_peer(do_manager.email)
+    do_manager.load_peers()
+    do_p2p = do_manager._connection_router.connections.p2p_con
+    connected_peer_lists: list[list[str]] = []
+    monkeypatch.setattr(do_p2p, "maybe_connect_to_peers", connected_peer_lists.append)
+
+    do_manager.approve_peer_request(ds_manager.email)
+
+    assert connected_peer_lists == [[ds_manager.email]]
+
+
+def test_sync_logs_background_failure_and_completes(caplog):
+    ds_manager, do_manager = (
+        SyftboxManager.pair_with_mock_drive_and_mock_webrtc_connection()
+    )
+    do_p2p = do_manager._connection_router.connections.p2p_con
+    failure = "WebRTC failed in the background: the connect to a peer timed out"
+
+    def fail_in_background():
+        raise ConnectionError(failure)
+
+    do_p2p._peer_connections.maybe_raise_background_errors = fail_in_background
+    with caplog.at_level(logging.ERROR):
+        do_manager.sync()
+
+    assert failure in caplog.text

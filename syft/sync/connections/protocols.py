@@ -67,6 +67,37 @@ class P2PConnection(RouterConnection, ABC):
     # link drops them on receipt.
     keeps_sent_messages: bool = False
 
+    def accept_peers(self, peers: list[str]) -> None:
+        """Accept new channels only from ``peers``, the approved peers of this
+        client.
+
+        A backend with live channels, such as WebRTC, refuses hellos and offers
+        from other emails. Drive needs no channels, so here it does nothing.
+        """
+
+    def maybe_connect_to_peers(self, peers: list[str]) -> None:
+        """Open a channel to each of ``peers`` that has none. Call
+        ``accept_peers`` first.
+
+        Drive needs no channels, so here it does nothing.
+        """
+
+    def maybe_raise_background_errors(self) -> None:
+        """Raise the failures in the background since the last call, if there
+        are any. Drive does no work in the background, so here it does
+        nothing."""
+
+    def close(self) -> None:
+        """Close the channels to peers. Drive keeps no channel open, so here
+        it does nothing."""
+
+    def wait_for_receipts(self, timeout: float) -> list[str]:
+        """Wait up to ``timeout`` seconds until every sent message has a
+        receipt, and return the peers whose messages still have none. Drive
+        stores each message in the peer's inbox when it sends it, so here it
+        returns no peer."""
+        return []
+
     @abstractmethod
     def send(
         self, peer: str, msg_id: str, data: bytes, kind: MessageKind
@@ -302,6 +333,11 @@ class CollectionsConnection(RouterConnection, ABC):
     def fetch_file(self, handle: str) -> bytes:
         """The bytes of one collection file."""
 
+    def update_cache_from_changes_feed(self) -> None:
+        """Cache the folders and files that changed since the last call, such
+        as the datasets that peers shared, so the lookups find them at once. A
+        backend with no cache does nothing here."""
+
     def download(
         self, prefix: str, tag: str, content_hash: str, owner_email: str
     ) -> dict[str, bytes]:
@@ -326,13 +362,7 @@ class PeeringConnection(RouterConnection, ABC):
     def incoming_peer_requests(self) -> list[str]:
         """Emails of peers who opened channels towards me."""
 
-    @abstractmethod
-    def update_cache_from_changes_feed(self) -> None:
-        """Cache the folders and files that changed since the last call, such
-        as the channels, version documents, key bundles and datasets that peers
-        shared, so the lookups find them at once."""
-
-    # -- peer list (SYFT_peers.json) -------------------------------------------
+    # -- peer list -------------------------------------------------------------
     @abstractmethod
     def read_peer_registry(self, force_download: bool = False) -> dict:
         """My record of every peer and its state, keyed by email."""
@@ -342,6 +372,10 @@ class PeeringConnection(RouterConnection, ABC):
         self, peer: str, state: str, public_encryption_bundle: dict | None = None
     ) -> None:
         """Record ``peer``'s state, and its key bundle when given."""
+
+    def delete_peer_registry(self) -> None:
+        """Delete the peer list of this account. On Drive, ``delete_all`` of the
+        owner store deletes it with every other file, so here it does nothing."""
 
     # -- key bundles -----------------------------------------------------------
     @abstractmethod

@@ -86,7 +86,7 @@ def test_removed_peer_info_file_is_not_read_again():
         if f.name == SYFT_VERSION_FILE and f.owners[0]["emailAddress"] == DO
     ]
     do_store.delete_file(do_peer_info_file.id)
-    ds_peering.update_cache_from_changes_feed()
+    ds_manager._connection_router.update_cache_from_changes_feed()
 
     assert ds_peering.read_peer_info(DO) is None
 

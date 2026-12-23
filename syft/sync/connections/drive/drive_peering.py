@@ -77,12 +77,7 @@ class DrivePeeringConnection(PeeringConnection):
 
     def whoami(self) -> str:
         """Return the email of the Google account behind the Drive service."""
-        about = execute_with_retries(
-            self._cached_client.client.drive_service.about().get(
-                fields="user(emailAddress)"
-            )
-        )
-        return about["user"]["emailAddress"]
+        return self._cached_client.authenticated_email()
 
     def open_channels(self, peer: str):
         """Create inbox + outbox folders for peer's datasite on own drive, share with peer.
@@ -229,11 +224,6 @@ class DrivePeeringConnection(PeeringConnection):
             return False
         named_by_owner = owner_email == folder.peer_email
         return named_by_owner and folder.datasite_email == self._cached_client.email
-
-    def update_cache_from_changes_feed(self) -> None:
-        """Update the Drive client's cache with the folders and files that
-        changed since the last call, so the lookups find them at once."""
-        self._cached_client.update_cache_from_changes_feed()
 
     def _get_own_peer_info_file_id(self) -> Optional[str]:
         """Find the own peer info file, SYFT_version.json, in /SyftBox."""

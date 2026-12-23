@@ -99,6 +99,12 @@ class DriveCollectionsConnection(CollectionsConnection):
     def reset_caches(self) -> None:
         self._cached_client.reset_caches()
 
+    def update_cache_from_changes_feed(self) -> None:
+        """Update the Drive client's cache with the folders and files that
+        changed since the last call. The other Drive connections share the
+        client, so their lookups find the changes too."""
+        self._cached_client.update_cache_from_changes_feed()
+
     def create(self, prefix: str, tag: str, content_hash: str, owner_email: str) -> str:
         """Create /SyftBox/{prefix}_{tag}_{hash} folder."""
         folder_name = CollectionFolder(

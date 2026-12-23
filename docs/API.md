@@ -38,6 +38,48 @@ ds_client = login_ds(email="scientist@example.com")
 ds_client = login_ds(email="scientist@example.com", token_path="path/to/token.json")
 ```
 
+### Transport modes
+
+`login_do` and `login_ds` take one transport mode. Pass True to at most one
+of these flags. With none, the client uses `drive_only`.
+
+| Flag                | Messages     | Peering      | Stores and datasets                                        | Logins                    |
+| ------------------- | ------------ | ------------ | ---------------------------------------------------------- | ------------------------- |
+| `drive_only`        | Google Drive | Google Drive | Google Drive                                               | Google Drive              |
+| `webrtc_only`       | WebRTC       | Firebase     | Local disk, with no owner state. Datasets do not work yet. | Firebase                  |
+| `webrtc_with_drive` | WebRTC       | Firebase     | Google Drive                                               | Google Drive and Firebase |
+
+```python
+# WebRTC only, with no Google Drive
+do_client = login_do(email="owner@example.com", webrtc_only=True)
+
+# WebRTC for messages, Google Drive for the stores and the datasets
+do_client = login_do(
+    email="owner@example.com",
+    token_path="path/to/token.json",
+    webrtc_with_drive=True,
+)
+```
+
+The two WebRTC modes use OpenMined's Firebase project. To use another project,
+set `SYFT_FIREBASE_PROJECT_ID` and `SYFT_FIREBASE_API_KEY`. The first login on a
+machine sends a sign-in link to the email; paste the link into the notebook.
+`infra/firebase/README.md` explains how to set up a project.
+
+In the two WebRTC modes, peers connect directly, with a public STUN server.
+`use_webrtc_turn_relay=True` lets them connect through the TURN relay of the
+project when no direct path works. The relay is off by default, so that no
+client uses it by accident. Of two peers, the one whose email sorts first
+starts the connection, and only its flag counts. So both peers should pass it.
+
+In the two WebRTC modes, a message to a peer waits in a queue on local disk
+until both peers are online. So these modes need a disk that persists. When the
+disk is lost, as at each Colab runtime reset, the waiting messages are lost too.
+A `webrtc_with_drive` DO then sends each peer every file it may read again.
+
+syft-bg works only with `drive_only`. Its services log in over Google Drive, so
+they see neither the peers nor the messages of a WebRTC mode.
+
 ---
 
 ## Properties
@@ -150,14 +192,27 @@ do_client.reject_peer_request("scientist@example.com")
 
 ### `client.sync(auto_checkpoint=True, checkpoint_threshold=50)`
 
-Sync local state with Google Drive.
+Sync local state with the peers: over Google Drive, or over WebRTC in the
+WebRTC modes.
 
 - **DO**: Pulls incoming messages from approved peers and optionally creates a checkpoint.
 - **DS**: Pushes pending changes and pulls results from peers.
 
+In the WebRTC modes, a sync also opens a channel to each approved peer that has
+none. A channel opens in the background, so a message that waits for this
+client can arrive at a later sync. A failure in the background, such as a
+failed connect to one peer, is logged as an error and does not stop the sync.
+
 ```python
 client.sync()
 ```
+
+### `client.close()`
+
+Close the channels to peers and the listen on the Firebase project, in the
+WebRTC modes. A Drive client keeps nothing open. A second login of the same
+email in one process closes the earlier client by itself, as when a notebook
+runs a login cell again.
 
 ---
 
@@ -298,6 +353,10 @@ do_client.share_job_results(job, share_outputs_with_submitter=True, sync=True)
 
 ### `client.delete_syftbox(verbose=True, broadcast_delete_events=True)`
 
-Delete all SyftBox state: Google Drive files, local caches, and local folder.
+Delete all SyftBox state: Google Drive files, the peer list in Firebase in the
+WebRTC modes, local caches, and local folder. In the WebRTC modes, the client
+then closes its channels to peers. Log in again to use the email.
 
 - `broadcast_delete_events`: Notify approved peers about deleted files before cleanup.
+  In the WebRTC modes, the reset waits up to 30 s for the peers to confirm the
+  delete events, then names the peers that did not. Those peers keep the files.

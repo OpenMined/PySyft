@@ -284,6 +284,28 @@ class ConnectionRouter(BaseModel):
     # PEER MANAGEMENT
     # =========================================================================
 
+    def accept_peers(self, peer_emails: list[str]) -> None:
+        """Accept new channels only from ``peer_emails``, the approved peers."""
+        self.connections.p2p_con.accept_peers(peer_emails)
+
+    def maybe_connect_to_peers(self, peer_emails: list[str]) -> None:
+        """Open a channel to each of ``peer_emails`` that has none."""
+        self.connections.p2p_con.maybe_connect_to_peers(peer_emails)
+
+    def maybe_raise_background_errors(self) -> None:
+        """Raise the failures of the connections in the background since the
+        last call, if there are any."""
+        self.connections.p2p_con.maybe_raise_background_errors()
+
+    def close(self) -> None:
+        """Close the channels to peers of the p2p connection."""
+        self.connections.p2p_con.close()
+
+    def wait_for_receipts(self, timeout: float) -> list[str]:
+        """Wait up to ``timeout`` seconds for the receipts of the sent
+        messages, and return the peers whose messages still have none."""
+        return self.connections.p2p_con.wait_for_receipts(timeout)
+
     def add_peer(self, peer_email: str, verbose: bool = True) -> Peer:
         platform = self.connections.platform
 
@@ -297,7 +319,7 @@ class ConnectionRouter(BaseModel):
         return Peer(email=peer_email, platforms=[platform])
 
     def get_all_peers_from_json(self, force_download: bool = False) -> List[Peer]:
-        """Get all peers from SYFT_peers.json with their stored state."""
+        """Get all peers from the peer list with their stored state."""
         peers_data = self.connections.peering_con.read_peer_registry(
             force_download=force_download
         )
@@ -328,8 +350,13 @@ class ConnectionRouter(BaseModel):
 
     def update_cache_from_changes_feed(self) -> None:
         """Cache the folders and files that changed since the last call, so the
-        lookups of peer files and datasets find them at once."""
-        self.connections.peering_con.update_cache_from_changes_feed()
+        lookups of peer files and datasets find them at once.
+
+        The collections connection reads the Google Drive changes feed. Each
+        mode that uses Drive keeps the collections there, and builds every
+        Drive connection on one Drive client. So this one read serves them all.
+        """
+        self.connections.collections_con.update_cache_from_changes_feed()
 
     def get_peer_requests(self) -> List[Peer]:
         """Get pending peer requests"""
@@ -342,6 +369,10 @@ class ConnectionRouter(BaseModel):
             )
             for peer_email in peer_emails
         ]
+
+    def delete_peer_registry(self) -> None:
+        """Delete the peer list of this account."""
+        self.connections.peering_con.delete_peer_registry()
 
     def update_peer_state(
         self,

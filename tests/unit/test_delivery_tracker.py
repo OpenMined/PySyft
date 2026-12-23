@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from syft.sync.connections.connection_router import ConnectionRouter
+from syft.sync.connections.types import MessageKind
 from syft.sync.peers.exceptions import SyftPeerNotReadyError
 from syft.sync.peers.peer import PeerState
 from syft.sync.sync import datasite_owner_syncer
@@ -276,6 +277,29 @@ def test_lost_views_sends_only_offline_changes():
     sent = _outbox_paths(ds_manager, do_manager)
     assert sent.count("shared/held.txt") == 1
     assert sent.count("shared/offline.txt") == 1
+
+
+def test_lost_views_over_webrtc_queue_held_files_again():
+    ds_manager, do_manager = (
+        SyftboxManager.pair_with_mock_drive_and_mock_webrtc_connection(
+            use_in_memory_cache=False
+        )
+    )
+    do_manager.datasite_owner_syncer.perm_context.open("shared/").grant_read_access(
+        ds_manager.email
+    )
+    # The DS is offline, so the file waits in the outgoing queue on the DO's disk.
+    ds_manager._connection_router.connections.p2p_con.close()
+    _write(do_manager, "shared/result.txt", "result")
+    do_manager.sync(auto_checkpoint=False)
+    _lose_views(do_manager)
+
+    do_manager.sync(auto_checkpoint=False)
+
+    # A disk that lost the views lost that queue too, so the file goes out again.
+    do_p2p = do_manager._connection_router.connections.p2p_con
+    queued = do_p2p._outgoing(ds_manager.email).messages(MessageKind.FILE_EVENTS)
+    assert len(queued) == 2
 
 
 def test_lost_views_seeded_after_send_outside_plan():
