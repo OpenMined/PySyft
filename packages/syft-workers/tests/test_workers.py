@@ -112,5 +112,6 @@ def test_dead_worker_while_running_fails_job(tmp_path: Path):
     registry.handle_dead_workers()
 
     assert storage.read_state(ref).status == JobStatus.FAILED
-    assert "laptop-42" in (storage.review_dir(ref) / "stderr.txt").read_text()
+    # The worker-death reason is the job's review reason, not its stderr.
+    assert "laptop-42" in storage.read_state(ref).review_reason
     assert registry.read_records() == []

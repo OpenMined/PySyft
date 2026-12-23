@@ -39,6 +39,10 @@ class JobWorker:
         share_outputs_with_submitter: bool = False,
         share_logs_with_submitter: bool = False,
     ) -> None:
+        if config.job_selection != "claim":
+            raise NotImplementedError(
+                f"job_selection {config.job_selection!r} is not supported yet"
+            )
         self.config = config
         self.runner = SyftJobRunner(config=job_config)
         self.registry = WorkerRegistry(config, self.runner.manager)
@@ -52,10 +56,6 @@ class JobWorker:
     def run_once(self) -> None:
         """Claim and run approved jobs up to the job limit, refreshing the heartbeat."""
         self._heartbeat()
-        if self.config.job_selection != "claim":
-            raise NotImplementedError(
-                f"job_selection {self.config.job_selection!r} is not supported yet"
-            )
         for ref in self._claimable_refs():
             if self._reached_limit():
                 return

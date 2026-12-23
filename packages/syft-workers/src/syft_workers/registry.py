@@ -20,9 +20,7 @@ from syft_job.models import JobStatus
 
 from .config import WorkersConfig
 
-# A worker rewrites its record this often; the main node treats a record whose
-# heartbeat is older than the dead threshold as a worker that stopped.
-HEARTBEAT_INTERVAL_SECONDS = 10
+# The main node treats a worker whose record is older than this as stopped.
 WORKER_DEAD_AFTER_SECONDS = 60
 
 
@@ -133,20 +131,11 @@ class WorkerRegistry:
             self.storage.delete_assignment(ref)
         elif status == JobStatus.RUNNING:
             # It may have had side effects, so fail it rather than re-run it.
-            self._fail_job(ref, record)
+            reason = f"worker {record.name} stopped responding"
+            self.storage.mark_failed(ref, reason)
 
     def _status(self, ref: JobRef) -> Optional[JobStatus]:
         try:
             return self.storage.read_state(ref).status
         except JobStateNotFoundError:
             return None
-
-    def _fail_job(self, ref: JobRef, record: WorkerRecord) -> None:
-        state = self.storage.read_state(ref)
-        state.status = JobStatus.FAILED
-        state.completed_at = _now()
-        self.storage.write_state(ref, state)
-        stderr = self.storage.review_dir(ref) / "stderr.txt"
-        stderr.parent.mkdir(parents=True, exist_ok=True)
-        with stderr.open("a") as f:
-            f.write(f"Job failed: worker {record.name} stopped responding\n")

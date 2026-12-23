@@ -1,5 +1,6 @@
 import logging
 import shutil
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterator, Optional
 
@@ -16,7 +17,7 @@ from .config import SyftJobConfig, is_protocol_dir_name
 from .read_permissions import OUTPUTS, RUN_FILES
 from .job_ref import JobRef, JobStateNotFoundError, RequestRef
 from .migrations.registry import JOB_PROTOCOL_VERSION, job_registry
-from .models import JobState, JobSubmissionMetadata, RequestMetadata
+from .models import JobState, JobStatus, JobSubmissionMetadata, RequestMetadata
 from .protocolcodecs import CODECS, ProtocolCodec
 from .submission import (
     ASSIGNMENT_FILENAME,
@@ -324,6 +325,19 @@ class JobStorage:
         return self._write(
             codec, codec.state_path(ref), state, ref, reader_email=ref.ds_email
         )
+
+    def mark_failed(self, ref: JobRef, reason: str) -> None:
+        """Set a job to FAILED with ``reason`` as its review reason.
+
+        The one place that writes the failed state, so the in-line runner and
+        the worker registry (which fails a dead worker's running job) agree on
+        what a failed job looks like.
+        """
+        state = self.read_state(ref)
+        state.status = JobStatus.FAILED
+        state.completed_at = datetime.now(timezone.utc)
+        state.review_reason = reason
+        self.write_state(ref, state)
 
     # -- internals -----------------------------------------------------------------
     def _upgrade(self, data: dict, canonical_name: str) -> MigratableObject:

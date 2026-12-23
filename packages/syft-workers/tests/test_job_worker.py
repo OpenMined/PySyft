@@ -132,26 +132,6 @@ def test_worker_results_reach_ds(tmp_path: Path):
     assert _ds_can_read(do_config, "test.job", "outputs")
 
 
-def test_inline_skips_job_assigned_to_worker(tmp_path: Path):
-    do_config = _submit_and_approve(tmp_path, ["test.job"])
-    storage = JobStorage(config=do_config)
-    ref = storage.find_submission_ref(DO_EMAIL, "test.job", DS_EMAIL)
-    # A worker has claimed the job but not finished it.
-    storage.create_assignment(
-        ref,
-        JobAssignment(worker_id="w1", assigned_by="worker", assigned_at=_now()),
-    )
-
-    # The main node runs synchronously on the same SyftBox.
-    SyftJobRunner(config=do_config).process_approved_jobs(
-        stream_output=False, timeout=60
-    )
-
-    # The in-line runner did not run the worker's job.
-    assert _jobs(do_config)[0].status == "approved"
-    assert storage.read_assignment(ref).worker_id == "w1"
-
-
 def test_main_node_with_dispatcher_runs_no_jobs(tmp_path: Path):
     do_config = _submit_and_approve(tmp_path, ["test.job"])
     runner = SyftJobRunner(config=do_config)

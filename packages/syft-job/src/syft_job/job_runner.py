@@ -599,11 +599,7 @@ class SyftJobRunner:
         self._fail_job(ref, CHANGED_SUBMISSION_REASON)
 
     def _fail_job(self, ref: JobRef, reason: str) -> None:
-        state = self.manager.read_state(ref)
-        state.status = JobStatus.FAILED
-        state.completed_at = datetime.now(timezone.utc)
-        state.review_reason = reason
-        self.manager.write_state(ref, state)
+        self.manager.mark_failed(ref, reason)
         print(f" Job {ref.job_name} not run: {reason}")
 
     def _load_policies(self, ref: JobRef) -> tuple[bool, JobPolicies | None]:
@@ -1055,8 +1051,8 @@ class SyftJobRunner:
         share_outputs_with_submitter: bool = False,
         approved_peers: list[str] | None = None,
         share_requested_files: bool = False,
-    ) -> bool:
-        """Run one approved job's full lifecycle; True when it ran.
+    ) -> None:
+        """Run one approved job's full lifecycle.
 
         Adds the share flags to the approved read permissions, executes the
         job, then shares what its state approves if it ran. Both the in-line
@@ -1075,7 +1071,6 @@ class SyftJobRunner:
         if ran and not self._is_failed_api_call(ref):
             self._share_job_results(ref)
         print(f"{'=' * 50}")
-        return ran
 
     def _is_failed_api_call(self, ref: JobRef) -> bool:
         """An api call that failed shares nothing: its output policy never ran."""
