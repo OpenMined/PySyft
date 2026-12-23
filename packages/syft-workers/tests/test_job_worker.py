@@ -6,6 +6,7 @@ from pathlib import Path
 
 from syft_job.client import JobClient
 from syft_job.config import SyftJobConfig, protocol_dir_name
+from syft_job.job_ref import JobRef
 from syft_job.job_runner import SyftJobRunner
 from syft_job.job_storage import JobStorage
 from syft_job.migrations.registry import JOB_PROTOCOL_VERSION
@@ -73,6 +74,35 @@ def _assign(do_config: SyftJobConfig, job_name: str, worker_id: str) -> None:
     storage.claim_assignment(
         ref,
         JobAssignment(worker_id=worker_id, assigned_by="main", assigned_at=_now()),
+    )
+
+
+def _assign_dispatcher(runner: SyftJobRunner) -> JobDispatcher:
+    """A dispatcher in assign mode, sharing the runner's job storage."""
+    registry = WorkerRegistry(
+        WorkersConfig(
+            syftbox_folder=runner.manager.config.syftbox_folder, job_selection="assign"
+        ),
+        runner.manager,
+    )
+    return JobDispatcher(registry)
+
+
+def _live_record(worker_id: str) -> WorkerRecord:
+    now = _now()
+    return WorkerRecord(
+        worker_id=worker_id,
+        name=worker_id,
+        hostname="host",
+        pid=1,
+        started_at=now,
+        heartbeat_at=now,
+    )
+
+
+def _ref(do_config: SyftJobConfig, job_name: str) -> JobRef:
+    return JobStorage(config=do_config).find_submission_ref(
+        DO_EMAIL, job_name, DS_EMAIL
     )
 
 
@@ -219,3 +249,55 @@ def test_assign_worker_ignores_unassigned_job(tmp_path: Path):
         DO_EMAIL, "test.job", DS_EMAIL
     )
     assert JobStorage(config=do_config).read_assignment(ref) is None
+
+
+def test_assign_dispatcher_assigns_job_to_live_worker(tmp_path: Path):
+    do_config = _submit_and_approve(tmp_path, ["test.job"])
+    runner = SyftJobRunner(config=do_config)
+    dispatcher = _assign_dispatcher(runner)
+    dispatcher.registry.write_record(_live_record("w1"))
+
+    dispatcher.dispatch([_ref(do_config, "test.job")])
+
+    assert runner.manager.read_assignment(_ref(do_config, "test.job")).worker_id == "w1"
+
+
+def test_assign_dispatcher_distributes_jobs_across_workers(tmp_path: Path):
+    do_config = _submit_and_approve(tmp_path, ["a.job", "b.job"])
+    runner = SyftJobRunner(config=do_config)
+    dispatcher = _assign_dispatcher(runner)
+    dispatcher.registry.write_record(_live_record("w1"))
+    dispatcher.registry.write_record(_live_record("w2"))
+
+    dispatcher.dispatch([_ref(do_config, "a.job"), _ref(do_config, "b.job")])
+
+    assigned_to = {
+        runner.manager.read_assignment(_ref(do_config, name)).worker_id
+        for name in ("a.job", "b.job")
+    }
+    assert assigned_to == {"w1", "w2"}
+
+
+def test_assign_dispatcher_skips_already_assigned_job(tmp_path: Path):
+    do_config = _submit_and_approve(tmp_path, ["test.job"])
+    _assign(do_config, "test.job", "other")
+    runner = SyftJobRunner(config=do_config)
+    dispatcher = _assign_dispatcher(runner)
+    dispatcher.registry.write_record(_live_record("w1"))
+
+    dispatcher.dispatch([_ref(do_config, "test.job")])
+
+    # The job keeps the worker it was already assigned to.
+    assert (
+        runner.manager.read_assignment(_ref(do_config, "test.job")).worker_id == "other"
+    )
+
+
+def test_assign_dispatcher_leaves_job_when_no_live_worker(tmp_path: Path):
+    do_config = _submit_and_approve(tmp_path, ["test.job"])
+    runner = SyftJobRunner(config=do_config)
+    dispatcher = _assign_dispatcher(runner)
+
+    dispatcher.dispatch([_ref(do_config, "test.job")])
+
+    assert runner.manager.read_assignment(_ref(do_config, "test.job")) is None
