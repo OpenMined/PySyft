@@ -1,3 +1,4 @@
+import io
 import logging
 import shutil
 import tempfile
@@ -11,7 +12,6 @@ from syft_migration import MigratableObject, protocol_version_at_least
 
 from syft.migrations import (
     PROTOCOL_NAME,
-    SYFT_CLIENT_PROTOCOL_VERSION,
     client_migration_service,
     client_registry,
 )
@@ -23,11 +23,13 @@ from syft.sync.connections.protocols import Connections
 from syft.sync.connections.types import MessageKind, RawMessage, SendStatus
 from syft.sync.events.file_change_event import (
     FileChangeEventsMessage,
+    StoredFileChangeEvent,
 )
 from syft.sync.messages.proposed_filechange import ProposedFileChangesMessage
 from syft.sync.peers.exceptions import SyftPeerNotReadyError
 from syft.sync.peers.peer import Peer, PeerState
 from syft.sync.peers.peer_store import PeerStore
+from syft.sync.sync.caches.checkpoint_state_folder import CheckpointStateFolder
 from syft.sync.utils.print_utils import (
     print_peer_added_to_platform,
     print_peer_adding_to_platform,
@@ -104,17 +106,20 @@ class ConnectionRouter(BaseModel):
         the caller's message is never mutated (one instance fans out to many
         recipients).
 
-        A peer without a known schema is assumed to run the current protocol,
-        the same policy as jobs; the assumption is logged.
+        Raises:
+            SyftPeerNotReadyError: when this client has not read the version
+                file of the peer yet, so it does not know the peer's protocol.
+            MigrationError: when no version satisfies both sides.
         """
         schema = self.peer_store.protocol_schema(peer_email, PROTOCOL_NAME)
         if schema is None:
-            logger.warning(
-                f"No syft protocol schema known for peer {peer_email!r}. "
-                f"This client writes protocol {SYFT_CLIENT_PROTOCOL_VERSION}. A "
-                "peer that speaks an earlier protocol cannot read this message."
+            raise SyftPeerNotReadyError(
+                peer_email,
+                cause=f"The syft protocol of {peer_email} is not known yet.",
+                remedy=(
+                    "Peer with them and wait until they accept. Then run client.sync()."
+                ),
             )
-            return message
         protocol_version = client_registry.infer_protocol_version_to_use(schema)
         if schema.version == protocol_version:
             # The peer speaks the negotiated version, so its advertised slim
@@ -197,18 +202,21 @@ class ConnectionRouter(BaseModel):
     def watcher_receive_events_messages(
         self,
         sender_email: str,
+        checkpoint_state_folder: CheckpointStateFolder,
         after: str | None = None,
         already_received: Container[str] = frozenset(),
         download_folder: Path | None = None,
-    ) -> Iterator[tuple[RawMessage, FileChangeEventsMessage | None]]:
+    ) -> Iterator[tuple[RawMessage, list[StoredFileChangeEvent] | None]]:
         """The events messages from ``sender_email`` after the message
         ``after``, and any that landed after it, without those in
-        ``already_received``, oldest first, as received and as read. Pass the
-        received ones to ``mark_all_processed`` once they are applied.
+        ``already_received``, oldest first, as received and with their events.
+        Pass the received ones to ``mark_all_processed`` once they are applied.
 
         They all download first: to files in ``download_folder`` when it is
         given, otherwise into memory. Each is read only when the iteration
-        reaches it, so one read message is in memory at a time.
+        reaches it, so one message is in memory at a time. The content of its
+        changes goes to ``checkpoint_state_folder``, and its events hold none
+        of it.
 
         A message that can never be read (wrong format for the pair, bad
         signature, cannot be decrypted or decoded) comes with None and a
@@ -225,23 +233,30 @@ class ConnectionRouter(BaseModel):
         )
         for raw in received:
             try:
-                message = self._read_events_message(raw)
+                events = self._extract_events_from_message(raw, checkpoint_state_folder)
             except SyftPeerNotReadyError as e:
                 warnings.warn(f"Outbox messages of {sender_email} wait: {e}")
                 return
-            yield raw, message
+            yield raw, events
 
-    def _read_events_message(self, raw: RawMessage) -> FileChangeEventsMessage | None:
-        """``raw`` verified, decrypted and decoded, or None with a warning when
-        it can never be read.
+    def _extract_events_from_message(
+        self, raw: RawMessage, checkpoint_state_folder: CheckpointStateFolder
+    ) -> list[StoredFileChangeEvent] | None:
+        """Verify, decrypt and decode ``raw``, write the content of its changes
+        to ``checkpoint_state_folder``, and return its events; or None with a
+        warning when ``raw`` can never be read.
 
         Raises:
             SyftPeerNotReadyError: when the peer is not set up yet.
+            OSError: when this client cannot read or write its own files, such
+                as on a full disk. The message stays for the next receive.
         """
         try:
             data = self.peer_store.decrypt_and_verify_if_needed(raw.sender, raw.data)
-            return FileChangeEventsMessage.from_compressed_data(data)
-        except SyftPeerNotReadyError:
+            return FileChangeEventsMessage.extract_events(
+                io.BytesIO(data), checkpoint_state_folder
+            )
+        except (SyftPeerNotReadyError, OSError):
             raise
         except Exception as e:
             warnings.warn(f"Skipped unreadable outbox message {raw.msg_id}: {e!r}")

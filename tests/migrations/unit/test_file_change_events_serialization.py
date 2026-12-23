@@ -1,20 +1,31 @@
 """The events envelope round-trips, and a blob without identity fields is refused."""
 
+import io
 import json
+import tarfile
 from uuid import uuid4
 
 import pytest
 
 from syft.migrations import client_registry
 from syft.sync.events.file_change_event import (
+    MESSAGE_JSON_NAME,
     FileChangeEvent,
     FileChangeEventsMessage,
     FileChangeEventsMessageV0,
+    FileChangeEventsMessageV1,
     FileChangeEventV0,
 )
 from syft.sync.messages.proposed_filechange import ProposedFileChange
+from syft.sync.sync.caches.checkpoint_state_folder import content_member_name
 from syft.sync.utils.syftbox_utils import compress_data, get_event_hash_from_content
 from syft_migration import MigrationError
+from tests.unit.utils import memory_checkpoint_state_folder
+
+DO_EMAIL = "do@test.org"
+MESSAGE_VERSIONS = pytest.mark.parametrize(
+    "message_class", [FileChangeEventsMessageV0, FileChangeEventsMessageV1]
+)
 
 
 def _make_event(content) -> FileChangeEvent:
@@ -22,7 +33,7 @@ def _make_event(content) -> FileChangeEvent:
     return FileChangeEvent(
         id=uuid4(),
         path_in_datasite="data/file.txt",
-        datasite_email="do@test.org",
+        datasite_email=DO_EMAIL,
         content=content,
         new_hash=None if content is None else get_event_hash_from_content(content),
         is_deleted=content is None,
@@ -34,13 +45,46 @@ def _make_event(content) -> FileChangeEvent:
 def test_envelope_registered_items_not():
     assert client_registry.versions("FileChangeEventsMessage")
     assert not client_registry.versions("FileChangeEvent")
-    assert FileChangeEventsMessage is FileChangeEventsMessageV0
+    assert FileChangeEventsMessage is FileChangeEventsMessageV1
     assert FileChangeEvent is FileChangeEventV0
 
 
-def test_round_trip_text_binary_and_deletion():
+def _archive_files_by_name(data: bytes) -> dict[str, bytes]:
+    """The files in the tar.gz ``data``, by name."""
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+        return {member.name: tar.extractfile(member).read() for member in tar}
+
+
+def _message_json(*events: FileChangeEvent) -> dict:
+    """The ``message.json`` of a message of ``events``."""
+    message = FileChangeEventsMessage(events=list(events))
+    return json.loads(
+        message.model_dump_json(exclude={"events": {"__all__": {"content"}}})
+    )
+
+
+def _content_archive(
+    message_json: dict, content_files_by_name: dict[str, bytes]
+) -> io.BytesIO:
+    """A content archive of ``message_json`` and ``content_files_by_name``."""
+    archive = io.BytesIO()
+    files_by_name = {
+        MESSAGE_JSON_NAME: json.dumps(message_json).encode(),
+        **content_files_by_name,
+    }
+    with tarfile.open(fileobj=archive, mode="w:gz") as tar:
+        for name, data in files_by_name.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    archive.seek(0)
+    return archive
+
+
+@MESSAGE_VERSIONS
+def test_round_trip_text_binary_and_deletion(message_class):
     for content in ["hello", b"\x00\x01binary", None]:
-        original = FileChangeEventsMessage(events=[_make_event(content)])
+        original = message_class(events=[_make_event(content)])
         restored = FileChangeEventsMessage.from_compressed_data(
             original.as_compressed_data()
         )
@@ -72,7 +116,7 @@ def test_identity_fields_on_the_wire():
         FileChangeEventsMessage(events=[_make_event("x")]).model_dump_json()
     )
     assert data["canonical_name"] == "FileChangeEventsMessage"
-    assert data["version"] == "0"
+    assert data["version"] == "1"
 
 
 def test_blob_without_identity_fields_refused():
@@ -89,7 +133,7 @@ def test_from_proposed_filechange_carries_identity_free_items():
     proposed = ProposedFileChange(
         path_in_datasite="data/file.txt",
         content="hello",
-        datasite_email="do@test.org",
+        datasite_email=DO_EMAIL,
     )
     event = FileChangeEvent.from_proposed_filechange(proposed)
     assert event.id == proposed.id
@@ -102,9 +146,70 @@ def test_from_proposed_filechange_keeps_delete():
     proposed = ProposedFileChange(
         path_in_datasite="data/file.txt",
         old_hash="h1",
-        datasite_email="do@test.org",
+        datasite_email=DO_EMAIL,
         is_deleted=True,
     )
     event = FileChangeEvent.from_proposed_filechange(proposed)
     assert event.is_deleted
     assert event.content is None
+
+
+def test_content_archive_keeps_content_out_of_json():
+    text, binary, delete = (
+        _make_event("hello"),
+        _make_event(b"\x00\xff"),
+        _make_event(None),
+    )
+    message = FileChangeEventsMessage(events=[text, binary, delete])
+
+    files = _archive_files_by_name(message.as_compressed_data())
+
+    message_json = json.loads(files.pop(MESSAGE_JSON_NAME))
+    assert all("content" not in event for event in message_json["events"])
+    assert files == {
+        content_member_name(text.id): b"hello",
+        content_member_name(binary.id): b"\x00\xff",
+    }
+
+
+@MESSAGE_VERSIONS
+def test_extract_events_writes_content_to_folder(message_class):
+    text, binary, delete = (
+        _make_event("hello"),
+        _make_event(b"\x00\xff"),
+        _make_event(None),
+    )
+    message = message_class(events=[text, binary, delete])
+    checkpoint_state_folder = memory_checkpoint_state_folder(DO_EMAIL)
+
+    stored = FileChangeEventsMessage.extract_events(
+        io.BytesIO(message.as_compressed_data()), checkpoint_state_folder
+    )
+
+    assert [e.id for e in stored] == [text.id, binary.id, delete.id]
+    assert [stored[0].content, stored[1].content] == ["hello", b"\x00\xff"]
+    assert stored[2].is_deleted
+    assert "content" not in json.loads(stored[0].model_dump_json())
+    assert checkpoint_state_folder.missing_content([text.id, binary.id]) == []
+    assert checkpoint_state_folder.missing_content([delete.id]) == [delete.id]
+
+
+def test_extract_events_refuses_change_without_content_file():
+    message_json = _message_json(_make_event("hello"))
+
+    with pytest.raises(ValueError, match="no content for the changes"):
+        FileChangeEventsMessage.extract_events(
+            _content_archive(message_json, {}),
+            memory_checkpoint_state_folder(DO_EMAIL),
+        )
+
+
+def test_extract_events_refuses_later_message_version():
+    message_json = _message_json()
+    message_json["version"] = "99"
+
+    with pytest.raises(MigrationError):
+        FileChangeEventsMessage.extract_events(
+            _content_archive(message_json, {}),
+            memory_checkpoint_state_folder(DO_EMAIL),
+        )

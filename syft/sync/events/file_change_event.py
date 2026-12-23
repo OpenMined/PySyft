@@ -1,39 +1,55 @@
-from typing import Any, BinaryIO, List, Literal
-from pathlib import Path
-from uuid import UUID, uuid4
 import io
 import json
+import tarfile
+from pathlib import Path
+from typing import Any, BinaryIO, List, Literal
+from uuid import UUID, uuid4
+
 from pydantic import (
     BaseModel,
     Field,
     PrivateAttr,
-    model_validator,
+    computed_field,
     field_serializer,
     field_validator,
-    computed_field,
+    model_validator,
 )
 from syft_migration import MigratableObject
 
-from syft.sync.utils.syftbox_utils import lowercase_email
-from syft.migrations import client_registry, load_current
+from syft.migrations import (
+    client_migration_service,
+    client_registry,
+    get_versioned_class,
+)
 from syft.sync.messages.proposed_filechange import ProposedFileChange
-from syft.sync.utils.syftbox_utils import create_event_timestamp
-from syft.sync.utils.syftbox_utils import compress_data
-from syft.sync.utils.syftbox_utils import uncompress_data
+from syft.sync.sync.caches.checkpoint_state_folder import (
+    CHECKPOINT_STATE_FOLDER_CONTEXT_KEY,
+    CheckpointStateFolder,
+    add_archive_member,
+    content_member_name,
+    read_content_archive,
+)
 from syft.sync.utils.file_content import (
     content_bytes,
     content_to_json,
     content_type_of,
     decode_content,
 )
-from syft.sync.sync.caches.checkpoint_state_folder import (
-    CHECKPOINT_STATE_FOLDER_CONTEXT_KEY,
-    CheckpointStateFolder,
+from syft.sync.utils.syftbox_utils import (
+    COMPRESSED_DATA_MEMBER_NAME,
+    compress_data,
+    create_event_timestamp,
+    lowercase_email,
 )
-
 
 FILE_CHANGE_FILENAME_PREFIX = "syfteventsmessagev3"
 DEFAULT_EVENT_FILENAME_EXTENSION = ".tar.gz"
+EVENTS_MESSAGE_CANONICAL_NAME = "FileChangeEventsMessage"
+# The JSON file of an events message in its content archive: the message
+# without the content of its events.
+MESSAGE_JSON_NAME = "message.json"
+# The JSON file of an events message, in version 0 and from version 1 on.
+MESSAGE_JSON_NAMES = {COMPRESSED_DATA_MEMBER_NAME, MESSAGE_JSON_NAME}
 
 
 class FileChangeEventsMessageFileName(BaseModel):
@@ -194,6 +210,25 @@ class StoredFileChangeEvent(BaseModel):
                 CHECKPOINT_STATE_FOLDER_CONTEXT_KEY
             )
 
+    @field_validator("datasite_email")
+    @classmethod
+    def _lowercase_email(cls, email: str) -> str:
+        return lowercase_email(email)
+
+    @model_validator(mode="after")
+    def _check_change_has_hash(self) -> "StoredFileChangeEvent":
+        """A change that is not a delete has the hash of its file.
+
+        Raises:
+            ValueError: if it has no hash.
+        """
+        if not self.is_deleted and self.new_hash is None:
+            raise ValueError(
+                f"The change of {self.path_in_datasite} in {self.datasite_email} "
+                "is not a delete and has no hash."
+            )
+        return self
+
     @classmethod
     def from_event(
         cls, event: FileChangeEventV0, checkpoint_state_folder: CheckpointStateFolder
@@ -237,7 +272,7 @@ class FileChangeEventsMessageV0(MigratableObject, registry=client_registry):
     """The events wire envelope (DO -> watchers). The envelope is the migratable
     unit; its items are pinned to the exact version class, never a floating alias."""
 
-    canonical_name: str = "FileChangeEventsMessage"
+    canonical_name: str = EVENTS_MESSAGE_CANONICAL_NAME
     version: str = "0"
 
     events: List[FileChangeEventV0]
@@ -250,15 +285,149 @@ class FileChangeEventsMessageV0(MigratableObject, registry=client_registry):
         return self.message_filepath.timestamp
 
     def as_compressed_data(self) -> bytes:
+        """A tar.gz of one JSON, with the content of each event inside it."""
         return compress_data(self.model_dump_json().encode("utf-8"))
 
     @classmethod
     def from_compressed_data(cls, data: bytes) -> "FileChangeEventsMessage":
-        """Decompress and load, upgraded to the latest version."""
-        uncompressed_data = uncompress_data(data)
-        return load_current(json.loads(uncompressed_data), "FileChangeEventsMessage")
+        """Load a message of any version, upgraded to the latest version."""
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+            message_fields = json.loads(tar.extractfile(tar.next()).read())
+            message_class = get_versioned_class(
+                message_fields, EVENTS_MESSAGE_CANONICAL_NAME
+            )
+            message = message_class._load_with_content(message_fields, tar)
+        latest_version = client_registry.latest_version(EVENTS_MESSAGE_CANONICAL_NAME)
+        return client_migration_service.migrate(message, latest_version)
+
+    @classmethod
+    def extract_events(
+        cls, source: BinaryIO, checkpoint_state_folder: CheckpointStateFolder
+    ) -> list[StoredFileChangeEvent]:
+        """Extract the events message of any version in the tar.gz ``source``:
+        write the content of each change to ``checkpoint_state_folder``, and
+        return the events, which hold none of it.
+
+        Raises:
+            MigrationError: if ``source`` is not an events message of a version
+                this client reads.
+            ValueError: if an event is not valid, a change has no content, or
+                ``source`` holds an unknown file.
+            tarfile.TarError: if ``source`` is not a tar.gz.
+        """
+        json_by_name = read_content_archive(
+            source, MESSAGE_JSON_NAMES, checkpoint_state_folder
+        )
+        [message_json] = json_by_name.values()
+        message_fields = json.loads(message_json)
+        message_class = get_versioned_class(
+            message_fields, EVENTS_MESSAGE_CANONICAL_NAME
+        )
+        return message_class._load_stored_events(
+            message_fields, checkpoint_state_folder
+        )
+
+    @classmethod
+    def _load_with_content(
+        cls, message_fields: dict[str, Any], tar: tarfile.TarFile
+    ) -> "FileChangeEventsMessageV0":
+        """The message of ``message_fields``, the JSON in ``tar``, in memory."""
+        return cls.model_validate(message_fields)
+
+    @classmethod
+    def _load_stored_events(
+        cls,
+        message_fields: dict[str, Any],
+        checkpoint_state_folder: CheckpointStateFolder,
+    ) -> list[StoredFileChangeEvent]:
+        """The events of ``message_fields``, with their content moved from the
+        JSON to ``checkpoint_state_folder``."""
+        message = cls.model_validate(message_fields)
+        return [
+            StoredFileChangeEvent.from_event(event, checkpoint_state_folder)
+            for event in message.events
+        ]
+
+
+class FileChangeEventsMessageV1(FileChangeEventsMessageV0):
+    """The events a DO sends to a DS. Its archive holds ``message.json``, the
+    message without the content of its events, and a ``content/<event id>`` file
+    for each change, the same layout as the checkpoint state folder of the DS."""
+
+    version: str = "1"
+
+    def as_compressed_data(self) -> bytes:
+        """A tar.gz of ``message.json`` and the content files."""
+        message_json = self.model_dump_json(
+            exclude={"events": {"__all__": {"content"}}}
+        ).encode("utf-8")
+        archive = io.BytesIO()
+        with tarfile.open(fileobj=archive, mode="w:gz") as tar:
+            add_archive_member(
+                tar, MESSAGE_JSON_NAME, len(message_json), io.BytesIO(message_json)
+            )
+            for event in self.events:
+                if not event.is_deleted:
+                    content = content_bytes(event.content)
+                    member_name = content_member_name(event.id)
+                    add_archive_member(
+                        tar, member_name, len(content), io.BytesIO(content)
+                    )
+        return archive.getvalue()
+
+    @classmethod
+    def _load_with_content(
+        cls, message_fields: dict[str, Any], tar: tarfile.TarFile
+    ) -> "FileChangeEventsMessageV1":
+        """The message of ``message_fields``, with the content of each change
+        read from its file in ``tar``."""
+        for event in message_fields["events"]:
+            if not event["is_deleted"]:
+                content = tar.extractfile(content_member_name(event["id"])).read()
+                is_text = event["content_type"] == "text"
+                event["content"] = content.decode("utf-8") if is_text else content
+        return cls.model_validate(message_fields)
+
+    @classmethod
+    def _load_stored_events(
+        cls,
+        message_fields: dict[str, Any],
+        checkpoint_state_folder: CheckpointStateFolder,
+    ) -> list[StoredFileChangeEvent]:
+        """The events of ``message_fields``, whose content is already in
+        ``checkpoint_state_folder``."""
+        context = checkpoint_state_folder.validation_context()
+        events = [
+            StoredFileChangeEvent.model_validate(event, context=context)
+            for event in message_fields["events"]
+        ]
+        change_ids = [event.id for event in events if not event.is_deleted]
+        missing_ids = checkpoint_state_folder.missing_content(change_ids)
+        if missing_ids:
+            raise ValueError(
+                f"The events message has no content for the changes {missing_ids}."
+            )
+        return events
+
+
+@client_registry.migration(EVENTS_MESSAGE_CANONICAL_NAME, "0", "1")
+def _events_message_v0_to_v1(
+    message: FileChangeEventsMessageV0,
+) -> FileChangeEventsMessageV1:
+    return FileChangeEventsMessageV1(
+        events=message.events, message_filepath=message.message_filepath
+    )
+
+
+@client_registry.migration(EVENTS_MESSAGE_CANONICAL_NAME, "1", "0")
+def _events_message_v1_to_v0(
+    message: FileChangeEventsMessageV1,
+) -> FileChangeEventsMessageV0:
+    return FileChangeEventsMessageV0(
+        events=message.events, message_filepath=message.message_filepath
+    )
 
 
 # Current-version aliases: callers always work with the latest versions.
 FileChangeEvent = FileChangeEventV0
-FileChangeEventsMessage = FileChangeEventsMessageV0
+FileChangeEventsMessage = FileChangeEventsMessageV1

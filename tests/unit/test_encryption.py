@@ -5,7 +5,6 @@ import os
 import pickle
 import tracemalloc
 from pathlib import Path
-from typing import BinaryIO
 
 import pytest
 
@@ -16,7 +15,7 @@ from syft.sync.peers.peer import Peer, PeerState
 from syft.sync.peers.peer_store import PeerStore, import_key_file
 from syft.sync.syftbox_manager import SyftboxManager
 from tests.unit.test_sync_manager import path_for_job
-from tests.unit.utils import grant_job_inbox_access
+from tests.unit.utils import grant_job_inbox_access, upload_without_keeping
 
 LARGE_ARCHIVE_SIZE = 10 * 1024 * 1024
 
@@ -685,13 +684,6 @@ def test_tampered_encrypted_watcher_state_refused(tmp_path):
     assert not downloaded_path.exists()
 
 
-def _upload_without_keeping(peer: str, source: BinaryIO) -> None:
-    """Read ``source`` in chunks, as an upload to Drive does, and keep none of
-    it. The mock Drive keeps each upload in memory."""
-    while source.read(io.DEFAULT_BUFFER_SIZE):
-        pass
-
-
 def test_encrypted_watcher_state_kept_out_of_memory(tmp_path, monkeypatch):
     ds_manager, do_manager = SyftboxManager.pair_with_mock_drive_service_connection(
         encryption=True
@@ -702,7 +694,7 @@ def test_encrypted_watcher_state_kept_out_of_memory(tmp_path, monkeypatch):
     router.watcher_upload_rolling_state(do_manager.email, archive_path)
     downloaded_path = tmp_path / "downloaded"
     watcher_store = router.connections.watcher_store_con
-    monkeypatch.setattr(watcher_store, "put_rolling_state", _upload_without_keeping)
+    monkeypatch.setattr(watcher_store, "put_rolling_state", upload_without_keeping)
 
     tracemalloc.start()
     try:

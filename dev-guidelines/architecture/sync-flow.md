@@ -68,7 +68,8 @@ and uploaded from it in chunks. When the DS requires encryption, it encrypts tha
 key into a second temporary file, one segment at a time, and decrypts a download the same way, so
 no archive is in memory as a whole. When a sync pass reads an outbox, the DS downloads each message to
 a file in `<syftbox>/.cache/watcher_messages/<do_email>/`, reads one message at a time into memory,
-and deletes the folder at the end of the pass.
+and deletes the folder at the end of the pass. It writes the content of each change in the message
+straight to the `content/` folder of the DO's local copy, and its events hold none of it.
 
 ## Events and messages
 
@@ -78,16 +79,22 @@ Each event contains:
 - `id`: UUID for the change
 - `path_in_datasite`: file path relative to the datasite
 - `datasite_email`: the datasite the file belongs to
-- `content`: file content (text or binary, base64-encoded for transport)
+- `content`: file content, text or binary
 - `old_hash`/`new_hash`: for change detection and conflict resolution. `new_hash` is None for a
   deletion.
 - `is_deleted`: flag for deletion events
 - `submitted_timestamp`/`timestamp`: when the change was submitted, and when the event was created
 
-An events message is compressed as a `.tar.gz` file named
-`syfteventsmessagev3_{timestamp}_{uuid}.tar.gz`. A proposal file name starts with `msgv2`. Before
-a message is sent to a peer, it is converted to the protocol version the peer speaks, and encrypted
-when the pair uses encryption.
+An events message is a `.tar.gz` file named `syfteventsmessagev3_{timestamp}_{uuid}.tar.gz`. A
+proposal file name starts with `msgv2`. Before a message is sent to a peer, it is converted to the
+protocol version the peer speaks, and encrypted when the pair uses encryption. A peer whose version
+file is not read yet gets no message, because its protocol is not known.
+
+The layout of an events message follows from its object version. A `FileChangeEventsMessageV1` holds
+`message.json`, the message without the content of its events, and a `content/<event id>` file for
+each change, the same layout as the local copy of the DS. A `FileChangeEventsMessageV0`, which a
+peer on protocol 0 gets, holds one JSON with the content of each event inside it, binary content in
+base64. The JSON names the version, so a client knows how to read the rest.
 
 ## Finding folders and files on Drive
 

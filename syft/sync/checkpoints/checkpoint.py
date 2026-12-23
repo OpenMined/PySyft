@@ -396,8 +396,8 @@ class StoredCheckpointV1(MigratableObject, registry=own_state_registry):
         """
         # A DS checkpoint with its content inside the JSON is not read: only dev
         # builds saved one, no release did.
-        json_files = read_content_archive(source, {CHECKPOINT_JSON_NAME}, folder)
-        return cls.from_json(json_files[CHECKPOINT_JSON_NAME], folder)
+        json_by_name = read_content_archive(source, {CHECKPOINT_JSON_NAME}, folder)
+        return cls.from_json(json_by_name[CHECKPOINT_JSON_NAME], folder)
 
 
 class IncrementalCheckpointV1(MigratableObject, registry=own_state_registry):
