@@ -1,9 +1,12 @@
-"""The worker process: claims approved jobs and runs them off the main loop.
+"""The worker process: runs approved jobs off the main loop.
 
 A JobWorker holds its own SyftJobRunner (with no dispatcher, so it runs jobs
 itself), a WorkerRegistry, and its WorkerRecord. It does not sync; it reads and
 writes the same SyftBox folder as the main node, whose sync sends the results
 out. The entry point ``python -m syft_workers.worker`` runs one worker.
+
+In claim mode the worker races other workers for unassigned approved jobs; in
+assign mode it runs only the jobs the main node's dispatcher assigned to it.
 """
 
 import argparse
@@ -39,10 +42,6 @@ class JobWorker:
         share_outputs_with_submitter: bool = False,
         share_logs_with_submitter: bool = False,
     ) -> None:
-        if workers_config.job_selection != "claim":
-            raise NotImplementedError(
-                f"job_selection {workers_config.job_selection!r} is not supported yet"
-            )
         self.workers_config = workers_config
         self.runner = SyftJobRunner(config=job_config)
         self.registry = WorkerRegistry(workers_config, self.runner.manager)
@@ -55,19 +54,24 @@ class JobWorker:
         self.jobs_run_count = 0
         self.registry.write_record(self.record)
 
-    def claim_and_run_jobs(self) -> None:
-        """Claim and run approved jobs up to the job limit, refreshing the heartbeat."""
+    def run_ready_jobs(self) -> None:
+        """Run the approved jobs this worker should run, up to the job limit.
+
+        In claim mode the worker takes a job by writing the atomic claim, so one
+        worker runs it. In assign mode the dispatcher already assigned the job,
+        so the worker just runs it. Refreshes the heartbeat first.
+        """
         self._refresh_heartbeat()
-        for ref in self._find_claimable_refs():
+        for ref in self._refs_to_run():
             if self._reached_max_jobs():
                 return
-            if self.runner.manager.claim_assignment(ref, self._new_assignment()):
+            if self._take_job(ref):
                 self._run_job(ref)
 
     def run(self) -> None:
         """Poll for jobs, sleeping between passes, until the job limit is hit."""
         while True:
-            self.claim_and_run_jobs()
+            self.run_ready_jobs()
             if self._reached_max_jobs():
                 return
             time.sleep(self.runner.poll_interval)
@@ -75,18 +79,37 @@ class JobWorker:
     def _reached_max_jobs(self) -> bool:
         return self.max_jobs is not None and self.jobs_run_count >= self.max_jobs
 
-    def _find_claimable_refs(self) -> list[JobRef]:
+    def _refs_to_run(self) -> list[JobRef]:
+        """Approved jobs this worker should run, by selection mode."""
         do_email = self.runner.manager.config.current_user_email
-        return [
-            ref
-            for ref in self.runner.manager.iter_review_refs(do_email)
-            if self._is_claimable(ref)
-        ]
+        refs = self.runner.manager.iter_review_refs(do_email)
+        if self.workers_config.job_selection == "assign":
+            return [ref for ref in refs if self._is_assigned_to_this_worker(ref)]
+        return [ref for ref in refs if self._is_claimable(ref)]
 
     def _is_claimable(self, ref: JobRef) -> bool:
         approved = self.runner.manager.read_state(ref).status == JobStatus.APPROVED
         unassigned = self.runner.manager.read_assignment(ref) is None
         return approved and unassigned
+
+    def _is_assigned_to_this_worker(self, ref: JobRef) -> bool:
+        approved = self.runner.manager.read_state(ref).status == JobStatus.APPROVED
+        assignment = self.runner.manager.read_assignment(ref)
+        assigned_to_this_worker = (
+            assignment is not None and assignment.worker_id == self.record.worker_id
+        )
+        return approved and assigned_to_this_worker
+
+    def _take_job(self, ref: JobRef) -> bool:
+        """Take ``ref`` before running it; True if this worker owns it.
+
+        In claim mode this writes the atomic claim, which loses to another
+        worker that claimed first. In assign mode the dispatcher already
+        assigned the job to this worker, so there is nothing to take.
+        """
+        if self.workers_config.job_selection == "assign":
+            return True
+        return self.runner.manager.claim_assignment(ref, self._new_assignment())
 
     def _new_assignment(self) -> JobAssignment:
         return JobAssignment(

@@ -1,4 +1,5 @@
-"""Claim mode: workers claim approved jobs and run them, one owner per job."""
+"""JobWorker: in claim mode workers race to claim jobs; in assign mode each
+worker runs only the jobs the dispatcher assigned to it."""
 
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -58,6 +59,23 @@ def _worker(do_config: SyftJobConfig, **kwargs) -> JobWorker:
     return JobWorker(workers_config, do_config, **kwargs)
 
 
+def _assign_worker(do_config: SyftJobConfig, **kwargs) -> JobWorker:
+    workers_config = WorkersConfig(
+        syftbox_folder=do_config.syftbox_folder, job_selection="assign"
+    )
+    return JobWorker(workers_config, do_config, **kwargs)
+
+
+def _assign(do_config: SyftJobConfig, job_name: str, worker_id: str) -> None:
+    """Write the assignment the dispatcher would write, naming ``worker_id``."""
+    storage = JobStorage(config=do_config)
+    ref = storage.find_submission_ref(DO_EMAIL, job_name, DS_EMAIL)
+    storage.claim_assignment(
+        ref,
+        JobAssignment(worker_id=worker_id, assigned_by="main", assigned_at=_now()),
+    )
+
+
 def test_dispatcher_for_syftbox_builds_claim_dispatcher(tmp_path):
     """for_syftbox builds a claim dispatcher that reuses the given storage."""
     syftbox = tmp_path / "SyftBox"
@@ -97,8 +115,8 @@ def test_claim_two_workers_one_runs_job(tmp_path: Path):
     w1 = _worker(do_config, worker_id="w1")
     w2 = _worker(do_config, worker_id="w2")
 
-    w1.claim_and_run_jobs()
-    w2.claim_and_run_jobs()
+    w1.run_ready_jobs()
+    w2.run_ready_jobs()
 
     # One worker ran the job, and one assignment names it.
     assert w1.jobs_run_count + w2.jobs_run_count == 1
@@ -113,7 +131,7 @@ def test_worker_stops_after_max_jobs(tmp_path: Path):
     do_config = _submit_and_approve(tmp_path, ["a.job", "b.job"])
     worker = _worker(do_config, max_jobs=1)
 
-    worker.claim_and_run_jobs()
+    worker.run_ready_jobs()
 
     assert worker.jobs_run_count == 1
     assert sorted(job.status for job in _jobs(do_config)) == ["approved", "done"]
@@ -123,7 +141,7 @@ def test_worker_results_reach_ds(tmp_path: Path):
     do_config = _submit_and_approve(tmp_path, ["test.job"])
     worker = _worker(do_config, share_outputs_with_submitter=True)
 
-    worker.claim_and_run_jobs()
+    worker.run_ready_jobs()
 
     job = _jobs(do_config)[0]
     assert job.status == "done"
@@ -164,3 +182,40 @@ def test_runner_cleans_up_dead_workers(tmp_path: Path):
 
     # The dead worker's claim on the approved job is freed.
     assert runner.manager.read_assignment(ref) is None
+
+
+def test_assign_worker_runs_job_assigned_to_it(tmp_path: Path):
+    do_config = _submit_and_approve(tmp_path, ["test.job"])
+    _assign(do_config, "test.job", "w1")
+    worker = _assign_worker(do_config, worker_id="w1")
+
+    worker.run_ready_jobs()
+
+    assert worker.jobs_run_count == 1
+    assert _jobs(do_config)[0].status == "done"
+
+
+def test_assign_worker_skips_job_assigned_to_other(tmp_path: Path):
+    do_config = _submit_and_approve(tmp_path, ["test.job"])
+    _assign(do_config, "test.job", "other")
+    worker = _assign_worker(do_config, worker_id="w1")
+
+    worker.run_ready_jobs()
+
+    assert worker.jobs_run_count == 0
+    assert _jobs(do_config)[0].status == "approved"
+
+
+def test_assign_worker_ignores_unassigned_job(tmp_path: Path):
+    do_config = _submit_and_approve(tmp_path, ["test.job"])
+    worker = _assign_worker(do_config, worker_id="w1")
+
+    worker.run_ready_jobs()
+
+    # A worker in assign mode never self-assigns; it waits for the dispatcher.
+    assert worker.jobs_run_count == 0
+    assert _jobs(do_config)[0].status == "approved"
+    ref = JobStorage(config=do_config).find_submission_ref(
+        DO_EMAIL, "test.job", DS_EMAIL
+    )
+    assert JobStorage(config=do_config).read_assignment(ref) is None
