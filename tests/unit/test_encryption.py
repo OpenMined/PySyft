@@ -1,8 +1,11 @@
 import copy
 import io
 import json
+import os
 import pickle
+import tracemalloc
 from pathlib import Path
+from typing import BinaryIO
 
 import pytest
 
@@ -14,6 +17,8 @@ from syft.sync.peers.peer_store import PeerStore, import_key_file
 from syft.sync.syftbox_manager import SyftboxManager
 from tests.unit.test_sync_manager import path_for_job
 from tests.unit.utils import grant_job_inbox_access
+
+LARGE_ARCHIVE_SIZE = 10 * 1024 * 1024
 
 # =========================================================================
 # PeerStore unit tests
@@ -639,19 +644,76 @@ def test_tampered_inbox_message_is_archived_with_warning():
     assert do_cached_client.get_file_metadatas_from_folder(inbox_id) == []
 
 
-def test_watcher_state_encrypted_at_rest():
+def test_watcher_state_encrypted_at_rest(tmp_path):
     ds_manager, do_manager = SyftboxManager.pair_with_mock_drive_service_connection(
         encryption=True
     )
     router = ds_manager._connection_router
     archive = b"rolling state archive"
+    archive_path = tmp_path / "archive"
+    archive_path.write_bytes(archive)
 
-    router.watcher_upload_rolling_state(do_manager.email, io.BytesIO(archive))
+    router.watcher_upload_rolling_state(do_manager.email, archive_path)
 
     stored = io.BytesIO()
     watcher_store = router.connections.watcher_store_con
     assert watcher_store.get_rolling_state(do_manager.email, stored)
     assert router.peer_store.decrypt_for_self(stored.getvalue()) == archive
-    downloaded = io.BytesIO()
-    assert router.watcher_download_rolling_state(do_manager.email, downloaded)
-    assert downloaded.read() == archive
+    downloaded_path = tmp_path / "downloaded"
+    assert router.watcher_download_rolling_state(do_manager.email, downloaded_path)
+    assert downloaded_path.read_bytes() == archive
+
+
+def test_tampered_encrypted_watcher_state_refused(tmp_path):
+    ds_manager, do_manager = SyftboxManager.pair_with_mock_drive_service_connection(
+        encryption=True
+    )
+    router = ds_manager._connection_router
+    archive_path = tmp_path / "archive"
+    archive_path.write_bytes(b"rolling state archive")
+    router.watcher_upload_rolling_state(do_manager.email, archive_path)
+    watcher_store = router.connections.watcher_store_con
+    stored = io.BytesIO()
+    watcher_store.get_rolling_state(do_manager.email, stored)
+    tampered = bytearray(stored.getvalue())
+    tampered[-1] ^= 0xFF
+    watcher_store.put_rolling_state(do_manager.email, io.BytesIO(bytes(tampered)))
+    downloaded_path = tmp_path / "downloaded"
+
+    with pytest.raises(ValueError, match="cannot decrypt the rolling state"):
+        router.watcher_download_rolling_state(do_manager.email, downloaded_path)
+    assert not downloaded_path.exists()
+
+
+def _upload_without_keeping(peer: str, source: BinaryIO) -> None:
+    """Read ``source`` in chunks, as an upload to Drive does, and keep none of
+    it. The mock Drive keeps each upload in memory."""
+    while source.read(io.DEFAULT_BUFFER_SIZE):
+        pass
+
+
+def test_encrypted_watcher_state_kept_out_of_memory(tmp_path, monkeypatch):
+    ds_manager, do_manager = SyftboxManager.pair_with_mock_drive_service_connection(
+        encryption=True
+    )
+    router = ds_manager._connection_router
+    archive_path = tmp_path / "archive"
+    archive_path.write_bytes(os.urandom(LARGE_ARCHIVE_SIZE))
+    router.watcher_upload_rolling_state(do_manager.email, archive_path)
+    downloaded_path = tmp_path / "downloaded"
+    watcher_store = router.connections.watcher_store_con
+    monkeypatch.setattr(watcher_store, "put_rolling_state", _upload_without_keeping)
+
+    tracemalloc.start()
+    try:
+        router.watcher_download_rolling_state(do_manager.email, downloaded_path)
+        _, download_peak = tracemalloc.get_traced_memory()
+        tracemalloc.reset_peak()
+        router.watcher_upload_rolling_state(do_manager.email, archive_path)
+        _, upload_peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert download_peak < LARGE_ARCHIVE_SIZE / 10
+    assert upload_peak < LARGE_ARCHIVE_SIZE / 10
+    assert downloaded_path.read_bytes() == archive_path.read_bytes()

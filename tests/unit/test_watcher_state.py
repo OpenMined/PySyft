@@ -1,7 +1,7 @@
-import io
 import json
 import shutil
 import tarfile
+import tempfile
 import time
 import uuid
 from collections.abc import Callable
@@ -107,13 +107,15 @@ def _saved_on_drive(
 ) -> StoredCheckpoint | StoredRollingState | None:
     """What ``download`` gives for ``do_email``, read by ``read_archive`` into
     a folder in memory, or None when Drive has none."""
-    archive = io.BytesIO()
-    if not download(do_email, archive):
-        return None
-    folder = CheckpointStateFolder(
-        connection=InMemoryCacheFileConnection(), path=do_email
-    )
-    return read_archive(archive, folder)
+    with tempfile.TemporaryDirectory() as temp_folder:
+        archive_path = Path(temp_folder) / "archive"
+        if not download(do_email, archive_path):
+            return None
+        folder = CheckpointStateFolder(
+            connection=InMemoryCacheFileConnection(), path=do_email
+        )
+        with open(archive_path, "rb") as archive:
+            return read_archive(archive, folder)
 
 
 def _checkpoint_on_drive(
@@ -563,15 +565,17 @@ def test_messages_download_to_files_deleted_after_sync(monkeypatch):
     assert (ds_manager.syftbox_folder / do_manager.email / "a.txt").exists()
 
 
-def test_damaged_drive_archive_leaves_local_copy_as_it_was():
+def test_damaged_drive_archive_leaves_local_copy_as_it_was(tmp_path):
     ds_manager, do_manager = _pair_on_disk()
     event = get_mock_event(f"{do_manager.email}/result.txt")
     _send_to_ds(do_manager, ds_manager, [event])
     ds_manager.sync()
     local_copy = _local_copy_folder(ds_manager, do_manager.email)
     saved_rolling_state = (local_copy / ROLLING_STATE_JSON_NAME).read_bytes()
+    damaged_archive_path = tmp_path / "damaged"
+    damaged_archive_path.write_bytes(b"damaged")
     ds_manager._connection_router.watcher_upload_rolling_state(
-        do_manager.email, io.BytesIO(b"damaged")
+        do_manager.email, damaged_archive_path
     )
 
     with pytest.raises(tarfile.ReadError):
