@@ -67,7 +67,7 @@ def test_dispatcher_for_syftbox_builds_claim_dispatcher(tmp_path):
     )
     dispatcher = JobDispatcher.for_syftbox(syftbox, storage)
     assert dispatcher.registry.job_storage is storage
-    assert dispatcher.registry.config.syftbox_folder == syftbox
+    assert dispatcher.registry.workers_config.syftbox_folder == syftbox
 
 
 def _jobs(do_config: SyftJobConfig) -> list:

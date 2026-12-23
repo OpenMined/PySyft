@@ -63,20 +63,20 @@ class WorkerRecord(BaseModel):
 class WorkerRegistry:
     """Reads and writes worker records, and cleans up workers that stopped.
 
-    Records live in ``config.workers_dir``. Cleanup uses ``job_storage`` to free
-    or fail a dead worker's job.
+    Records live in ``workers_config.workers_dir``. Cleanup uses ``job_storage``
+    to free or fail a dead worker's job.
     """
 
-    def __init__(self, config: WorkersConfig, job_storage: JobStorage) -> None:
-        self.config = config
+    def __init__(self, workers_config: WorkersConfig, job_storage: JobStorage) -> None:
+        self.workers_config = workers_config
         self.job_storage = job_storage
 
     def _record_path(self, worker_id: str) -> Path:
-        return self.config.workers_dir / f"{worker_id}.json"
+        return self.workers_config.workers_dir / f"{worker_id}.json"
 
     def write_record(self, record: WorkerRecord) -> None:
         """Write a worker's own record. Only that worker calls this."""
-        self.config.workers_dir.mkdir(parents=True, exist_ok=True)
+        self.workers_config.workers_dir.mkdir(parents=True, exist_ok=True)
         self._record_path(record.worker_id).write_text(record.model_dump_json())
 
     def delete_record(self, worker_id: str) -> None:
@@ -84,7 +84,7 @@ class WorkerRegistry:
 
     def read_records(self) -> list[WorkerRecord]:
         """Every worker record on disk; an unreadable one is skipped."""
-        workers_dir = self.config.workers_dir
+        workers_dir = self.workers_config.workers_dir
         if not workers_dir.exists():
             return []
         records = []

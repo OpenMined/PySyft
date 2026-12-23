@@ -945,28 +945,6 @@ class SyftJobRunner:
         if approved_jobs:
             print(f"\n Processed {len(approved_jobs)} job(s)")
 
-    def _claim_for_inline_run(
-        self,
-        ref: JobRef,
-        share_outputs_with_submitter: bool,
-        share_logs_with_submitter: bool,
-    ) -> bool:
-        """Claim ``ref`` for an in-line run; False when another process owns it.
-
-        The claim is a one-owner assignment file: the create is atomic, so two
-        data owner processes, such as the approve and email_approve daemons,
-        never run the same approved job twice. The share flags are recorded on
-        the assignment for a later workerized run to reuse.
-        """
-        assignment = JobAssignment(
-            worker_id=INLINE_WORKER_ID,
-            assigned_by="inline",
-            assigned_at=datetime.now(timezone.utc),
-            share_outputs_with_submitter=share_outputs_with_submitter,
-            share_logs_with_submitter=share_logs_with_submitter,
-        )
-        return self.manager.claim_assignment(ref, assignment)
-
     def _claim_and_run_inline(
         self,
         ref: JobRef,
@@ -976,21 +954,29 @@ class SyftJobRunner:
         share_outputs_with_submitter: bool,
         approved_peers: list[str] | None,
         share_requested_files: bool,
-    ) -> bool:
-        """Claim ``ref`` for this process and run it in-line; False if owned elsewhere.
+    ) -> None:
+        """Claim ``ref`` for this process and run it in-line.
 
-        The claim is the one-owner assignment file, so two data owner processes
-        (the approve and email_approve daemons), or a worker, never run the same
-        job twice. The claim is released when the job never started -- a copy
-        error, or a job sent back to pending -- so a later cycle can retry it. A
-        job that started is terminal (done or failed) and keeps its claim, so a
-        job with side effects never re-runs.
+        The claim is a one-owner assignment file: the create is atomic, so two
+        data owner processes (the approve and email_approve daemons), or a
+        worker, never run the same job twice. When another process already owns
+        the job, this returns without running it. The share flags are recorded
+        on the assignment for a later workerized run to reuse. The claim is
+        released when the job never started -- a copy error, or a job sent back
+        to pending -- so a later cycle can retry it. A job that started is
+        terminal (done or failed) and keeps its claim, so a job with side
+        effects never re-runs.
         """
-        if not self._claim_for_inline_run(
-            ref, share_outputs_with_submitter, share_logs_with_submitter
-        ):
+        assignment = JobAssignment(
+            worker_id=INLINE_WORKER_ID,
+            assigned_by="inline",
+            assigned_at=datetime.now(timezone.utc),
+            share_outputs_with_submitter=share_outputs_with_submitter,
+            share_logs_with_submitter=share_logs_with_submitter,
+        )
+        if not self.manager.claim_assignment(ref, assignment):
             # Another data owner process already owns this job.
-            return False
+            return
         try:
             self.run_job(
                 ref,
@@ -1008,7 +994,6 @@ class SyftJobRunner:
             )
             if never_started:
                 self.manager.delete_assignment(ref)
-        return True
 
     def run_job_by_name(
         self,
