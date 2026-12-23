@@ -32,3 +32,15 @@ def test_workers_mode_attaches_dispatcher_reusing_storage(tmp_path):
 def test_no_do_role_builds_no_runner(tmp_path):
     config = _do_config(tmp_path, execution_mode="workers")
     assert _build_do_job_runner(config, has_do_role=False) is None
+
+
+def test_workers_mode_defaults_dispatcher_to_claim(tmp_path):
+    config = _do_config(tmp_path, execution_mode="workers")
+    runner = _build_do_job_runner(config, has_do_role=True)
+    assert runner.dispatcher.registry.workers_config.job_selection == "claim"
+
+
+def test_job_selection_assign_reaches_dispatcher(tmp_path):
+    config = _do_config(tmp_path, execution_mode="workers", job_selection="assign")
+    runner = _build_do_job_runner(config, has_do_role=True)
+    assert runner.dispatcher.registry.workers_config.job_selection == "assign"

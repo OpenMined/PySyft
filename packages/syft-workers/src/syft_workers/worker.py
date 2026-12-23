@@ -150,14 +150,18 @@ def main() -> None:
     parser.add_argument("--email", required=True)
     parser.add_argument("--worker-name", default=None)
     parser.add_argument("--worker-id", default=None)
+    parser.add_argument("--job-selection", choices=["claim", "assign"], default="claim")
     args = parser.parse_args()
 
     syftbox_folder = Path(args.syftbox_folder)
     job_config = SyftJobConfig(
         syftbox_folder=syftbox_folder, current_user_email=args.email
     )
+    workers_config = WorkersConfig(
+        syftbox_folder=syftbox_folder, job_selection=args.job_selection
+    )
     worker = JobWorker(
-        WorkersConfig(syftbox_folder=syftbox_folder),
+        workers_config,
         job_config,
         worker_name=args.worker_name,
         worker_id=args.worker_id,

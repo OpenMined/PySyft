@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from pathlib import Path
 
+from syft_job.config import JobSelection
 from syft_job.job_ref import JobRef
 from syft_job.job_storage import JobStorage
 from syft_job.submission import JobAssignment
@@ -23,15 +24,22 @@ class JobDispatcher:
         self.registry = registry
 
     @classmethod
-    def for_syftbox(cls, syftbox_folder: Path, storage: JobStorage) -> "JobDispatcher":
-        """Build a claim-mode dispatcher for the main node on ``syftbox_folder``.
+    def for_syftbox(
+        cls,
+        syftbox_folder: Path,
+        storage: JobStorage,
+        job_selection: JobSelection = "claim",
+    ) -> "JobDispatcher":
+        """Build a dispatcher for the main node on ``syftbox_folder``.
 
         Reuses the main node's ``storage`` so job state keeps one source of
         truth, and reads worker records from the ``.syft-workers/`` folder
-        beside the SyftBox.
+        beside the SyftBox. ``job_selection`` picks claim or assign mode.
         """
-        registry = WorkerRegistry(WorkersConfig(syftbox_folder=syftbox_folder), storage)
-        return cls(registry)
+        workers_config = WorkersConfig(
+            syftbox_folder=syftbox_folder, job_selection=job_selection
+        )
+        return cls(WorkerRegistry(workers_config, storage))
 
     def dispatch(self, approved_jobs: list[JobRef]) -> None:
         # Clean up dead workers first, so a dead worker's freed job can be

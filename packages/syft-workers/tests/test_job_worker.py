@@ -100,7 +100,7 @@ def _live_record(worker_id: str) -> WorkerRecord:
     )
 
 
-def _ref(do_config: SyftJobConfig, job_name: str) -> JobRef:
+def _submission_ref(do_config: SyftJobConfig, job_name: str) -> JobRef:
     return JobStorage(config=do_config).find_submission_ref(
         DO_EMAIL, job_name, DS_EMAIL
     )
@@ -257,9 +257,12 @@ def test_assign_dispatcher_assigns_job_to_live_worker(tmp_path: Path):
     dispatcher = _assign_dispatcher(runner)
     dispatcher.registry.write_record(_live_record("w1"))
 
-    dispatcher.dispatch([_ref(do_config, "test.job")])
+    dispatcher.dispatch([_submission_ref(do_config, "test.job")])
 
-    assert runner.manager.read_assignment(_ref(do_config, "test.job")).worker_id == "w1"
+    assert (
+        runner.manager.read_assignment(_submission_ref(do_config, "test.job")).worker_id
+        == "w1"
+    )
 
 
 def test_assign_dispatcher_distributes_jobs_across_workers(tmp_path: Path):
@@ -269,10 +272,12 @@ def test_assign_dispatcher_distributes_jobs_across_workers(tmp_path: Path):
     dispatcher.registry.write_record(_live_record("w1"))
     dispatcher.registry.write_record(_live_record("w2"))
 
-    dispatcher.dispatch([_ref(do_config, "a.job"), _ref(do_config, "b.job")])
+    dispatcher.dispatch(
+        [_submission_ref(do_config, "a.job"), _submission_ref(do_config, "b.job")]
+    )
 
     assigned_to = {
-        runner.manager.read_assignment(_ref(do_config, name)).worker_id
+        runner.manager.read_assignment(_submission_ref(do_config, name)).worker_id
         for name in ("a.job", "b.job")
     }
     assert assigned_to == {"w1", "w2"}
@@ -285,11 +290,12 @@ def test_assign_dispatcher_skips_already_assigned_job(tmp_path: Path):
     dispatcher = _assign_dispatcher(runner)
     dispatcher.registry.write_record(_live_record("w1"))
 
-    dispatcher.dispatch([_ref(do_config, "test.job")])
+    dispatcher.dispatch([_submission_ref(do_config, "test.job")])
 
     # The job keeps the worker it was already assigned to.
     assert (
-        runner.manager.read_assignment(_ref(do_config, "test.job")).worker_id == "other"
+        runner.manager.read_assignment(_submission_ref(do_config, "test.job")).worker_id
+        == "other"
     )
 
 
@@ -298,6 +304,29 @@ def test_assign_dispatcher_leaves_job_when_no_live_worker(tmp_path: Path):
     runner = SyftJobRunner(config=do_config)
     dispatcher = _assign_dispatcher(runner)
 
-    dispatcher.dispatch([_ref(do_config, "test.job")])
+    dispatcher.dispatch([_submission_ref(do_config, "test.job")])
 
-    assert runner.manager.read_assignment(_ref(do_config, "test.job")) is None
+    assert (
+        runner.manager.read_assignment(_submission_ref(do_config, "test.job")) is None
+    )
+
+
+def test_assign_mode_dispatcher_assigns_and_worker_runs(tmp_path: Path):
+    """End to end: the main node assigns an approved job and its worker runs it."""
+    do_config = _submit_and_approve(tmp_path, ["test.job"])
+    worker = _assign_worker(do_config, share_outputs_with_submitter=True)
+    runner = SyftJobRunner(config=do_config)
+    runner.dispatcher = JobDispatcher.for_syftbox(
+        do_config.syftbox_folder, runner.manager, job_selection="assign"
+    )
+
+    # The main node assigns the approved job to the live worker, which then runs it.
+    runner.process_approved_jobs(stream_output=False, timeout=60)
+    worker.run_ready_jobs()
+
+    job = _jobs(do_config)[0]
+    assert job.status == "done"
+    assert runner.manager.read_assignment(
+        _submission_ref(do_config, "test.job")
+    ).worker_id == (worker.record.worker_id)
+    assert _ds_can_read(do_config, "test.job", "outputs")
