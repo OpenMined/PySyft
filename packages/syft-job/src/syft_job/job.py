@@ -602,6 +602,8 @@ class JobInfo:
             )
 
         removed = self._client.manager.reset_run(self._ref)
+        # Drop the run's assignment so the rerun can be claimed again.
+        self._client.manager.delete_assignment(self._ref)
 
         # Reset state to approved
         self._state.status = JobStatus.APPROVED

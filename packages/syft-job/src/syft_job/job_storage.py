@@ -1,5 +1,6 @@
 import logging
 import shutil
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterator, Optional
 
@@ -16,15 +17,17 @@ from .config import SyftJobConfig, is_protocol_dir_name
 from .read_permissions import OUTPUTS, RUN_FILES
 from .job_ref import JobRef, JobStateNotFoundError, RequestRef
 from .migrations.registry import JOB_PROTOCOL_VERSION, job_registry
-from .models import JobState, JobSubmissionMetadata, RequestMetadata
+from .models import JobState, JobStatus, JobSubmissionMetadata, RequestMetadata
 from .protocolcodecs import CODECS, ProtocolCodec
 from .submission import (
+    ASSIGNMENT_FILENAME,
     OWNER_RECORD_FILENAME,
     REQUEST_FILE_NAME,
+    JobAssignment,
     OwnerJobRecord,
-    claim_owner_record,
-    read_owner_record,
-    write_owner_record,
+    claim_model_file,
+    read_model_file,
+    replace_model_file,
 )
 
 logger = logging.getLogger(__name__)
@@ -165,13 +168,29 @@ class JobStorage:
         return self.review_dir(ref) / OWNER_RECORD_FILENAME
 
     def read_owner_record(self, ref: JobRef) -> Optional[OwnerJobRecord]:
-        return read_owner_record(self.owner_record_path(ref))
+        return read_model_file(self.owner_record_path(ref), OwnerJobRecord)
 
     def claim_owner_record(self, ref: JobRef, record: OwnerJobRecord) -> bool:
-        return claim_owner_record(self.owner_record_path(ref), record)
+        return claim_model_file(self.owner_record_path(ref), record)
 
     def write_owner_record(self, ref: JobRef, record: OwnerJobRecord) -> None:
-        write_owner_record(self.owner_record_path(ref), record)
+        replace_model_file(self.owner_record_path(ref), record)
+
+    # -- assignment (owner side, in review/ with no grant) -------------------------
+    def assignment_path(self, ref: JobRef) -> Path:
+        return self.review_dir(ref) / ASSIGNMENT_FILENAME
+
+    def read_assignment(self, ref: JobRef) -> Optional[JobAssignment]:
+        return read_model_file(self.assignment_path(ref), JobAssignment)
+
+    def claim_assignment(self, ref: JobRef, assignment: JobAssignment) -> bool:
+        return claim_model_file(self.assignment_path(ref), assignment)
+
+    def write_assignment(self, ref: JobRef, assignment: JobAssignment) -> None:
+        replace_model_file(self.assignment_path(ref), assignment)
+
+    def delete_assignment(self, ref: JobRef) -> None:
+        self.assignment_path(ref).unlink(missing_ok=True)
 
     def new_submission_ref(self, do_email: str, job_name: str) -> JobRef:
         """A ref for submitting a new job to ``do_email``."""
@@ -306,6 +325,19 @@ class JobStorage:
         return self._write(
             codec, codec.state_path(ref), state, ref, reader_email=ref.ds_email
         )
+
+    def mark_failed(self, ref: JobRef, reason: str) -> None:
+        """Set a job to FAILED with ``reason`` as its review reason.
+
+        The one place that writes the failed state, so the in-line runner and
+        the worker registry (which fails a dead worker's running job) agree on
+        what a failed job looks like.
+        """
+        state = self.read_state(ref)
+        state.status = JobStatus.FAILED
+        state.completed_at = datetime.now(timezone.utc)
+        state.review_reason = reason
+        self.write_state(ref, state)
 
     # -- internals -----------------------------------------------------------------
     def _upgrade(self, data: dict, canonical_name: str) -> MigratableObject:

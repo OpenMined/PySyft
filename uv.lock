@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.15' and sys_platform == 'win32'",
@@ -33,6 +33,7 @@ members = [
     "syft-perms",
     "syft-rds",
     "syft-restrict",
+    "syft-workers",
 ]
 
 [[package]]
@@ -4349,7 +4350,6 @@ wheels = [
 [[package]]
 name = "syft"
 source = { editable = "." }
-default-groups = ["dev", "test"]
 dependencies = [
     { name = "google-api-python-client" },
     { name = "google-auth", extra = ["pyjwt"] },
@@ -4642,6 +4642,7 @@ dependencies = [
     { name = "syft" },
     { name = "syft-dataset" },
     { name = "syft-job" },
+    { name = "syft-workers" },
 ]
 
 [package.metadata]
@@ -4649,6 +4650,7 @@ requires-dist = [
     { name = "syft", editable = "." },
     { name = "syft-dataset", editable = "packages/syft-datasets" },
     { name = "syft-job", editable = "packages/syft-job" },
+    { name = "syft-workers", editable = "packages/syft-workers" },
 ]
 
 [[package]]
@@ -4661,6 +4663,21 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [{ name = "pydantic", specifier = ">=2" }]
+
+[[package]]
+name = "syft-workers"
+version = "0.1.0"
+source = { editable = "packages/syft-workers" }
+dependencies = [
+    { name = "pydantic" },
+    { name = "syft-job" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pydantic", specifier = ">=2.11.7" },
+    { name = "syft-job", editable = "packages/syft-job" },
+]
 
 [[package]]
 name = "terminado"

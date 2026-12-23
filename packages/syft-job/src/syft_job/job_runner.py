@@ -6,7 +6,7 @@ import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Set
+from typing import List, Protocol, Set
 
 import psutil
 from syft_permissions.spec.ruleset import PERMISSION_FILE_NAME
@@ -38,7 +38,9 @@ from .read_permissions import (
     validate_read_permissions,
 )
 from .submission import (
+    INLINE_WORKER_ID,
     InvalidSubmissionError,
+    JobAssignment,
     copy_submission,
     submission_hash,
 )
@@ -159,6 +161,16 @@ def _kill_process_tree(pid: int, timeout: float = 2.0) -> None:
     psutil.wait_procs(procs, timeout=timeout)
 
 
+class Dispatcher(Protocol):
+    """What SyftJobRunner hands its approved jobs to when workers are on.
+
+    The concrete dispatcher lives in the syft-workers package, which syft-job
+    does not import. In claim mode it runs no jobs; it reaps dead workers.
+    """
+
+    def dispatch(self, approved_jobs: list[JobRef]) -> None: ...
+
+
 class SyftJobRunner:
     """Job runner that monitors and executes approved jobs.
 
@@ -187,6 +199,9 @@ class SyftJobRunner:
         self.policy_runner = PolicyRunner()
         self.manager = JobStorage(config=config)
         self.known_jobs: Set[JobRef] = set()
+        # A syft-workers dispatcher runs jobs in workers instead of in-line.
+        # None (default) runs each approved job in this process.
+        self.dispatcher: Dispatcher | None = None
 
         # Ensure directory structure exists for the root user
         self._ensure_root_user_directories()
@@ -584,11 +599,7 @@ class SyftJobRunner:
         self._fail_job(ref, CHANGED_SUBMISSION_REASON)
 
     def _fail_job(self, ref: JobRef, reason: str) -> None:
-        state = self.manager.read_state(ref)
-        state.status = JobStatus.FAILED
-        state.completed_at = datetime.now(timezone.utc)
-        state.review_reason = reason
-        self.manager.write_state(ref, state)
+        self.manager.mark_failed(ref, reason)
         print(f" Job {ref.job_name} not run: {reason}")
 
     def _load_policies(self, ref: JobRef) -> tuple[bool, JobPolicies | None]:
@@ -903,14 +914,17 @@ class SyftJobRunner:
         """
         approved_jobs = self._get_jobs_in_approved()
 
-        if not approved_jobs:
-            return
-
         skip_set = {(name, ds_email) for name, ds_email in skip_jobs or []}
         if skip_set:
             approved_jobs = [
                 j for j in approved_jobs if (j.job_name, j.ds_email) not in skip_set
             ]
+
+        if self.dispatcher is not None:
+            # Workers run the jobs. The dispatcher also reaps dead workers, so
+            # it runs on every call, even when no job is approved.
+            self.dispatcher.dispatch(approved_jobs)
+            return
 
         if not approved_jobs:
             return
@@ -918,7 +932,7 @@ class SyftJobRunner:
         print(f" Found {len(approved_jobs)} job(s) in approved status")
 
         for ref in approved_jobs:
-            self._run_full_job_lifecycle(
+            self._claim_and_run_inline(
                 ref,
                 stream_output,
                 timeout,
@@ -931,7 +945,57 @@ class SyftJobRunner:
         if approved_jobs:
             print(f"\n Processed {len(approved_jobs)} job(s)")
 
-    def run_job(
+    def _claim_and_run_inline(
+        self,
+        ref: JobRef,
+        stream_output: bool,
+        timeout: int | None,
+        share_logs_with_submitter: bool,
+        share_outputs_with_submitter: bool,
+        approved_peers: list[str] | None,
+        share_requested_files: bool,
+    ) -> None:
+        """Claim ``ref`` for this process and run it in-line.
+
+        The claim is a one-owner assignment file: the create is atomic, so two
+        data owner processes (the approve and email_approve daemons), or a
+        worker, never run the same job twice. When another process already owns
+        the job, this returns without running it. The share flags are recorded
+        on the assignment for a later workerized run to reuse. The claim is
+        released when the job never started -- a copy error, or a job sent back
+        to pending -- so a later cycle can retry it. A job that started is
+        terminal (done or failed) and keeps its claim, so a job with side
+        effects never re-runs.
+        """
+        assignment = JobAssignment(
+            worker_id=INLINE_WORKER_ID,
+            assigned_by="inline",
+            assigned_at=datetime.now(timezone.utc),
+            share_outputs_with_submitter=share_outputs_with_submitter,
+            share_logs_with_submitter=share_logs_with_submitter,
+        )
+        if not self.manager.claim_assignment(ref, assignment):
+            # Another data owner process already owns this job.
+            return
+        try:
+            self.run_job(
+                ref,
+                stream_output,
+                timeout,
+                share_logs_with_submitter,
+                share_outputs_with_submitter,
+                approved_peers,
+                share_requested_files,
+            )
+        finally:
+            never_started = self._get_job_state(ref).status in (
+                JobStatus.APPROVED,
+                JobStatus.PENDING,
+            )
+            if never_started:
+                self.manager.delete_assignment(ref)
+
+    def run_job_by_name(
         self,
         job_name: str,
         ds_email: str,
@@ -942,10 +1006,13 @@ class SyftJobRunner:
         approved_peers: list[str] | None = None,
         share_requested_files: bool = False,
     ) -> None:
-        """Run one approved job, and share what its state approves.
+        """Run one approved job, found by name; raises if it is not approved.
 
-        Takes the same options as ``process_approved_jobs``. Raises if the job
-        is not approved.
+        Resolves the job's ref from its name and submitter, then claims and runs
+        it. The claim is the same one-owner rule the in-line loop uses, so the
+        email_approve daemon (which runs jobs by name) and the approve daemon
+        never run the same job twice. Takes the same options as
+        ``process_approved_jobs``.
         """
         ref = self._find_jobref_from_name(job_name, ds_email)
         status = self._get_job_state(ref).status
@@ -953,7 +1020,7 @@ class SyftJobRunner:
             raise ValueError(
                 f"Job '{job_name}' from {ds_email} is {status.value}, not approved"
             )
-        self._run_full_job_lifecycle(
+        self._claim_and_run_inline(
             ref,
             stream_output,
             timeout,
@@ -963,18 +1030,22 @@ class SyftJobRunner:
             share_requested_files,
         )
 
-    def _run_full_job_lifecycle(
+    def run_job(
         self,
         ref: JobRef,
-        stream_output: bool,
-        timeout: int | None,
-        share_logs_with_submitter: bool,
-        share_outputs_with_submitter: bool,
-        approved_peers: list[str] | None,
-        share_requested_files: bool,
+        stream_output: bool = True,
+        timeout: int | None = None,
+        share_logs_with_submitter: bool = False,
+        share_outputs_with_submitter: bool = False,
+        approved_peers: list[str] | None = None,
+        share_requested_files: bool = False,
     ) -> None:
-        """Add the share flags to the approved read permissions, execute the
-        job, then share what its state approves if it ran."""
+        """Run one approved job's full lifecycle.
+
+        Adds the share flags to the approved read permissions, executes the
+        job, then shares what its state approves if it ran. Both the in-line
+        loop in process_approved_jobs and a JobWorker call this.
+        """
         print(f"\n{'=' * 50}")
         run_permissions = self._run_flag_permissions(
             ref,

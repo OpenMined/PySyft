@@ -58,6 +58,7 @@ members = ["packages/*"]
 "enclave-model-api-example" = { workspace = true }
 "syft-restrict" = { workspace = true }
 "syft-migration" = { workspace = true }
+"syft-workers" = { workspace = true }
 
 [project.urls]
 Homepage = "https://github.com/OpenMined/PySyft"

@@ -180,7 +180,7 @@ class TestEmailApproveHandler:
         mock_job.approve.assert_called_once_with(
             approval_method="manual", share_files=read_permissions
         )
-        job_runner.run_job.assert_called_once_with(
+        job_runner.run_job_by_name.assert_called_once_with(
             "test.job", "ds@example.com", share_outputs_with_submitter=True
         )
         job_runner.process_approved_jobs.assert_not_called()
@@ -261,7 +261,7 @@ class TestEmailApproveHandler:
             handler.handle_reply(thread_id="thread_auto", reply_text="auto-approve")
 
         mock_job.approve.assert_called_once()
-        job_runner.run_job.assert_called_once_with(
+        job_runner.run_job_by_name.assert_called_once_with(
             "test.job", "ds@example.com", share_outputs_with_submitter=True
         )
         mock_create_api.assert_called_once_with(mock_job)

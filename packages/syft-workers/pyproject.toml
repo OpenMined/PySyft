@@ -1,0 +1,16 @@
+[project]
+name = "syft-workers"
+version = "0.1.0"
+description = "Run data owner jobs in separate worker processes"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.11.7",
+    "syft-job>=0.1.43",
+]
+
+[tool.uv.sources]
+"syft-job" = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
