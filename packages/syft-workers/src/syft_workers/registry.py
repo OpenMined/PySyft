@@ -1,8 +1,8 @@
-"""Worker records and the reaping of workers that stopped responding.
+"""Worker records and the cleanup of workers that stopped responding.
 
 A worker writes its own WorkerRecord into the registry and refreshes its
 heartbeat. The main node reads the records to see which workers are alive, and
-WorkerRegistry.handle_dead_workers() frees or fails the job of a worker whose
+WorkerRegistry.clean_up_dead_workers() frees or fails the job of a worker whose
 heartbeat went stale.
 """
 
@@ -40,20 +40,20 @@ class WorkerRecord(BaseModel):
     pid: int
     started_at: datetime
     heartbeat_at: datetime
-    current_job: Optional[str] = None
+    current_job_name: Optional[str] = None
 
     @classmethod
     def for_this_process(
         cls, name: Optional[str] = None, worker_id: Optional[str] = None
     ) -> "WorkerRecord":
         """A fresh record for the current process; name defaults to <host>-<pid>."""
-        host = socket.gethostname()
+        hostname = socket.gethostname()
         pid = os.getpid()
         now = _now()
         return cls(
             worker_id=worker_id or uuid4().hex,
-            name=name or f"{host}-{pid}",
-            hostname=host,
+            name=name or f"{hostname}-{pid}",
+            hostname=hostname,
             pid=pid,
             started_at=now,
             heartbeat_at=now,
@@ -61,15 +61,15 @@ class WorkerRecord(BaseModel):
 
 
 class WorkerRegistry:
-    """Reads and writes worker records, and reaps workers that stopped.
+    """Reads and writes worker records, and cleans up workers that stopped.
 
-    Records live in ``config.workers_dir``. Reaping uses ``storage`` to free or
-    fail a dead worker's job.
+    Records live in ``config.workers_dir``. Cleanup uses ``job_storage`` to free
+    or fail a dead worker's job.
     """
 
-    def __init__(self, config: WorkersConfig, storage: JobStorage) -> None:
+    def __init__(self, config: WorkersConfig, job_storage: JobStorage) -> None:
         self.config = config
-        self.storage = storage
+        self.job_storage = job_storage
 
     def _record_path(self, worker_id: str) -> Path:
         return self.config.workers_dir / f"{worker_id}.json"
@@ -79,7 +79,7 @@ class WorkerRegistry:
         self.config.workers_dir.mkdir(parents=True, exist_ok=True)
         self._record_path(record.worker_id).write_text(record.model_dump_json())
 
-    def remove_record(self, worker_id: str) -> None:
+    def delete_record(self, worker_id: str) -> None:
         self._record_path(worker_id).unlink(missing_ok=True)
 
     def read_records(self) -> list[WorkerRecord]:
@@ -95,47 +95,47 @@ class WorkerRegistry:
                 continue
         return records
 
-    def live_workers(self) -> list[WorkerRecord]:
+    def read_live_records(self) -> list[WorkerRecord]:
         return [record for record in self.read_records() if not self._is_dead(record)]
 
-    def dead_workers(self) -> list[WorkerRecord]:
+    def read_dead_records(self) -> list[WorkerRecord]:
         return [record for record in self.read_records() if self._is_dead(record)]
 
-    def handle_dead_workers(self) -> None:
+    def clean_up_dead_workers(self) -> None:
         """Free or fail the job of every worker whose heartbeat went stale."""
-        for record in self.dead_workers():
-            self._reap(record)
+        for record in self.read_dead_records():
+            self._clean_up_dead_worker(record)
 
     def _is_dead(self, record: WorkerRecord) -> bool:
-        age_seconds = (_now() - record.heartbeat_at).total_seconds()
-        return age_seconds > WORKER_DEAD_AFTER_SECONDS
+        heartbeat_age_seconds = (_now() - record.heartbeat_at).total_seconds()
+        return heartbeat_age_seconds > WORKER_DEAD_AFTER_SECONDS
 
-    def _reap(self, record: WorkerRecord) -> None:
-        for ref in self._refs_assigned_to(record.worker_id):
-            self._reap_job(ref, record)
-        self.remove_record(record.worker_id)
+    def _clean_up_dead_worker(self, record: WorkerRecord) -> None:
+        for ref in self._find_refs_assigned_to(record.worker_id):
+            self._free_or_fail_job(ref, record)
+        self.delete_record(record.worker_id)
 
-    def _refs_assigned_to(self, worker_id: str) -> list[JobRef]:
-        do_email = self.storage.config.current_user_email
+    def _find_refs_assigned_to(self, worker_id: str) -> list[JobRef]:
+        do_email = self.job_storage.config.current_user_email
         refs = []
-        for ref in self.storage.iter_review_refs(do_email):
-            assignment = self.storage.read_assignment(ref)
+        for ref in self.job_storage.iter_review_refs(do_email):
+            assignment = self.job_storage.read_assignment(ref)
             if assignment is not None and assignment.worker_id == worker_id:
                 refs.append(ref)
         return refs
 
-    def _reap_job(self, ref: JobRef, record: WorkerRecord) -> None:
-        status = self._status(ref)
+    def _free_or_fail_job(self, ref: JobRef, record: WorkerRecord) -> None:
+        status = self._read_job_status(ref)
         if status == JobStatus.APPROVED:
             # It never started, so another worker can take it.
-            self.storage.delete_assignment(ref)
+            self.job_storage.delete_assignment(ref)
         elif status == JobStatus.RUNNING:
             # It may have had side effects, so fail it rather than re-run it.
             reason = f"worker {record.name} stopped responding"
-            self.storage.mark_failed(ref, reason)
+            self.job_storage.mark_failed(ref, reason)
 
-    def _status(self, ref: JobRef) -> Optional[JobStatus]:
+    def _read_job_status(self, ref: JobRef) -> Optional[JobStatus]:
         try:
-            return self.storage.read_state(ref).status
+            return self.job_storage.read_state(ref).status
         except JobStateNotFoundError:
             return None

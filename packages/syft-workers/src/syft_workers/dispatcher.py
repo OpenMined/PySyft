@@ -31,5 +31,5 @@ class JobDispatcher:
 
     def dispatch(self, approved_jobs: list[JobRef]) -> None:
         # Claim mode: the workers claim the jobs, so approved_jobs is left to
-        # them. The main node's one task is to reap dead workers.
-        self.registry.handle_dead_workers()
+        # them. The main node's one task is to clean up dead workers.
+        self.registry.clean_up_dead_workers()

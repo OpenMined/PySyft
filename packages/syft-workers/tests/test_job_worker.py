@@ -44,9 +44,9 @@ def _submit_and_approve(tmp_path: Path, job_names: list[str]) -> SyftJobConfig:
     ds_client = JobClient(config=ds_config)
 
     do_client.setup_ds_job_folder_as_do(DS_EMAIL)
-    for name in job_names:
+    for job_name in job_names:
         ds_client.submit_python_job(
-            user=DO_EMAIL, code_path=str(code_file), job_name=name
+            user=DO_EMAIL, code_path=str(code_file), job_name=job_name
         )
     for job in do_client.jobs:
         job.approve()
@@ -54,8 +54,8 @@ def _submit_and_approve(tmp_path: Path, job_names: list[str]) -> SyftJobConfig:
 
 
 def _worker(do_config: SyftJobConfig, **kwargs) -> JobWorker:
-    config = WorkersConfig(syftbox_folder=do_config.syftbox_folder)
-    return JobWorker(config, do_config, **kwargs)
+    workers_config = WorkersConfig(syftbox_folder=do_config.syftbox_folder)
+    return JobWorker(workers_config, do_config, **kwargs)
 
 
 def test_dispatcher_for_syftbox_builds_claim_dispatcher(tmp_path):
@@ -66,7 +66,7 @@ def test_dispatcher_for_syftbox_builds_claim_dispatcher(tmp_path):
         config=SyftJobConfig(syftbox_folder=syftbox, current_user_email=DO_EMAIL)
     )
     dispatcher = JobDispatcher.for_syftbox(syftbox, storage)
-    assert dispatcher.registry.storage is storage
+    assert dispatcher.registry.job_storage is storage
     assert dispatcher.registry.config.syftbox_folder == syftbox
 
 
@@ -75,20 +75,20 @@ def _jobs(do_config: SyftJobConfig) -> list:
 
 
 def _dead_record(worker_id: str) -> WorkerRecord:
-    old = _now() - timedelta(seconds=120)
+    stale_time = _now() - timedelta(seconds=120)
     return WorkerRecord(
         worker_id=worker_id,
         name=worker_id,
         hostname="host",
         pid=1,
-        started_at=old,
-        heartbeat_at=old,
+        started_at=stale_time,
+        heartbeat_at=stale_time,
     )
 
 
-def _ds_can_read(do_config: SyftJobConfig, job_name: str, name: str) -> bool:
+def _ds_can_read(do_config: SyftJobConfig, job_name: str, entry_name: str) -> bool:
     ctx = SyftPermContext(datasite=do_config.syftbox_folder / DO_EMAIL)
-    path = f"app_data/job/review/{DS_EMAIL}/{PROTOCOL_DIR}/{job_name}/{name}"
+    path = f"app_data/job/review/{DS_EMAIL}/{PROTOCOL_DIR}/{job_name}/{entry_name}"
     return ctx.open(path).has_read_access(DS_EMAIL)
 
 
@@ -97,11 +97,11 @@ def test_claim_two_workers_one_runs_job(tmp_path: Path):
     w1 = _worker(do_config, worker_id="w1")
     w2 = _worker(do_config, worker_id="w2")
 
-    w1.run_once()
-    w2.run_once()
+    w1.claim_and_run_jobs()
+    w2.claim_and_run_jobs()
 
     # One worker ran the job, and one assignment names it.
-    assert w1.jobs_run + w2.jobs_run == 1
+    assert w1.jobs_run_count + w2.jobs_run_count == 1
     assert _jobs(do_config)[0].status == "done"
     ref = JobStorage(config=do_config).find_submission_ref(
         DO_EMAIL, "test.job", DS_EMAIL
@@ -113,9 +113,9 @@ def test_worker_stops_after_max_jobs(tmp_path: Path):
     do_config = _submit_and_approve(tmp_path, ["a.job", "b.job"])
     worker = _worker(do_config, max_jobs=1)
 
-    worker.run_once()
+    worker.claim_and_run_jobs()
 
-    assert worker.jobs_run == 1
+    assert worker.jobs_run_count == 1
     assert sorted(job.status for job in _jobs(do_config)) == ["approved", "done"]
 
 
@@ -123,7 +123,7 @@ def test_worker_results_reach_ds(tmp_path: Path):
     do_config = _submit_and_approve(tmp_path, ["test.job"])
     worker = _worker(do_config, share_outputs_with_submitter=True)
 
-    worker.run_once()
+    worker.claim_and_run_jobs()
 
     job = _jobs(do_config)[0]
     assert job.status == "done"
@@ -132,7 +132,7 @@ def test_worker_results_reach_ds(tmp_path: Path):
     assert _ds_can_read(do_config, "test.job", "outputs")
 
 
-def test_main_node_with_dispatcher_runs_no_jobs(tmp_path: Path):
+def test_runner_with_workers_runs_no_jobs(tmp_path: Path):
     do_config = _submit_and_approve(tmp_path, ["test.job"])
     runner = SyftJobRunner(config=do_config)
     registry = WorkerRegistry(
@@ -146,14 +146,14 @@ def test_main_node_with_dispatcher_runs_no_jobs(tmp_path: Path):
     assert _jobs(do_config)[0].status == "approved"
 
 
-def test_dispatcher_reaps_dead_workers(tmp_path: Path):
+def test_runner_cleans_up_dead_workers(tmp_path: Path):
     do_config = _submit_and_approve(tmp_path, ["test.job"])
     runner = SyftJobRunner(config=do_config)
     registry = WorkerRegistry(
         WorkersConfig(syftbox_folder=do_config.syftbox_folder), runner.manager
     )
     ref = runner.manager.find_submission_ref(DO_EMAIL, "test.job", DS_EMAIL)
-    runner.manager.create_assignment(
+    runner.manager.claim_assignment(
         ref,
         JobAssignment(worker_id="dead", assigned_by="worker", assigned_at=_now()),
     )

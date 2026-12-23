@@ -20,7 +20,7 @@ with open("outputs/result.txt", "w") as f:
 """
 
 
-def _approved_job(tmp_path: Path):
+def _submit_and_approve_job(tmp_path: Path):
     """Submit one job from DS to DO and approve it; return (do_client, runner, ref)."""
     syftbox = tmp_path / "SyftBox"
     syftbox.mkdir()
@@ -55,18 +55,18 @@ def _inline_assignment() -> JobAssignment:
     )
 
 
-def test_create_assignment_is_one_owner(tmp_path: Path):
-    _, do_runner, ref = _approved_job(tmp_path)
+def test_second_assignment_claim_fails(tmp_path: Path):
+    _, do_runner, ref = _submit_and_approve_job(tmp_path)
 
-    assert do_runner.manager.create_assignment(ref, _inline_assignment()) is True
+    assert do_runner.manager.claim_assignment(ref, _inline_assignment()) is True
     # A second create finds the file already there and loses.
-    assert do_runner.manager.create_assignment(ref, _inline_assignment()) is False
+    assert do_runner.manager.claim_assignment(ref, _inline_assignment()) is False
 
 
 def test_process_approved_skips_already_assigned_job(tmp_path: Path):
-    do_client, do_runner, ref = _approved_job(tmp_path)
+    do_client, do_runner, ref = _submit_and_approve_job(tmp_path)
     # Another data owner process already owns the job.
-    do_runner.manager.create_assignment(ref, _inline_assignment())
+    do_runner.manager.claim_assignment(ref, _inline_assignment())
 
     do_runner.process_approved_jobs(stream_output=False, timeout=60)
 
@@ -75,7 +75,7 @@ def test_process_approved_skips_already_assigned_job(tmp_path: Path):
 
 
 def test_process_approved_runs_and_records_assignment(tmp_path: Path):
-    do_client, do_runner, ref = _approved_job(tmp_path)
+    do_client, do_runner, ref = _submit_and_approve_job(tmp_path)
     assert do_runner.manager.read_assignment(ref) is None
 
     do_runner.process_approved_jobs(stream_output=False, timeout=60)
@@ -87,7 +87,7 @@ def test_process_approved_runs_and_records_assignment(tmp_path: Path):
 
 
 def test_run_job_by_name_records_assignment(tmp_path: Path):
-    do_client, do_runner, ref = _approved_job(tmp_path)
+    do_client, do_runner, ref = _submit_and_approve_job(tmp_path)
     assert do_runner.manager.read_assignment(ref) is None
 
     do_runner.run_job_by_name("test.job", DS_EMAIL, stream_output=False, timeout=60)
@@ -99,9 +99,9 @@ def test_run_job_by_name_records_assignment(tmp_path: Path):
 
 
 def test_run_job_by_name_skips_already_claimed_job(tmp_path: Path):
-    do_client, do_runner, ref = _approved_job(tmp_path)
+    do_client, do_runner, ref = _submit_and_approve_job(tmp_path)
     # Another data owner process (or a worker) already owns the job.
-    do_runner.manager.create_assignment(ref, _inline_assignment())
+    do_runner.manager.claim_assignment(ref, _inline_assignment())
 
     do_runner.run_job_by_name("test.job", DS_EMAIL, stream_output=False, timeout=60)
 
@@ -111,7 +111,7 @@ def test_run_job_by_name_skips_already_claimed_job(tmp_path: Path):
 
 
 def test_claim_released_when_job_never_starts(tmp_path: Path, monkeypatch):
-    do_client, do_runner, ref = _approved_job(tmp_path)
+    do_client, do_runner, ref = _submit_and_approve_job(tmp_path)
     # A local copy error leaves the job approved without running it.
     monkeypatch.setattr(do_runner, "_execute_job_and_policies", lambda *a, **k: False)
 
@@ -123,7 +123,7 @@ def test_claim_released_when_job_never_starts(tmp_path: Path, monkeypatch):
 
 
 def test_rerun_clears_assignment(tmp_path: Path):
-    do_client, do_runner, ref = _approved_job(tmp_path)
+    do_client, do_runner, ref = _submit_and_approve_job(tmp_path)
     do_runner.process_approved_jobs(stream_output=False, timeout=60)
     assert do_runner.manager.read_assignment(ref) is not None
 
@@ -131,4 +131,4 @@ def test_rerun_clears_assignment(tmp_path: Path):
 
     assert do_runner.manager.read_assignment(ref) is None
     # The rerun can claim it again.
-    assert do_runner.manager.create_assignment(ref, _inline_assignment()) is True
+    assert do_runner.manager.claim_assignment(ref, _inline_assignment()) is True

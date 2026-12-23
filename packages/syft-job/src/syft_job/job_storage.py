@@ -183,7 +183,7 @@ class JobStorage:
     def read_assignment(self, ref: JobRef) -> Optional[JobAssignment]:
         return read_model_file(self.assignment_path(ref), JobAssignment)
 
-    def create_assignment(self, ref: JobRef, assignment: JobAssignment) -> bool:
+    def claim_assignment(self, ref: JobRef, assignment: JobAssignment) -> bool:
         return claim_model_file(self.assignment_path(ref), assignment)
 
     def write_assignment(self, ref: JobRef, assignment: JobAssignment) -> None:

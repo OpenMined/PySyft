@@ -946,7 +946,10 @@ class SyftJobRunner:
             print(f"\n Processed {len(approved_jobs)} job(s)")
 
     def _claim_for_inline_run(
-        self, ref: JobRef, share_outputs: bool, share_logs: bool
+        self,
+        ref: JobRef,
+        share_outputs_with_submitter: bool,
+        share_logs_with_submitter: bool,
     ) -> bool:
         """Claim ``ref`` for an in-line run; False when another process owns it.
 
@@ -959,10 +962,10 @@ class SyftJobRunner:
             worker_id=INLINE_WORKER_ID,
             assigned_by="inline",
             assigned_at=datetime.now(timezone.utc),
-            share_outputs=share_outputs,
-            share_logs=share_logs,
+            share_outputs_with_submitter=share_outputs_with_submitter,
+            share_logs_with_submitter=share_logs_with_submitter,
         )
-        return self.manager.create_assignment(ref, assignment)
+        return self.manager.claim_assignment(ref, assignment)
 
     def _claim_and_run_inline(
         self,

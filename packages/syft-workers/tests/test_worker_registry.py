@@ -1,4 +1,4 @@
-"""The worker registry: records, liveness, and reaping dead workers."""
+"""The worker registry: records, liveness, and cleaning up dead workers."""
 
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -17,7 +17,7 @@ DS_EMAIL = "ds@test.org"
 MAIN_PY = "print('hi')\n"
 
 
-def _setup(tmp_path: Path):
+def _submit_and_approve_job(tmp_path: Path):
     """Submit and approve one job on a DO; return (registry, storage, ref)."""
     syftbox = tmp_path / "SyftBox"
     syftbox.mkdir()
@@ -57,7 +57,7 @@ def _record(
 
 
 def _assign(storage, ref, worker_id: str) -> None:
-    storage.create_assignment(
+    storage.claim_assignment(
         ref,
         JobAssignment(
             worker_id=worker_id,
@@ -68,7 +68,7 @@ def _assign(storage, ref, worker_id: str) -> None:
 
 
 def test_write_and_read_record(tmp_path: Path):
-    registry, _, _ = _setup(tmp_path)
+    registry, _, _ = _submit_and_approve_job(tmp_path)
     registry.write_record(_record(worker_id="w1"))
 
     records = registry.read_records()
@@ -77,21 +77,21 @@ def test_write_and_read_record(tmp_path: Path):
 
 
 def test_fresh_heartbeat_live_stale_dead(tmp_path: Path):
-    registry, _, _ = _setup(tmp_path)
+    registry, _, _ = _submit_and_approve_job(tmp_path)
     registry.write_record(_record(worker_id="live", heartbeat_age_seconds=0))
     registry.write_record(_record(worker_id="dead", heartbeat_age_seconds=120))
 
-    assert {r.worker_id for r in registry.live_workers()} == {"live"}
-    assert {r.worker_id for r in registry.dead_workers()} == {"dead"}
+    assert {r.worker_id for r in registry.read_live_records()} == {"live"}
+    assert {r.worker_id for r in registry.read_dead_records()} == {"dead"}
 
 
 def test_dead_worker_before_start_frees_job(tmp_path: Path):
-    registry, storage, ref = _setup(tmp_path)
+    registry, storage, ref = _submit_and_approve_job(tmp_path)
     _assign(storage, ref, "dead")
     registry.write_record(_record(worker_id="dead", heartbeat_age_seconds=120))
     assert storage.read_state(ref).status == JobStatus.APPROVED
 
-    registry.handle_dead_workers()
+    registry.clean_up_dead_workers()
 
     # The assignment is freed, the job stays approved, the record is cleaned up.
     assert storage.read_assignment(ref) is None
@@ -100,7 +100,7 @@ def test_dead_worker_before_start_frees_job(tmp_path: Path):
 
 
 def test_dead_worker_while_running_fails_job(tmp_path: Path):
-    registry, storage, ref = _setup(tmp_path)
+    registry, storage, ref = _submit_and_approve_job(tmp_path)
     _assign(storage, ref, "dead")
     state = storage.read_state(ref)
     state.status = JobStatus.RUNNING
@@ -109,7 +109,7 @@ def test_dead_worker_while_running_fails_job(tmp_path: Path):
         _record(worker_id="dead", name="laptop-42", heartbeat_age_seconds=120)
     )
 
-    registry.handle_dead_workers()
+    registry.clean_up_dead_workers()
 
     assert storage.read_state(ref).status == JobStatus.FAILED
     # The worker-death reason is the job's review reason, not its stderr.

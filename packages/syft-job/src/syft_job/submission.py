@@ -98,9 +98,9 @@ class JobAssignment(BaseModel):
     worker_id: str
     assigned_by: Literal["worker", "main", "inline"]
     assigned_at: datetime
-    share_outputs: bool = False
-    share_logs: bool = False
-    finished_at: Optional[datetime] = None
+    share_outputs_with_submitter: bool = False
+    share_logs_with_submitter: bool = False
+    completed_at: Optional[datetime] = None
 
 
 def _is_skipped(relative: Path) -> bool:
@@ -215,10 +215,10 @@ def copy_submission(source: Path, target: Path) -> None:
             shutil.copy2(path, destination)
 
 
-M = TypeVar("M", bound=BaseModel)
+ModelT = TypeVar("ModelT", bound=BaseModel)
 
 
-def read_model_file(path: Path, model: type[M]) -> Optional[M]:
+def read_model_file(path: Path, model: type[ModelT]) -> Optional[ModelT]:
     """The model at ``path``, or None when the file is absent or unreadable."""
     try:
         return model.model_validate_json(path.read_text())
@@ -226,7 +226,7 @@ def read_model_file(path: Path, model: type[M]) -> Optional[M]:
         return None
 
 
-def claim_model_file(path: Path, obj: BaseModel) -> bool:
+def claim_model_file(path: Path, record: BaseModel) -> bool:
     """Create the file only if there is none; True when this call created it.
 
     The create is atomic (O_EXCL), so of two processes going for the same path,
@@ -239,18 +239,18 @@ def claim_model_file(path: Path, obj: BaseModel) -> bool:
     except FileExistsError:
         return False
     with os.fdopen(fd, "w") as f:
-        f.write(obj.model_dump_json())
+        f.write(record.model_dump_json())
         f.flush()
         os.fsync(f.fileno())
     return True
 
 
-def replace_model_file(path: Path, obj: BaseModel) -> None:
+def replace_model_file(path: Path, record: BaseModel) -> None:
     """Replace the file in one step, so a reader never sees half of it."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
     try:
-        temporary.write_text(obj.model_dump_json())
+        temporary.write_text(record.model_dump_json())
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)

@@ -26,7 +26,7 @@ def test_workers_mode_attaches_dispatcher_reusing_storage(tmp_path):
     runner = _build_do_job_runner(config, has_do_role=True)
     assert isinstance(runner.dispatcher, JobDispatcher)
     # The dispatcher reuses the runner's storage, so job state has one owner.
-    assert runner.dispatcher.registry.storage is runner.manager
+    assert runner.dispatcher.registry.job_storage is runner.manager
 
 
 def test_no_do_role_builds_no_runner(tmp_path):
