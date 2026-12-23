@@ -318,9 +318,7 @@ def delete_remote_syftbox(
 
     email = _resolve_email(email)
     token_path = _resolve_token_path(token_path)
-    cached_client = DriveCachedClient.from_token_path(
-        email=email, token_path=token_path, bookmark_at_build=False
-    )
+    cached_client = DriveCachedClient.from_token_path(email, token_path)
     store = DriveOwnerStoreConnection(cached_client)
 
     # Gather file IDs via folder hierarchy

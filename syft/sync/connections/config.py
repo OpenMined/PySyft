@@ -43,5 +43,11 @@ class ConnectionRouterConfig(BaseModel):
     def connection_configs(self) -> list[ConnectionConfig]:
         return [getattr(self, name) for name in CONNECTION_FIELDS]
 
-    def uses_one_connection(self) -> bool:
-        return all(config == self.p2p_con for config in self.connection_configs())
+    def transport_configs(self) -> list[ConnectionConfig]:
+        """Return the config of each transport of the router, once each, the
+        peering one first."""
+        transport_configs = [self.peering_con]
+        for connection_config in self.connection_configs():
+            if connection_config not in transport_configs:
+                transport_configs.append(connection_config)
+        return transport_configs

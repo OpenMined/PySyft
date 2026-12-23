@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from syft.sync.connections.drive.drive_connections import DriveTransport
 from syft.sync.connections.drive.drive_peering import DrivePeeringConnection
 from syft.sync.connections.connection_router import ConnectionRouter
 from syft.sync.connections.types import MessageKind
@@ -490,7 +491,7 @@ def _peer_router(ds_manager, do_manager, email: str) -> ConnectionRouter:
     DrivePeeringConnection(cached_client).open_channels(do_manager.email)
     _add_known_peer(do_manager, email)
     return ConnectionRouter(
-        connections=SyftboxManager._drive_connections(cached_client),
+        connections=DriveTransport(cached_client).build_connections(),
         peer_store=_store_knowing(email, do_manager.email),
     )
 

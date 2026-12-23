@@ -9,7 +9,6 @@ from syft.sync.connections.drive import mock_drive_service
 from syft.sync.connections.drive.drive_cached_client import DriveCachedClient
 from syft.sync.connections.drive.drive_connections import drive_cached_client_of
 from syft.sync.connections.drive.grdrive_config import GdriveConnectionConfig
-from syft.sync.login import _verify_token_matches_email
 from syft.sync.sync.collection_spec import CollectionSyncSpec
 from syft.sync.syftbox_manager import SyftboxManager, SyftboxManagerConfig
 from tests.integration.webrtc.firebase_emulators import EMULATOR_CONFIG, sign_in
@@ -118,13 +117,3 @@ def publish_collection(do_manager: SyftboxManager, ds_email: str) -> None:
     router.owner_create_collection_folder(*collection, do_manager.email)
     router.owner_upload_collection_files(*collection, COLLECTION_FILES)
     router.owner_share_collection(*collection, [ds_email])
-
-
-def test_webrtc_with_drive_checks_drive_account(webrtc_with_drive_pair):
-    ds_manager, _ = webrtc_with_drive_pair
-    connections = ds_manager._connection_router.connections
-    drive_service = drive_cached_client_of(connections).client.drive_service
-    drive_service._current_user = "someone-else@gmail.com"
-
-    with pytest.raises(ValueError, match="someone-else@gmail.com"):
-        _verify_token_matches_email(ds_manager)

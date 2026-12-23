@@ -52,10 +52,6 @@ class WebRTCP2PConnection(P2PConnection):
     loop thread, so they and ``send`` hold ``_lock``.
     """
 
-    # email -> the open connection over aiortc of that email in this process. A
-    # second one would listen on the same inbox and answer the same offers.
-    _open_aiortc_connection_by_email: ClassVar[dict[str, "WebRTCP2PConnection"]] = {}
-
     def __init__(self, email: str, syftbox_folder: Path):
         self.email = email
         self._folder = Path(syftbox_folder) / CACHE_DIR / WEBRTC_QUEUES_DIR
@@ -68,33 +64,6 @@ class WebRTCP2PConnection(P2PConnection):
         self._lock = threading.RLock()
         self._receipt_arrived = threading.Condition(self._lock)
         self._peer_connections: PeerConnections | None = None
-
-    @classmethod
-    def open_over_aiortc(
-        cls, email: str, syftbox_folder: Path, signaling: Signaling
-    ) -> "WebRTCP2PConnection":
-        """Return a connection that reaches peers over aiortc, through
-        ``signaling``. It needs the ``webrtc`` extra.
-
-        It first closes the earlier connection of ``email`` in this process, as
-        when a notebook runs a login cell again.
-
-        Raises:
-            ConnectionError: The signaling of the earlier connection fails to
-                close. That connection closes all the same.
-        """
-        # Imported here: aiortc is in the optional webrtc extra.
-        from syft.sync.connections.webrtc.real.aiortc_peer_connections import (
-            AiortcPeerConnections,
-        )
-
-        if email in cls._open_aiortc_connection_by_email:
-            cls._open_aiortc_connection_by_email[email].close()
-            print(f"Closed the earlier WebRTC client of {email} in this process.")
-        p2p_con = cls(email, syftbox_folder)
-        p2p_con.open(AiortcPeerConnections(signaling))
-        cls._open_aiortc_connection_by_email[email] = p2p_con
-        return p2p_con
 
     def open(self, peer_connections: PeerConnections) -> None:
         """Reach peers through ``peer_connections`` from now on: aiortc, or
@@ -119,13 +88,14 @@ class WebRTCP2PConnection(P2PConnection):
         """Return the peer connections of this connection.
 
         Raises:
-            ConnectionError: This connection is closed, as after a later login
-                of the same email.
+            ConnectionError: This connection is not open: it never started, or
+                a later login of the same email or ``close()`` closed it.
         """
         if self._peer_connections is None:
             raise ConnectionError(
-                f"The WebRTC connection of {self.email} is not open. A later "
-                f"login of {self.email}, or close(), closed it."
+                f"The WebRTC connection of {self.email} is not open. Either "
+                "start_connections() did not run, or a later login of "
+                f"{self.email} or close() closed it."
             )
         return self._peer_connections
 
@@ -137,8 +107,6 @@ class WebRTCP2PConnection(P2PConnection):
             ConnectionError: The signaling fails to close. The peer connections
                 close all the same.
         """
-        if self._open_aiortc_connection_by_email.get(self.email) is self:
-            del self._open_aiortc_connection_by_email[self.email]
         with self._lock:
             self._caught_up.clear()
         if self._peer_connections is not None:
@@ -254,3 +222,41 @@ class WebRTCP2PConnection(P2PConnection):
 
     def _incoming(self, peer: str) -> MessageQueue:
         return MessageQueue(self._folder / INCOMING_DIR / peer)
+
+
+class AiortcP2PConnection(WebRTCP2PConnection):
+    """A ``WebRTCP2PConnection`` that reaches peers over aiortc, through
+    ``signaling``. ``start()`` opens it. It needs the ``webrtc`` extra."""
+
+    # email -> the open connection over aiortc of that email in this process. A
+    # second one would listen on the same inbox and answer the same offers.
+    _open_connection_by_email: ClassVar[dict[str, "AiortcP2PConnection"]] = {}
+
+    def __init__(self, email: str, syftbox_folder: Path, signaling: Signaling):
+        super().__init__(email, syftbox_folder)
+        self._signaling = signaling
+
+    def start(self) -> None:
+        """Reach peers over aiortc from now on. First close the earlier
+        connection of the email in this process, as when a notebook runs a
+        login cell again.
+
+        Raises:
+            ConnectionError: The signaling of the earlier connection fails to
+                close. That connection closes all the same.
+        """
+        # Imported here: aiortc is in the optional webrtc extra.
+        from syft.sync.connections.webrtc.real.aiortc_peer_connections import (
+            AiortcPeerConnections,
+        )
+
+        if self.email in self._open_connection_by_email:
+            self._open_connection_by_email[self.email].close()
+            print(f"Closed the earlier WebRTC client of {self.email} in this process.")
+        self.open(AiortcPeerConnections(self._signaling))
+        self._open_connection_by_email[self.email] = self
+
+    def close(self) -> None:
+        if self._open_connection_by_email.get(self.email) is self:
+            del self._open_connection_by_email[self.email]
+        super().close()

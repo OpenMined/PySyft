@@ -5,8 +5,6 @@ this account's search index. On a Workspace account that took 1-2 minutes after
 the file was shared. The changes feed showed the same share within seconds.
 """
 
-import warnings
-
 from syft.sync.connections.drive.drive_cache import DriveFileMetadata
 from syft.sync.connections.drive.gdrive_client import GDriveClient
 from syft.sync.connections.drive.gdrive_retry import execute_with_retries
@@ -15,10 +13,6 @@ CHANGES_PAGE_SIZE = 1000
 CHANGE_FIELDS = (
     "nextPageToken, newStartPageToken, changes(fileId, removed, "
     "file(name, mimeType, trashed, owners(emailAddress), parents))"
-)
-LATE_BOOKMARK_WARNING = (
-    "The Drive changes feed took its bookmark only now, so files that peers "
-    "shared before now are found only by search, which can take minutes."
 )
 
 
@@ -43,12 +37,15 @@ class DriveChangesFeedAPI:
         """The changes since the bookmark, from every page. Then the bookmark
         moves to the end, so the next read returns only newer changes.
 
-        Without a bookmark, takes one, warns and returns no changes.
+        Raises:
+            RuntimeError: The feed has no bookmark, because its client did not
+                start.
         """
         if self._bookmark is None:
-            self.take_bookmark()
-            warnings.warn(LATE_BOOKMARK_WARNING)
-            return []
+            raise RuntimeError(
+                "The Drive changes feed has no bookmark, because its client did "
+                "not start. Call start_connections() before the client loads peers."
+            )
         file_changes: list[DriveFileMetadata] = []
         page_token = self._bookmark
         while True:

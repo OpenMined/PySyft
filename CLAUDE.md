@@ -102,6 +102,8 @@ Read the file that matches your task before you start. They are in `dev-guidelin
 
 - `sync-flow.md`: how a sync pass moves changes between the DS and the DO, and how events and
   messages are stored. Read it when you work on sync, events or messages.
+- `login.md`: how a login builds and starts a client, in three layers, and what each transport
+  provides. Read it when you work on the login or on a transport.
 - `peers.md`: how a DS requests access and the DO approves it. Read it when you work on peers.
 - `datasets.md`: how the DO creates a dataset and the DS reads it. Read it when you work on
   datasets.

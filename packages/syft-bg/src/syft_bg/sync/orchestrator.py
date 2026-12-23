@@ -75,6 +75,7 @@ class SyncOrchestrator(BaseOrchestrator):
                 force_ignore_peer_version=config.force_ignore_peer_version,
             )
         client = SyftRDSClient.from_config(rds_config)
+        client.sync_engine.start_connections()
 
         state = JsonStateManager(state_file=config.sync_state_path)
 

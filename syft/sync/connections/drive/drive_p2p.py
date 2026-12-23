@@ -104,6 +104,9 @@ class DriveP2PConnection(P2PConnection):
     def __init__(self, cached_client: DriveCachedClient):
         self._cached_client = cached_client
 
+    def start(self) -> None:
+        self._cached_client.start()
+
     def clone_for_thread(self) -> "DriveP2PConnection":
         """A connection over a new Drive client, for use from another thread."""
         return DriveP2PConnection(self._cached_client.clone_for_thread())

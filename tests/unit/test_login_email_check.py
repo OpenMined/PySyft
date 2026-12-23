@@ -1,44 +1,47 @@
+"""The Google Drive login checks that its token is the Google account of the
+login email."""
+
 import pytest
 
-from syft.sync.login import _verify_token_matches_email
-from syft.sync.syftbox_manager import SyftboxManager
-from syft.sync.connections.drive.drive_connections import drive_cached_client_of
+from syft.sync.connections.drive.drive_login import DriveLogin
+from syft.sync.connections.drive.drive_cached_client import DriveCachedClient
+from syft.sync.connections.drive.mock_drive_service import (
+    MockDriveBackingStore,
+    MockDriveService,
+)
+
+EMAIL = "ds@example.com"
+OTHER_ACCOUNT = "someone-else@gmail.com"
 
 
-def test_get_authenticated_email_matches_constructor_email():
-    ds_manager, do_manager = SyftboxManager.pair_with_mock_drive_service_connection()
+def make_drive_tokens_authenticate_as(monkeypatch, account: str) -> None:
+    """Make every Drive token authenticate as ``account``, on a mock Drive."""
 
-    assert ds_manager._connection_router.get_authenticated_email() == ds_manager.email
-    assert do_manager._connection_router.get_authenticated_email() == do_manager.email
+    def from_token_path(email, token_path):
+        mock_service = MockDriveService(MockDriveBackingStore(), account)
+        return DriveCachedClient.from_service(account, mock_service)
 
-
-def test_verify_token_matches_email_passes_when_matching():
-    ds_manager, _ = SyftboxManager.pair_with_mock_drive_service_connection()
-    _verify_token_matches_email(ds_manager)
+    monkeypatch.setattr(DriveCachedClient, "from_token_path", from_token_path)
 
 
-def _drive_service(manager):
-    return drive_cached_client_of(
-        manager._connection_router.connections
-    ).client.drive_service
+def test_drive_sign_in_passes_for_own_account(tmp_path, monkeypatch):
+    make_drive_tokens_authenticate_as(monkeypatch, EMAIL)
+
+    DriveLogin(EMAIL, tmp_path / "token.json", tmp_path).sign_in()
 
 
-def test_verify_token_matches_email_raises_on_mismatch():
-    ds_manager, _ = SyftboxManager.pair_with_mock_drive_service_connection()
-
-    _drive_service(ds_manager)._current_user = "someone-else@gmail.com"
+def test_drive_sign_in_raises_for_other_account(tmp_path, monkeypatch):
+    make_drive_tokens_authenticate_as(monkeypatch, OTHER_ACCOUNT)
 
     with pytest.raises(ValueError, match="Token/email mismatch") as exc_info:
-        _verify_token_matches_email(ds_manager)
+        DriveLogin(EMAIL, tmp_path / "token.json", tmp_path).sign_in()
 
     msg = str(exc_info.value)
-    assert ds_manager.email in msg
-    assert "someone-else@gmail.com" in msg
+    assert EMAIL in msg
+    assert OTHER_ACCOUNT in msg
 
 
-def test_verify_token_matches_email_is_case_insensitive():
-    ds_manager, _ = SyftboxManager.pair_with_mock_drive_service_connection()
+def test_drive_sign_in_ignores_case_of_account(tmp_path, monkeypatch):
+    make_drive_tokens_authenticate_as(monkeypatch, EMAIL.upper())
 
-    _drive_service(ds_manager)._current_user = ds_manager.email.upper()
-
-    _verify_token_matches_email(ds_manager)
+    DriveLogin(EMAIL, tmp_path / "token.json", tmp_path).sign_in()

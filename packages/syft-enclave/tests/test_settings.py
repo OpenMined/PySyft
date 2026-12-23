@@ -1,5 +1,6 @@
 """Tests for EnclaveSettings — environment-driven runner configuration."""
 
+from unittest.mock import MagicMock
 import os
 from pathlib import Path
 
@@ -156,7 +157,10 @@ def _config_from_for_enclave(monkeypatch, **kwargs) -> SyftRDSClientConfig:
     monkeypatch.setattr(
         SyftEnclaveClient,
         "from_config",
-        classmethod(lambda cls, config, data_owners=None: built_configs.append(config)),
+        classmethod(
+            lambda cls, config, data_owners=None: built_configs.append(config)
+            or MagicMock()
+        ),
     )
     SyftEnclaveClient.for_enclave("enclave@openmined.org", **kwargs)
     [config] = built_configs

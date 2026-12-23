@@ -1,7 +1,10 @@
-"""Login over Google Drive: the token path reaches the Drive connection, and the
-version check gives the repair flag."""
+"""Login over Google Drive: the token path reaches the Drive connection, the
+version check gives the repair flag, and a Colab login with no email takes the
+email of the Google account."""
 
 from syft.sync import login
+from syft.sync.login_flow import prepare_login_config
+from syft.sync.connections.drive import drive_login
 from syft.sync.connections.config import ConnectionRouterConfig
 from syft.sync.connections.drive.grdrive_config import GdriveConnectionConfig
 from syft.sync.environments.environment import Environment
@@ -9,35 +12,44 @@ from syft.sync.environments.environment import Environment
 EMAIL = "do@example.com"
 
 
-def test_drive_login_target_holds_token_path(tmp_path, monkeypatch):
-    monkeypatch.setattr(login, "check_env", lambda: Environment.JUPYTER)
+def test_drive_login_config_holds_token_path(tmp_path):
     token_path = tmp_path / "token.json"
 
-    target = login._resolve_login_target(
-        EMAIL, token_path, login.TransportMode.DRIVE_ONLY, use_webrtc_turn_relay=False
+    login_config = prepare_login_config(
+        email=EMAIL, token_path=token_path, has_do_role=True, drive_only=True
     )
 
     drive_config = GdriveConnectionConfig(email=EMAIL, token_path=token_path)
     expected = ConnectionRouterConfig.one_connection(drive_config)
-    assert target.connection_router_config == expected
+    assert login_config.manager_config.connection_router_config == expected
 
 
 def test_drive_version_check_gives_repair_flag(tmp_path, monkeypatch):
     checked_logins = []
 
-    def check_versions(email, token_path):
-        checked_logins.append((email, token_path))
+    def handle_version_mismatches(email, token_path, local_syftbox_path):
+        checked_logins.append((email, token_path, local_syftbox_path))
         return True
 
     monkeypatch.setattr(
-        login, "handle_potential_version_mismatches_on_login", check_versions
+        drive_login,
+        "handle_potential_version_mismatches_on_login",
+        handle_version_mismatches,
     )
     token_path = tmp_path / "token.json"
-    drive_config = GdriveConnectionConfig(email=EMAIL, token_path=token_path)
-    drive_router_config = ConnectionRouterConfig.one_connection(drive_config)
-    target = login.LoginTarget(EMAIL, drive_router_config)
+    login_config = prepare_login_config(
+        email=EMAIL, token_path=token_path, has_do_role=True
+    )
 
-    repair_pending = login._maybe_check_drive_versions(target)
+    repair_pending = login_config.peering_login().handle_version_mismatches()
 
     assert repair_pending is True
-    assert checked_logins == [(EMAIL, token_path)]
+    syftbox_folder = login_config.manager_config.syftbox_folder
+    assert checked_logins == [(EMAIL, token_path, syftbox_folder)]
+
+
+def test_colab_login_without_email_takes_google_account(monkeypatch):
+    monkeypatch.setattr(login, "check_env", lambda: Environment.COLAB)
+    monkeypatch.setattr(login, "get_email_colab", lambda: EMAIL)
+
+    assert login._maybe_fetch_colab_email(None, webrtc_only=False) == EMAIL

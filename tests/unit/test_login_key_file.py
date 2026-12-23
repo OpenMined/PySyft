@@ -4,6 +4,8 @@ from unittest.mock import MagicMock
 import pytest
 
 import syft.sync.login as syft_login
+from syft.sync import login_flow
+from syft.sync.connections.drive.drive_login import DriveLogin
 from syft.sync.environments.environment import Environment
 from syft.sync.peers.peer_store import PeerStore
 from syft.sync.syftbox_manager import SyftboxManager
@@ -17,13 +19,10 @@ def test_login_restores_uploaded_key_file(tmp_path, monkeypatch, login):
     earlier = PeerStore.create(email=EMAIL, keys_path=uploaded)
 
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
-    monkeypatch.setattr(syft_login, "check_env", lambda: Environment.JUPYTER)
-    monkeypatch.setattr(
-        syft_login,
-        "handle_potential_version_mismatches_on_login",
-        lambda email, token_path: False,
-    )
-    monkeypatch.setattr(syft_login, "_init_client_login", lambda *a, **kw: None)
+    monkeypatch.setattr(login_flow, "check_env", lambda: Environment.JUPYTER)
+    monkeypatch.setattr(DriveLogin, "sign_in", lambda login: None)
+    monkeypatch.setattr(DriveLogin, "handle_version_mismatches", lambda login: False)
+    monkeypatch.setattr(login_flow, "_init_client_login", lambda *a, **kw: None)
     configs = []
     monkeypatch.setattr(
         SyftboxManager,

@@ -2,18 +2,10 @@
 
 from pathlib import Path
 
-from syft.sync.connections.config import ConnectionRouterConfig
-from syft.sync.connections.drive.grdrive_config import GdriveConnectionConfig
-from syft.sync.environments.environment import Environment
-from syft.sync.login import (
-    _import_key_file,
-    _init_client_login,
-    _resolve_login_params,
-)
-from syft.sync.login_utils import handle_potential_version_mismatches_on_login
-from syft.sync.utils.syftbox_utils import check_env
-from syft_rds import SyftRDSClientConfig
+from syft_rds.config import DATASET_COLLECTION_SPECS
 
+from syft.sync.login_flow import prepare_login_config, build_and_start_client
+from syft.sync.login import _maybe_fetch_colab_email
 from syft_enclaves.client import SyftEnclaveClient
 
 
@@ -29,11 +21,8 @@ def _login(
     encryption: bool | None = None,
     key_file: str | Path | None = None,
 ) -> SyftEnclaveClient:
-    """Shared login for enclave-flow participants.
-
-    Mirrors ``syft.login_do``: detect the environment, resolve params,
-    run the login-time version-mismatch check, then build the enclave client
-    for Colab or Jupyter — always wrapping the job_client with EnclaveJobClient.
+    """The login of ``login_do()`` and ``login_ds()``, with the roles of the
+    client. An enclave participant logs in over Google Drive only.
 
     Keys are persisted per-datasite to
     ``<syftbox_folder>/<email>/private/crypto_keys.json`` (a stable identity
@@ -41,46 +30,21 @@ def _login(
     first login. ``key_file`` restores the keys of an earlier session: it is
     copied to that path before the client is built.
     """
-    env = check_env()
-    email, token_path = _resolve_login_params(email, token_path)
-    repair_pending = handle_potential_version_mismatches_on_login(email, token_path)
-    drive_config = GdriveConnectionConfig(email=email, token_path=token_path)
-    drive_router_config = ConnectionRouterConfig.one_connection(drive_config)
-
-    if env == Environment.COLAB:
-        config = SyftRDSClientConfig.for_colab(
-            email=email,
-            connection_router_config=drive_router_config,
-            has_do_role=has_do_role,
-            has_ds_role=has_ds_role,
-            encryption=encryption,
-            skip_peer_on_patch_version_diff=skip_peer_on_patch_version_diff,
-            freeze_private_datasets=True,
-        )
-    else:
-        config = SyftRDSClientConfig.for_jupyter(
-            email=email,
-            connection_router_config=drive_router_config,
-            has_do_role=has_do_role,
-            has_ds_role=has_ds_role,
-            encryption=encryption,
-            skip_peer_on_patch_version_diff=skip_peer_on_patch_version_diff,
-            freeze_private_datasets=True,
-        )
-
-    _import_key_file(key_file, config.sync.syftbox_folder, email)
-    client = SyftEnclaveClient.from_config(config)
-
-    # Reuses syft's login init: verifies the token authenticates as
-    # `email`, writes the local version, then syncs / loads peers. Operates on
-    # the generic sync engine nested inside the RDS client.
-    _init_client_login(
-        client._rds.sync_engine,
+    login_config = prepare_login_config(
+        email=_maybe_fetch_colab_email(email, webrtc_only=False),
+        token_path=token_path,
+        has_do_role=has_do_role,
+        has_ds_role=has_ds_role,
+        skip_peer_on_patch_version_diff=skip_peer_on_patch_version_diff,
+        encryption=encryption,
+        key_file=key_file,
         sync=sync,
         load_peers=load_peers,
-        repair_pending=repair_pending,
+        collection_specs=DATASET_COLLECTION_SPECS,
     )
-    return client
+    return build_and_start_client(
+        login_config, wrap_engine=SyftEnclaveClient.from_sync_engine
+    )
 
 
 def login_do(

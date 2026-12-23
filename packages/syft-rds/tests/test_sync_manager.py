@@ -7,9 +7,9 @@ import tempfile
 
 import pytest
 
+from syft.sync.connections.drive.drive_connections import DriveTransport
 from syft.sync.connections.drive import mock_drive_service
 from syft.sync.connections.drive.drive_cached_client import DriveCachedClient
-from syft.sync.syftbox_manager import SyftboxManager
 from syft_datasets import Dataset
 from syft_datasets.dataset_manager import DATASET_COLLECTION_PREFIX
 from syft_rds import SyftRDSClient
@@ -1267,11 +1267,13 @@ def test_in_memory_connection_load_state():
     ds_cached_client2 = DriveCachedClient.from_service(ds_email, service_ds)
 
     do_manager2 = SyftRDSClient.from_config(
-        do_config2, SyftboxManager._drive_connections(do_cached_client2)
+        do_config2, DriveTransport(do_cached_client2).build_connections()
     )
     ds_manager2 = SyftRDSClient.from_config(
-        ds_config2, SyftboxManager._drive_connections(ds_cached_client2)
+        ds_config2, DriveTransport(ds_cached_client2).build_connections()
     )
+    do_manager2.sync_engine.start_connections()
+    ds_manager2.sync_engine.start_connections()
 
     # Load peers
     do_manager2.load_peers()

@@ -1,5 +1,6 @@
 """Encryption tests for the enclave flow."""
 
+from unittest.mock import MagicMock
 import os
 import random
 import tempfile
@@ -85,7 +86,9 @@ def test_for_enclave_requires_encryption(monkeypatch):
     monkeypatch.setattr(
         SyftEnclaveClient,
         "from_config",
-        classmethod(lambda cls, config, data_owners=None: configs.append(config)),
+        classmethod(
+            lambda cls, config, data_owners=None: configs.append(config) or MagicMock()
+        ),
     )
     SyftEnclaveClient.for_enclave(email="enclave@openmined.org")
     policy = configs[0].sync.peer_manager_config.encryption_policy

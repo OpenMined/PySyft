@@ -16,6 +16,7 @@ from unittest.mock import Mock
 import pytest
 from googleapiclient.errors import HttpError
 
+from syft.sync.connections.drive.drive_connections import DriveTransport
 import syft.sync.connections.connection_router as connection_router_module
 from syft.sync.connections.connection_router import ConnectionRouter
 from syft.sync.connections.drive import drive_p2p, mock_drive_service
@@ -91,7 +92,7 @@ def pair():
 
 def test_drive_connections_do_every_job():
     do_cached_client, _ = pair_with_mock_service(DO, DS)
-    connections = SyftboxManager._drive_connections(do_cached_client)
+    connections = DriveTransport(do_cached_client).build_connections()
     assert isinstance(connections, Connections)
     assert isinstance(connections.p2p_con, P2PConnection)
     assert isinstance(connections.owner_store_con, OwnerStoreConnection)
@@ -145,6 +146,32 @@ def test_inbox_messages_are_received_oldest_first_up_to_max(pair):
         (names[1.0], b"job 1.0"),
         (names[2.0], b"job 2.0"),
     ]
+
+
+def test_cached_client_calls_drive_at_first_start_only(monkeypatch):
+    calls = _count_drive_calls(monkeypatch)
+    take_bookmark = mock_drive_service.MockStartPageTokenRequest.execute
+
+    def counted_take_bookmark(self):
+        calls["bookmark"] += 1
+        return take_bookmark(self)
+
+    monkeypatch.setattr(
+        mock_drive_service.MockStartPageTokenRequest, "execute", counted_take_bookmark
+    )
+    backing_store = mock_drive_service.MockDriveBackingStore()
+    service = mock_drive_service.MockDriveService(backing_store, DO)
+
+    cached_client = DriveCachedClient.from_service(DO, service)
+    calls_at_build = sum(calls.values())
+    cached_client.start()
+    calls_at_first_start = dict(calls)
+    cached_client.start()
+
+    assert calls_at_build == 0
+    assert calls_at_first_start["bookmark"] == 1
+    assert calls_at_first_start["list"] > 0
+    assert dict(calls) == calls_at_first_start
 
 
 def _count_drive_calls(monkeypatch) -> Counter:
@@ -751,7 +778,6 @@ def test_a_failed_collection_delete_raises(pair, monkeypatch):
 def test_peering_finds_the_peer_that_opened_channels(pair):
     do_cached_client, _ = pair
     peering = DrivePeeringConnection(do_cached_client)
-    assert peering.whoami() == DO
     assert DS in peering.incoming_peer_requests()
 
 
@@ -822,8 +848,10 @@ def test_peering_publishes_peer_info_the_peer_can_read(pair):
 def _router_with_mock_p2p():
     do_cached_client, _ = pair_with_mock_service(DO, DS)
     p2p = Mock(spec=DriveP2PConnection)
-    connections = SyftboxManager._drive_connections(do_cached_client).model_copy(
-        update={"p2p_con": p2p}
+    connections = (
+        DriveTransport(do_cached_client)
+        .build_connections()
+        .model_copy(update={"p2p_con": p2p})
     )
     router = ConnectionRouter(
         connections=connections, peer_store=_store_knowing(DO, DS)

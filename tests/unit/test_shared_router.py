@@ -5,6 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from syft.sync.connections.drive.drive_connections import DriveTransport
 from syft.sync.connections.base_connection import ConnectionConfig
 from syft.sync.connections.drive.drive_connections import drive_cached_client_of
 from syft.sync.connections.drive.drive_cached_client import DriveCachedClient
@@ -32,7 +33,7 @@ def _mock_cached_client(email: str) -> DriveCachedClient:
 
 def test_every_part_of_manager_shares_one_router():
     config = _config_with_both_roles()
-    connections = SyftboxManager._drive_connections(_mock_cached_client(config.email))
+    connections = DriveTransport(_mock_cached_client(config.email)).build_connections()
     manager = SyftboxManager.from_config(config, connections)
     router = manager._connection_router
 
@@ -80,9 +81,9 @@ def test_every_drive_connection_shares_one_cached_client():
 
 
 def test_drive_cached_client_of_connections_not_on_drive_raises():
-    connections = SyftboxManager._drive_connections(
+    connections = DriveTransport(
         _mock_cached_client("do@example.com")
-    )
+    ).build_connections()
     connections = connections.model_copy(
         update={"owner_store_con": Mock(spec=OwnerStoreConnection)}
     )

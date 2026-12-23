@@ -55,9 +55,6 @@ class ConnectionRouter(BaseModel):
 
     peer_store: PeerStore
 
-    def get_authenticated_email(self) -> str:
-        return self.connections.peering_con.whoami()
-
     # =========================================================================
     # PROTOCOL NEGOTIATION
     # =========================================================================
@@ -296,6 +293,11 @@ class ConnectionRouter(BaseModel):
         """Raise the failures of the connections in the background since the
         last call, if there are any."""
         self.connections.p2p_con.maybe_raise_background_errors()
+
+    def start(self) -> None:
+        """Make the first calls of each connection to its service."""
+        for connection in self.connections.all():
+            connection.start()
 
     def close(self) -> None:
         """Close the channels to peers of the p2p connection."""

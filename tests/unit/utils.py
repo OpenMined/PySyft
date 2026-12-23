@@ -5,6 +5,7 @@ import uuid
 from pathlib import Path
 from typing import List
 
+from syft.sync.connections.drive.drive_connections import DriveTransport
 from syft.sync.connections.drive import gdrive_retry
 from syft.sync.connections.drive.mock_drive_service import MockListRequest
 from syft.sync.events.file_change_event import (
@@ -20,7 +21,6 @@ from syft.sync.utils.syftbox_utils import get_event_hash_from_content
 from syft.sync.connections.connection_router import ConnectionRouter
 from syft.sync.connections.drive.mock_drive_service import pair_with_mock_service
 from syft.sync.peers.peer_store import PeerStore
-from syft.sync.syftbox_manager import SyftboxManager
 
 
 # The version file of a release whose PeerInfo is a version this one lacks.
@@ -271,6 +271,6 @@ def router_with_mock_connection(email: str) -> ConnectionRouter:
     ``SyftboxManager.from_config`` builds."""
     cached_client, _ = pair_with_mock_service(email, "peer@example.com")
     return ConnectionRouter(
-        connections=SyftboxManager._drive_connections(cached_client),
+        connections=DriveTransport(cached_client).build_connections(),
         peer_store=PeerStore(email=email),
     )

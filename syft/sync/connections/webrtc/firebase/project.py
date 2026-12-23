@@ -1,8 +1,10 @@
 """The URLs of a Firebase project, or of the Firebase emulators."""
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
-from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
+if TYPE_CHECKING:
+    from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
 
 AUTH_URL = "https://identitytoolkit.googleapis.com/v1"
 TOKEN_URL = "https://securetoken.googleapis.com/v1"
@@ -40,7 +42,7 @@ class FirebaseProject:
     stun_urls: tuple[str, ...]
 
     @classmethod
-    def from_config(cls, config: WebRTCConfig) -> "FirebaseProject":
+    def from_config(cls, config: "WebRTCConfig") -> "FirebaseProject":
         """Return the real project of ``config``, or the emulators that replace
         it."""
         if config.firebase_emulator_host is None:
