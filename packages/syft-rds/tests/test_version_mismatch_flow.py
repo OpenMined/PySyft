@@ -76,7 +76,7 @@ def _reinitialize_manager(
     mock_service = MockDriveService(backing_store, email)
     cached_client = DriveCachedClient.from_service(email, mock_service)
     manager = SyftRDSClient.from_config(
-        config, DriveTransport(cached_client).connections()
+        config, DriveTransport(cached_client).build_connections()
     )
     manager.sync_engine.start_connections()
 
@@ -334,7 +334,7 @@ def test_login_writes_the_remote_version_file_too():
     us. A local-only write leaves that file at the version that first created
     it, so peers keep negotiating against a client we no longer run.
     """
-    from syft.sync.client_setup import _init_client_login
+    from syft.sync.login_flow import _init_client_login
     from syft.sync.version.local_version import read_local_version
 
     _, do_manager = SyftRDSClient.pair_with_mock_drive_service_connection(
@@ -373,7 +373,7 @@ def test_the_mismatch_prompt_does_not_return_after_a_login():
     The check compares the installed client with the local and the remote
     version file. Login refreshes both, so the next login finds no mismatch.
     """
-    from syft.sync.client_setup import _init_client_login
+    from syft.sync.login_flow import _init_client_login
 
     _, do_manager = SyftRDSClient.pair_with_mock_drive_service_connection(
         use_in_memory_cache=False,
@@ -430,7 +430,7 @@ def _client_stub(email: str = "someone@test.org"):
 
 
 def test_a_login_that_syncs_says_it_repairs_the_state_now(capsys):
-    from syft.sync.client_setup import _init_client_login
+    from syft.sync.login_flow import _init_client_login
 
     client = _client_stub()
     _init_client_login(client, sync=True, load_peers=False, repair_pending=True)
@@ -442,7 +442,7 @@ def test_a_login_that_syncs_says_it_repairs_the_state_now(capsys):
 
 
 def test_a_login_that_does_not_sync_warns_that_no_repair_ran(capsys):
-    from syft.sync.client_setup import _init_client_login
+    from syft.sync.login_flow import _init_client_login
 
     client = _client_stub()
     _init_client_login(client, sync=False, load_peers=False, repair_pending=True)
@@ -454,7 +454,7 @@ def test_a_login_that_does_not_sync_warns_that_no_repair_ran(capsys):
 
 
 def test_a_login_with_no_mismatch_says_nothing_about_a_repair(capsys):
-    from syft.sync.client_setup import _init_client_login
+    from syft.sync.login_flow import _init_client_login
 
     client = _client_stub()
     _init_client_login(client, sync=True, load_peers=False)

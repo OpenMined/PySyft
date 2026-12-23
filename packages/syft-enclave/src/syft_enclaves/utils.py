@@ -72,7 +72,9 @@ def create_clients(configs) -> tuple:
 
 def _mock_connections(backing_store: MockDriveBackingStore, email: str) -> Connections:
     service = MockDriveService(backing_store, email)
-    return DriveTransport(DriveCachedClient.from_service(email, service)).connections()
+    return DriveTransport(
+        DriveCachedClient.from_service(email, service)
+    ).build_connections()
 
 
 def setup_callbacks(managers: tuple):

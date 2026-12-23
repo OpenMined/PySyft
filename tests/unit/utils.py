@@ -271,6 +271,6 @@ def router_with_mock_connection(email: str) -> ConnectionRouter:
     ``SyftboxManager.from_config`` builds."""
     cached_client, _ = pair_with_mock_service(email, "peer@example.com")
     return ConnectionRouter(
-        connections=DriveTransport(cached_client).connections(),
+        connections=DriveTransport(cached_client).build_connections(),
         peer_store=PeerStore(email=email),
     )

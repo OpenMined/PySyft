@@ -5,8 +5,8 @@
     rds_client.datasets
     rds_client.jobs
 
-These prepare the client with ``syft.sync.client_setup.prepare_client()``,
-with the dataset collection specs, then start it with ``start_client()``,
+These prepare the client with ``syft.sync.login_flow.prepare_login_config()``,
+with the dataset collection specs, then start it with ``build_and_start_client()``,
 which builds the ``SyftRDSClient`` around its sync engine.
 """
 
@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from syft.sync.client_setup import prepare_client, start_client
+from syft.sync.login_flow import prepare_login_config, build_and_start_client
 from syft.sync.login import _maybe_fetch_colab_email
 from syft_rds.client import SyftRDSClient
 from syft_rds.config import DATASET_COLLECTION_SPECS
@@ -38,7 +38,7 @@ def _login(
 ) -> SyftRDSClient:
     """The login of ``login_do()`` and ``login_ds()``, with the roles of the
     client."""
-    login_config = prepare_client(
+    login_config = prepare_login_config(
         email=_maybe_fetch_colab_email(email, webrtc_only),
         token_path=token_path,
         has_do_role=has_do_role,
@@ -54,7 +54,9 @@ def _login(
         load_peers=load_peers,
         collection_specs=DATASET_COLLECTION_SPECS,
     )
-    return start_client(login_config, wrap_engine=SyftRDSClient.from_sync_engine)
+    return build_and_start_client(
+        login_config, wrap_engine=SyftRDSClient.from_sync_engine
+    )
 
 
 def login_do(

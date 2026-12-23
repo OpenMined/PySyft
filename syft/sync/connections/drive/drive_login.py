@@ -35,8 +35,8 @@ class DriveLogin(TransportLogin):
         Raises:
             ValueError: The login is another Google account.
         """
-        drive_client = DriveCachedClient.from_token_path(self.email, self.token_path)
-        account = drive_client.authenticated_email()
+        cached_client = DriveCachedClient.from_token_path(self.email, self.token_path)
+        account = cached_client.authenticated_email()
         if lowercase_email(account) != self.email:
             raise ValueError(
                 f"Token/email mismatch: login was called with email={self.email!r} "
@@ -44,7 +44,7 @@ class DriveLogin(TransportLogin):
                 f"Check that the token file matches the email."
             )
 
-    def check_versions(self) -> bool:
+    def handle_version_mismatches(self) -> bool:
         """Check the version files of the client, on Google Drive and on disk,
         against the installed syft. This can prompt, and delete the state.
 

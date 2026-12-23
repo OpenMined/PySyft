@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from syft.sync.client_setup import prepare_client, start_client
+from syft.sync.login_flow import prepare_login_config, build_and_start_client
 from syft.sync.environments.environment import Environment
 from syft.sync.utils.syftbox_utils import check_env, get_email_colab
 
@@ -78,7 +78,7 @@ def login_ds(
             peers, the one whose email sorts first starts the connection, and
             only its flag counts. So both peers should pass True.
     """
-    login_config = prepare_client(
+    login_config = prepare_login_config(
         email=_maybe_fetch_colab_email(email, webrtc_only),
         token_path=token_path,
         has_ds_role=True,
@@ -93,7 +93,9 @@ def login_ds(
         load_peers=load_peers,
     )
     # The client of syft is its sync engine.
-    return start_client(login_config, wrap_engine=lambda sync_engine: sync_engine)
+    return build_and_start_client(
+        login_config, wrap_engine=lambda sync_engine: sync_engine
+    )
 
 
 def login_do(
@@ -129,7 +131,7 @@ def login_do(
             peers, the one whose email sorts first starts the connection, and
             only its flag counts. So both peers should pass True.
     """
-    login_config = prepare_client(
+    login_config = prepare_login_config(
         email=_maybe_fetch_colab_email(email, webrtc_only),
         token_path=token_path,
         has_do_role=True,
@@ -144,4 +146,6 @@ def login_do(
         load_peers=load_peers,
     )
     # The client of syft is its sync engine.
-    return start_client(login_config, wrap_engine=lambda sync_engine: sync_engine)
+    return build_and_start_client(
+        login_config, wrap_engine=lambda sync_engine: sync_engine
+    )

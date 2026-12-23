@@ -23,7 +23,7 @@ class WebRTCConfig(ConnectionConfig):
     transport_class: ClassVar[type[Transport]] = WebRTCTransport
     transport_name: ClassVar[str] = "WebRTC"
     # A WebRTC client has no store, and no collections yet.
-    stores_owner_state: ClassVar[bool] = False
+    persists_owner_state: ClassVar[bool] = False
     carries_collections: ClassVar[bool] = False
 
     firebase_project_id: str

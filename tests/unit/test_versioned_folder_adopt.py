@@ -110,11 +110,13 @@ def test_personal_folder_lookup_skips_old_p2p_folder():
 
 def test_version_check_keeps_name_of_earlier_personal_folder(monkeypatch):
     backing_store = MockDriveBackingStore()
-    owner = DriveCachedClient.from_service(
+    owner_cached_client = DriveCachedClient.from_service(
         EMAIL, MockDriveService(backing_store, EMAIL)
     )
     earlier_folder_name = f"0.1.0#{EMAIL}"
-    owner.create_folder(earlier_folder_name, owner.get_syftbox_folder_id())
+    owner_cached_client.create_folder(
+        earlier_folder_name, owner_cached_client.get_syftbox_folder_id()
+    )
     monkeypatch.setattr(
         DriveCachedClient,
         "from_token_path",
@@ -125,8 +127,11 @@ def test_version_check_keeps_name_of_earlier_personal_folder(monkeypatch):
 
     login_utils._read_remote_version(EMAIL, None)
 
-    owner.reset_caches()
-    assert owner.find_file_id(DriveFileFilter(name=earlier_folder_name)) is not None
+    owner_cached_client.reset_caches()
+    assert (
+        owner_cached_client.find_file_id(DriveFileFilter(name=earlier_folder_name))
+        is not None
+    )
 
 
 # ---------- adoption --------------------------------------------------------

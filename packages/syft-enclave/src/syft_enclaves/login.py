@@ -4,7 +4,7 @@ from pathlib import Path
 
 from syft_rds.config import DATASET_COLLECTION_SPECS
 
-from syft.sync.client_setup import prepare_client, start_client
+from syft.sync.login_flow import prepare_login_config, build_and_start_client
 from syft.sync.login import _maybe_fetch_colab_email
 from syft_enclaves.client import SyftEnclaveClient
 
@@ -30,7 +30,7 @@ def _login(
     first login. ``key_file`` restores the keys of an earlier session: it is
     copied to that path before the client is built.
     """
-    login_config = prepare_client(
+    login_config = prepare_login_config(
         email=_maybe_fetch_colab_email(email, webrtc_only=False),
         token_path=token_path,
         has_do_role=has_do_role,
@@ -42,7 +42,9 @@ def _login(
         load_peers=load_peers,
         collection_specs=DATASET_COLLECTION_SPECS,
     )
-    return start_client(login_config, wrap_engine=SyftEnclaveClient.from_sync_engine)
+    return build_and_start_client(
+        login_config, wrap_engine=SyftEnclaveClient.from_sync_engine
+    )
 
 
 def login_do(

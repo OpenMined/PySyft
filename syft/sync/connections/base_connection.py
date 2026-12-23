@@ -40,7 +40,7 @@ class TransportLogin(ABC):
         of the client."""
 
     @abstractmethod
-    def check_versions(self) -> bool:
+    def handle_version_mismatches(self) -> bool:
         """Check the version files of the client on the transport.
 
         Returns:
@@ -59,6 +59,6 @@ class ConnectionConfig(BaseModel):
     transport_name: ClassVar[str]
     # Whether an owner store over this transport keeps the owner state: the
     # event log, the rolling state and the checkpoints.
-    stores_owner_state: ClassVar[bool]
+    persists_owner_state: ClassVar[bool]
     # Whether collections, such as datasets, go over this transport.
     carries_collections: ClassVar[bool]

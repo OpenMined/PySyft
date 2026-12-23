@@ -92,7 +92,7 @@ def pair():
 
 def test_drive_connections_do_every_job():
     do_cached_client, _ = pair_with_mock_service(DO, DS)
-    connections = DriveTransport(do_cached_client).connections()
+    connections = DriveTransport(do_cached_client).build_connections()
     assert isinstance(connections, Connections)
     assert isinstance(connections.p2p_con, P2PConnection)
     assert isinstance(connections.owner_store_con, OwnerStoreConnection)
@@ -148,7 +148,7 @@ def test_inbox_messages_are_received_oldest_first_up_to_max(pair):
     ]
 
 
-def test_drive_client_calls_drive_at_first_start_only(monkeypatch):
+def test_cached_client_calls_drive_at_first_start_only(monkeypatch):
     calls = _count_drive_calls(monkeypatch)
     take_bookmark = mock_drive_service.MockStartPageTokenRequest.execute
 
@@ -850,7 +850,7 @@ def _router_with_mock_p2p():
     p2p = Mock(spec=DriveP2PConnection)
     connections = (
         DriveTransport(do_cached_client)
-        .connections()
+        .build_connections()
         .model_copy(update={"p2p_con": p2p})
     )
     router = ConnectionRouter(

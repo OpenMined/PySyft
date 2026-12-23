@@ -142,8 +142,8 @@ def resolve_persist_owner_state(
     """
     owner_store_config = connection_router_config.owner_store_con
     if persist_owner_state is None:
-        return owner_store_config.stores_owner_state
-    if persist_owner_state and not owner_store_config.stores_owner_state:
+        return owner_store_config.persists_owner_state
+    if persist_owner_state and not owner_store_config.persists_owner_state:
         raise ValueError(
             f"A client whose owner store goes over {owner_store_config.transport_name} "
             "keeps no owner state: pass no persist_owner_state, or False, got True"
@@ -622,7 +622,7 @@ class SyftboxManager(BaseModelCallbackMixin):
         ``connections`` replace the ones ``config`` describes.
         Tests pass one over a mock Drive, some with a fake p2p.
 
-        Login (``syft.sync.client_setup.start_client``) gets the credentials
+        Login (``syft.sync.login_flow.build_and_start_client``) gets the credentials
         of the connections, and may prompt for them. This method only loads
         saved credentials. One exception: on Colab, the Google Drive service
         gets its credentials from Colab's own login.
@@ -693,15 +693,15 @@ class SyftboxManager(BaseModelCallbackMixin):
                 "peering connections must use the same login"
             )
         transport_configs = router_config.transport_configs()
-        connections_by_transport = [
+        transport_connections = [
             transport_config.transport_class.from_config(
                 transport_config, config.email, config.syftbox_folder
-            ).connections()
+            ).build_connections()
             for transport_config in transport_configs
         ]
 
         def connections_over(connection_config: ConnectionConfig) -> Connections:
-            return connections_by_transport[transport_configs.index(connection_config)]
+            return transport_connections[transport_configs.index(connection_config)]
 
         connections_by_field = {
             field: getattr(connections_over(getattr(router_config, field)), field)
@@ -1041,8 +1041,8 @@ class SyftboxManager(BaseModelCallbackMixin):
             do_config.email, ds_config.email
         )
         return (
-            DriveTransport(do_cached_client).connections(),
-            DriveTransport(ds_cached_client).connections(),
+            DriveTransport(do_cached_client).build_connections(),
+            DriveTransport(ds_cached_client).build_connections(),
         )
 
     @classmethod
@@ -1654,7 +1654,7 @@ class SyftboxManager(BaseModelCallbackMixin):
             # A new connection to the same backing store
             cached_client = DriveCachedClient.from_service(self.email, drive_service)
             copy = SyftboxManager.from_config(
-                new_config, DriveTransport(cached_client).connections()
+                new_config, DriveTransport(cached_client).build_connections()
             )
         else:
             copy = SyftboxManager.from_config(new_config)

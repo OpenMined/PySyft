@@ -170,7 +170,7 @@ class SyftRDSClient(BaseModel):
         """``connections`` replace the ones ``config.sync`` describes; tests
         pass them over a mock Drive (see ``SyftboxManager.from_config``)."""
         sync_engine = SyftboxManager.from_config(config.sync, connections)
-        return cls._around_sync_engine(sync_engine, config)
+        return cls._from_sync_engine_and_config(sync_engine, config)
 
     @classmethod
     def from_sync_engine(cls, sync_engine: SyftboxManager) -> "SyftRDSClient":
@@ -178,10 +178,10 @@ class SyftRDSClient(BaseModel):
         configs come from the config of ``sync_engine``."""
         assert sync_engine.config is not None, "the sync engine has a config"
         config = SyftRDSClientConfig._compose(sync_engine.config)
-        return cls._around_sync_engine(sync_engine, config)
+        return cls._from_sync_engine_and_config(sync_engine, config)
 
     @classmethod
-    def _around_sync_engine(
+    def _from_sync_engine_and_config(
         cls, sync_engine: SyftboxManager, config: "SyftRDSClientConfig"
     ) -> "SyftRDSClient":
         # The job client selects a job protocol version per peer from the

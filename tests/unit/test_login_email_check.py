@@ -14,7 +14,7 @@ EMAIL = "ds@example.com"
 OTHER_ACCOUNT = "someone-else@gmail.com"
 
 
-def drive_token_authenticates_as(monkeypatch, account: str) -> None:
+def make_drive_tokens_authenticate_as(monkeypatch, account: str) -> None:
     """Make every Drive token authenticate as ``account``, on a mock Drive."""
 
     def from_token_path(email, token_path):
@@ -25,13 +25,13 @@ def drive_token_authenticates_as(monkeypatch, account: str) -> None:
 
 
 def test_drive_sign_in_passes_for_own_account(tmp_path, monkeypatch):
-    drive_token_authenticates_as(monkeypatch, EMAIL)
+    make_drive_tokens_authenticate_as(monkeypatch, EMAIL)
 
     DriveLogin(EMAIL, tmp_path / "token.json", tmp_path).sign_in()
 
 
 def test_drive_sign_in_raises_for_other_account(tmp_path, monkeypatch):
-    drive_token_authenticates_as(monkeypatch, OTHER_ACCOUNT)
+    make_drive_tokens_authenticate_as(monkeypatch, OTHER_ACCOUNT)
 
     with pytest.raises(ValueError, match="Token/email mismatch") as exc_info:
         DriveLogin(EMAIL, tmp_path / "token.json", tmp_path).sign_in()
@@ -42,6 +42,6 @@ def test_drive_sign_in_raises_for_other_account(tmp_path, monkeypatch):
 
 
 def test_drive_sign_in_ignores_case_of_account(tmp_path, monkeypatch):
-    drive_token_authenticates_as(monkeypatch, EMAIL.upper())
+    make_drive_tokens_authenticate_as(monkeypatch, EMAIL.upper())
 
     DriveLogin(EMAIL, tmp_path / "token.json", tmp_path).sign_in()

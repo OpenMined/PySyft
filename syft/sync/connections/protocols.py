@@ -469,6 +469,6 @@ class Transport(ABC):
         """Return the transport of ``config`` for the client of ``email``."""
 
     @abstractmethod
-    def connections(self) -> Connections:
+    def build_connections(self) -> Connections:
         """Return a connection over this transport for each job of the
         router. Call it once."""

@@ -36,7 +36,7 @@ class DriveTransport(Transport):
     ) -> "DriveTransport":
         return cls(DriveCachedClient.from_config(config))
 
-    def connections(self) -> Connections:
+    def build_connections(self) -> Connections:
         return Connections(
             p2p_con=DriveP2PConnection(self.cached_client),
             owner_store_con=DriveOwnerStoreConnection(self.cached_client),

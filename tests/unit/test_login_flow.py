@@ -4,8 +4,8 @@ change the local state run before the build, which loads that state."""
 from pathlib import Path
 from unittest.mock import MagicMock
 
-from syft.sync import client_setup
-from syft.sync.client_setup import prepare_client, start_client
+from syft.sync import login_flow
+from syft.sync.login_flow import prepare_login_config, build_and_start_client
 from syft.sync.connections.drive.drive_cached_client import DriveCachedClient
 from syft.sync.connections.drive.drive_login import DriveLogin
 from syft.sync.connections.drive.drive_peering import DrivePeeringConnection
@@ -18,7 +18,9 @@ from syft.sync.login import login_do
 EMAIL = "do@example.com"
 
 
-def test_start_client_signs_in_then_changes_state_then_builds(tmp_path, monkeypatch):
+def test_build_and_start_client_signs_in_then_changes_state_then_builds(
+    tmp_path, monkeypatch
+):
     steps = []
 
     def record(step, result=None):
@@ -29,19 +31,21 @@ def test_start_client_signs_in_then_changes_state_then_builds(tmp_path, monkeypa
         return fake_step
 
     monkeypatch.setattr(DriveLogin, "sign_in", record("sign in"))
-    monkeypatch.setattr(DriveLogin, "check_versions", record("check versions", False))
-    monkeypatch.setattr(client_setup, "_import_key_file", record("import keys"))
+    monkeypatch.setattr(
+        DriveLogin, "handle_version_mismatches", record("check versions", False)
+    )
+    monkeypatch.setattr(login_flow, "_import_key_file", record("import keys"))
     sync_engine = MagicMock()
     sync_engine.start_connections = record("start connections")
     monkeypatch.setattr(
-        client_setup.SyftboxManager, "from_config", record("build", sync_engine)
+        login_flow.SyftboxManager, "from_config", record("build", sync_engine)
     )
-    monkeypatch.setattr(client_setup, "_init_client_login", record("publish, sync"))
-    login_config = prepare_client(
+    monkeypatch.setattr(login_flow, "_init_client_login", record("publish, sync"))
+    login_config = prepare_login_config(
         email=EMAIL, token_path=tmp_path / "token.json", has_do_role=True
     )
 
-    start_client(login_config, wrap_engine=record("wrap client"))
+    build_and_start_client(login_config, wrap_engine=record("wrap client"))
 
     expected_steps = [
         "sign in",

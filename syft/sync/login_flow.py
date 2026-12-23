@@ -1,11 +1,11 @@
 """The login of a client: prepare its config, then start it.
 
 A login runs in three layers. Layer 1 is the API that the user calls, such as
-``login_do()``. Layer 2 is ``prepare_client()``. It reads only the settings and
-the environment: it calls no service, uses no file, starts no thread and asks
-the user nothing. Layer 3 is ``start_client()``. It signs in to each transport
-of the client, Google Drive or Firebase, with the same steps for each. Then it
-checks the versions and builds the client.
+``login_do()``. Layer 2 is ``prepare_login_config()``. It reads only the
+settings and the environment: it calls no service, uses no file, starts no
+thread and asks the user nothing. Layer 3 is ``build_and_start_client()``. It
+signs in to each transport of the client, Google Drive or Firebase, with the
+same steps for each. Then it checks the versions and builds the client.
 """
 
 from collections.abc import Callable
@@ -75,7 +75,7 @@ class LoginConfig:
         )
 
 
-def prepare_client(
+def prepare_login_config(
     *,
     email: str | None = None,
     token_path: str | Path | None = None,
@@ -125,7 +125,7 @@ def prepare_client(
     return LoginConfig(manager_config, key_file, sync, load_peers)
 
 
-def start_client(
+def build_and_start_client(
     login_config: LoginConfig, wrap_engine: Callable[[SyftboxManager], ClientT]
 ) -> ClientT:
     """Run the steps of a login that use services and the disk, and return the
@@ -144,7 +144,7 @@ def start_client(
     """
     for transport_login in login_config.transport_logins():
         transport_login.sign_in()
-    repair_pending = login_config.peering_login().check_versions()
+    repair_pending = login_config.peering_login().handle_version_mismatches()
     manager_config = login_config.manager_config
     _import_key_file(
         login_config.key_file, manager_config.syftbox_folder, manager_config.email
@@ -214,7 +214,7 @@ def _resolve_router_config(
         webrtc_config = _webrtc_config_from_settings(use_webrtc_turn_relay)
         return ConnectionRouterConfig.one_connection(webrtc_config)
     drive_config = GdriveConnectionConfig(
-        email=email, token_path=_drive_token_path(token_path)
+        email=email, token_path=_resolve_drive_token_path(token_path)
     )
     if mode == TransportMode.DRIVE_ONLY:
         return ConnectionRouterConfig.one_connection(drive_config)
@@ -223,7 +223,7 @@ def _resolve_router_config(
     )
 
 
-def _drive_token_path(token_path: str | Path | None) -> str | Path | None:
+def _resolve_drive_token_path(token_path: str | Path | None) -> str | Path | None:
     """Return the token path of a Google Drive login. In Jupyter, take the one
     in the settings when none is given. On Colab, None lets Drive use the
     Google login of the notebook.

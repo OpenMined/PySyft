@@ -14,13 +14,15 @@ from tests.unit.utils import EARLIER_RELEASE_FILE
 
 
 @pytest.fixture
-def login_without_drive(monkeypatch, tmp_path):
+def syftbox_folder_without_terminal(monkeypatch, tmp_path):
     """The local syftbox folder of a login with no terminal."""
     monkeypatch.setattr("sys.stdin.isatty", lambda: False)
     return tmp_path / "SyftBox_do@test.org"
 
 
-def test_login_stops_on_unsupported_drive_syftbox(monkeypatch, login_without_drive):
+def test_login_stops_on_unsupported_drive_syftbox(
+    monkeypatch, syftbox_folder_without_terminal
+):
     def unreadable(email: str, token_path: Path | None):
         raise UnreadablePeerInfoError("Could not read the own peer info file")
 
@@ -28,16 +30,20 @@ def test_login_stops_on_unsupported_drive_syftbox(monkeypatch, login_without_dri
 
     with pytest.raises(UnreadablePeerInfoError, match="start fresh"):
         login_utils.handle_potential_version_mismatches_on_login(
-            "do@test.org", None, login_without_drive
+            "do@test.org", None, syftbox_folder_without_terminal
         )
 
 
-def test_login_stops_on_unsupported_local_syftbox(monkeypatch, login_without_drive):
+def test_login_stops_on_unsupported_local_syftbox(
+    monkeypatch, syftbox_folder_without_terminal
+):
     monkeypatch.setattr(login_utils, "_read_remote_version", lambda e, t: None)
-    login_without_drive.mkdir(parents=True)
-    (login_without_drive / VERSION_FILE_NAME).write_text(EARLIER_RELEASE_FILE.decode())
+    syftbox_folder_without_terminal.mkdir(parents=True)
+    (syftbox_folder_without_terminal / VERSION_FILE_NAME).write_text(
+        EARLIER_RELEASE_FILE.decode()
+    )
 
     with pytest.raises(UnreadablePeerInfoError, match="start fresh"):
         login_utils.handle_potential_version_mismatches_on_login(
-            "do@test.org", None, login_without_drive
+            "do@test.org", None, syftbox_folder_without_terminal
         )

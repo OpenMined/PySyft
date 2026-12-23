@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from syft.sync import client_setup, login
-from syft.sync.client_setup import prepare_client
+from syft.sync import login_flow, login
+from syft.sync.login_flow import prepare_login_config
 from syft.sync.config.config import (
     OPENMINED_FIREBASE_API_KEY,
     OPENMINED_FIREBASE_PROJECT_ID,
@@ -31,12 +31,14 @@ def firebase_settings(monkeypatch):
     monkeypatch.delenv("SYFT_FIREBASE_EMULATOR_HOST", raising=False)
 
 
-def prepare_webrtc_only_client(**kwargs) -> client_setup.LoginConfig:
-    return prepare_client(email=EMAIL, has_do_role=True, webrtc_only=True, **kwargs)
+def prepare_webrtc_only_login_config(**kwargs) -> login_flow.LoginConfig:
+    return prepare_login_config(
+        email=EMAIL, has_do_role=True, webrtc_only=True, **kwargs
+    )
 
 
 def test_webrtc_login_reads_firebase_settings(firebase_settings):
-    login_config = prepare_webrtc_only_client()
+    login_config = prepare_webrtc_only_login_config()
 
     webrtc_config = WebRTCConfig(
         firebase_project_id=PROJECT_ID, firebase_api_key=API_KEY
@@ -48,7 +50,7 @@ def test_webrtc_login_reads_firebase_settings(firebase_settings):
 def test_webrtc_login_reads_emulator_host_setting(firebase_settings, monkeypatch):
     monkeypatch.setenv("SYFT_FIREBASE_EMULATOR_HOST", "127.0.0.1")
 
-    login_config = prepare_webrtc_only_client()
+    login_config = prepare_webrtc_only_login_config()
 
     router_config = login_config.manager_config.connection_router_config
     assert router_config.p2p_con.firebase_emulator_host == "127.0.0.1"
@@ -61,9 +63,9 @@ def test_webrtc_login_runs_no_drive_version_check(firebase_settings, monkeypatch
     monkeypatch.setattr(
         drive_login, "handle_potential_version_mismatches_on_login", read_drive
     )
-    login_config = prepare_webrtc_only_client()
+    login_config = prepare_webrtc_only_login_config()
 
-    assert login_config.peering_login().check_versions() is False
+    assert login_config.peering_login().handle_version_mismatches() is False
 
 
 def test_webrtc_only_login_on_colab_asks_google_nothing(monkeypatch):
@@ -77,7 +79,7 @@ def test_webrtc_only_login_on_colab_asks_google_nothing(monkeypatch):
 
 
 def test_use_webrtc_turn_relay_turns_relay_on(firebase_settings):
-    login_config = prepare_webrtc_only_client(use_webrtc_turn_relay=True)
+    login_config = prepare_webrtc_only_login_config(use_webrtc_turn_relay=True)
 
     router_config = login_config.manager_config.connection_router_config
     assert router_config.p2p_con.use_turn_relay is True
@@ -87,7 +89,7 @@ def test_use_webrtc_turn_relay_with_drive_only_raises():
     with pytest.raises(
         ValueError, match="use_webrtc_turn_relay=True needs webrtc_only"
     ):
-        prepare_client(
+        prepare_login_config(
             email=EMAIL,
             has_do_role=True,
             drive_only=True,
@@ -100,16 +102,16 @@ def test_webrtc_login_uses_openmined_project_by_default(monkeypatch):
     monkeypatch.delenv("SYFT_FIREBASE_API_KEY", raising=False)
     monkeypatch.delenv("SYFT_FIREBASE_EMULATOR_HOST", raising=False)
 
-    setup = prepare_webrtc_only_client()
+    login_config = prepare_webrtc_only_login_config()
 
-    webrtc_config = setup.manager_config.connection_router_config.p2p_con
+    webrtc_config = login_config.manager_config.connection_router_config.p2p_con
     assert webrtc_config.firebase_project_id == OPENMINED_FIREBASE_PROJECT_ID
     assert webrtc_config.firebase_api_key == OPENMINED_FIREBASE_API_KEY
 
 
 def test_webrtc_login_with_token_path_raises(firebase_settings):
     with pytest.raises(ValueError, match="token_path"):
-        prepare_webrtc_only_client(token_path="token.json")
+        prepare_webrtc_only_login_config(token_path="token.json")
 
 
 def test_webrtc_only_config_with_collection_specs_raises():

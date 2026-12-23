@@ -44,7 +44,7 @@ class FirebaseLogin(TransportLogin):
                 project, self.email, session_path, lambda: _ask_sign_in_link(self.email)
             )
 
-    def check_versions(self) -> bool:
+    def handle_version_mismatches(self) -> bool:
         """Return False: a client whose peering goes through Firebase has no
         version check yet."""
         return False

@@ -491,7 +491,7 @@ def _peer_router(ds_manager, do_manager, email: str) -> ConnectionRouter:
     DrivePeeringConnection(cached_client).open_channels(do_manager.email)
     _add_known_peer(do_manager, email)
     return ConnectionRouter(
-        connections=DriveTransport(cached_client).connections(),
+        connections=DriveTransport(cached_client).build_connections(),
         peer_store=_store_knowing(email, do_manager.email),
     )
 

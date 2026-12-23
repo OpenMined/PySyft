@@ -1267,10 +1267,10 @@ def test_in_memory_connection_load_state():
     ds_cached_client2 = DriveCachedClient.from_service(ds_email, service_ds)
 
     do_manager2 = SyftRDSClient.from_config(
-        do_config2, DriveTransport(do_cached_client2).connections()
+        do_config2, DriveTransport(do_cached_client2).build_connections()
     )
     ds_manager2 = SyftRDSClient.from_config(
-        ds_config2, DriveTransport(ds_cached_client2).connections()
+        ds_config2, DriveTransport(ds_cached_client2).build_connections()
     )
     do_manager2.sync_engine.start_connections()
     ds_manager2.sync_engine.start_connections()

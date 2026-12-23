@@ -49,7 +49,7 @@ class WebRTCTransport(Transport):
         )
         return cls(email, syftbox_folder, database, signaling)
 
-    def connections(self) -> Connections:
+    def build_connections(self) -> Connections:
         p2p_con = AiortcP2PConnection(self.email, self.syftbox_folder, self.signaling)
         peering_config = FirebaseDatabasePeeringConfig(self.email)
         return Connections(

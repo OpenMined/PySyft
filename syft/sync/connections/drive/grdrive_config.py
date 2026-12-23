@@ -14,7 +14,7 @@ class GdriveConnectionConfig(ConnectionConfig):
     login_class: ClassVar[type[TransportLogin]] = DriveLogin
     transport_class: ClassVar[type[Transport]] = DriveTransport
     transport_name: ClassVar[str] = "Google Drive"
-    stores_owner_state: ClassVar[bool] = True
+    persists_owner_state: ClassVar[bool] = True
     carries_collections: ClassVar[bool] = True
 
     email: str

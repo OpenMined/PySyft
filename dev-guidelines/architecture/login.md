@@ -1,16 +1,17 @@
 # Login flow
 
 A login builds a client in three layers. The code is in `syft/sync/login.py` and
-`syft/sync/client_setup.py`. The logins of syft-rds and syft-enclave use the same layers.
+`syft/sync/login_flow.py`. The logins of syft-rds and syft-enclave use the same layers.
 
 1. **API**: `login_do()`, `login_ds()` and `login()`. They pass their arguments to layer 2, and
    the result of layer 2 to layer 3. On Colab, a Google Drive login with no email first gets the
    email of the Google account of the notebook.
-2. **Prepare**: `prepare_client()` checks the arguments and returns a frozen `LoginConfig`: the
-   config of the client, the key file, and the `sync` and `load_peers` flags. It reads only the
-   settings and the environment. It calls no service, uses no file, starts no thread and asks the
-   user nothing.
-3. **Start**: `start_client(login_config, wrap_engine)` does these steps, in this order:
+2. **Prepare**: `prepare_login_config()` checks the arguments and returns a frozen
+   `LoginConfig`: the config of the client, the key file, and the `sync` and `load_peers` flags.
+   It reads only the settings and the environment. It calls no service, uses no file, starts no
+   thread and asks the user nothing.
+3. **Start**: `build_and_start_client(login_config, wrap_engine)` does these steps, in this
+   order:
    1. Sign in to each transport of the client, the peering one first. Google Drive checks that
       the token is the account of the email. Firebase asks for an emailed link, unless this
       machine has a session.
@@ -33,14 +34,14 @@ that its handlers see the synced files.
 
 Each `ConnectionConfig` names the classes of its transport, such as Google Drive or WebRTC:
 
-- `login_class`: a `TransportLogin`, with `sign_in()` and `check_versions()`.
+- `login_class`: a `TransportLogin`, with `sign_in()` and `handle_version_mismatches()`.
 - `transport_class`: a `Transport`, which builds a connection for each job of the router.
-- `transport_name`, `stores_owner_state` and `carries_collections`: what the transport supports.
+- `transport_name`, `persists_owner_state` and `carries_collections`: what the transport supports.
 
 A new transport adds a config, a login class and a transport class in its own package.
-`start_client()` and `SyftboxManager._connections_from_config()` do not change. Layers 1 and 2
-do: a new mode needs a flag in each login and in `prepare_client()`, a member of `TransportMode`,
-and a branch in `_resolve_router_config()`.
+`build_and_start_client()` and `SyftboxManager._connections_from_config()` do not change.
+Layers 1 and 2 do: a new mode needs a flag in each login and in `prepare_login_config()`, a
+member of `TransportMode`, and a branch in `_resolve_router_config()`.
 
 ## A client built outside a login
 
