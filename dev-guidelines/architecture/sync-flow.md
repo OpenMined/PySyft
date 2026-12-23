@@ -87,7 +87,8 @@ Each event contains:
 
 An events message is a `.tar.gz` file named `syfteventsmessagev3_{timestamp}_{uuid}.tar.gz`. A
 proposal file name starts with `msgv2`. Before a message is sent to a peer, it is converted to the
-protocol version the peer speaks, and encrypted when the pair uses encryption.
+protocol version the peer speaks, and encrypted when the pair uses encryption. A peer whose version
+file is not read yet gets no message, because its protocol is not known.
 
 The layout of an events message follows from its object version. A `FileChangeEventsMessageV1` holds
 `message.json`, the message without the content of its events, and a `content/<event id>` file for

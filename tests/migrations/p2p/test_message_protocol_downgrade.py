@@ -18,7 +18,6 @@ to open the envelope to see it.
 
 import io
 import json
-import logging
 import tarfile
 
 import pytest
@@ -28,6 +27,7 @@ from syft.sync.events.file_change_event import (
     FileChangeEventV0,
 )
 from syft.sync.messages.proposed_filechange import ProposedFileChangesMessageV0
+from syft.sync.peers.exceptions import SyftPeerNotReadyError
 from syft.sync.syftbox_manager import SyftboxManager
 from syft.sync.connections.types import MessageKind
 from syft.sync.sync.caches.checkpoint_state_folder import content_member_name
@@ -174,21 +174,14 @@ def test_a_send_beyond_the_peers_floor_raises(pair, advertised_schemas):
         )
 
 
-def test_a_send_to_an_unknown_peer_warns_and_keeps_the_current_version(
-    pair, caplog, advertised_schemas
-):
-    # Same policy as jobs: a peer without a known schema is assumed to run the
-    # current protocol, and the assumption is logged.
+def test_send_to_peer_of_unknown_protocol_raises(pair, advertised_schemas):
     ds_manager, do_manager = pair
     advertised_schemas[do_manager.email, "syft"] = None
 
-    with caplog.at_level(logging.WARNING):
+    with pytest.raises(SyftPeerNotReadyError, match="protocol of .* is not known yet"):
         ds_manager._connection_router.watcher_send_proposed_file_changes_message(
             do_manager.email, mock_message()
         )
-
-    assert "No syft protocol schema known" in caplog.text
-    assert _raw_proposal_version(do_manager, ds_manager.email) == "0"
 
 
 def test_a_current_protocol_peer_gets_the_current_version(pair, advertised_schemas):

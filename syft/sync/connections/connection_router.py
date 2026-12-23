@@ -12,7 +12,6 @@ from syft_migration import MigratableObject, protocol_version_at_least
 
 from syft.migrations import (
     PROTOCOL_NAME,
-    SYFT_CLIENT_PROTOCOL_VERSION,
     client_migration_service,
     client_registry,
 )
@@ -107,17 +106,20 @@ class ConnectionRouter(BaseModel):
         the caller's message is never mutated (one instance fans out to many
         recipients).
 
-        A peer without a known schema is assumed to run the current protocol,
-        the same policy as jobs; the assumption is logged.
+        Raises:
+            SyftPeerNotReadyError: when this client has not read the version
+                file of the peer yet, so it does not know the peer's protocol.
+            MigrationError: when no version satisfies both sides.
         """
         schema = self.peer_store.protocol_schema(peer_email, PROTOCOL_NAME)
         if schema is None:
-            logger.warning(
-                f"No syft protocol schema known for peer {peer_email!r}. "
-                f"This client writes protocol {SYFT_CLIENT_PROTOCOL_VERSION}. A "
-                "peer that speaks an earlier protocol cannot read this message."
+            raise SyftPeerNotReadyError(
+                peer_email,
+                cause=f"The syft protocol of {peer_email} is not known yet.",
+                remedy=(
+                    "Peer with them and wait until they accept. Then run client.sync()."
+                ),
             )
-            return message
         protocol_version = client_registry.infer_protocol_version_to_use(schema)
         if schema.version == protocol_version:
             # The peer speaks the negotiated version, so its advertised slim
