@@ -936,12 +936,7 @@ class SyftJobRunner:
         print(f" Found {len(approved_jobs)} job(s) in approved status")
 
         for ref in approved_jobs:
-            if not self._claim_for_inline_run(
-                ref, share_outputs_with_submitter, share_logs_with_submitter
-            ):
-                # Another data owner process already owns this job.
-                continue
-            self.run_job(
+            self._claim_and_run_inline(
                 ref,
                 stream_output,
                 timeout,
@@ -973,6 +968,49 @@ class SyftJobRunner:
         )
         return self.manager.create_assignment(ref, assignment)
 
+    def _claim_and_run_inline(
+        self,
+        ref: JobRef,
+        stream_output: bool,
+        timeout: int | None,
+        share_logs_with_submitter: bool,
+        share_outputs_with_submitter: bool,
+        approved_peers: list[str] | None,
+        share_requested_files: bool,
+    ) -> bool:
+        """Claim ``ref`` for this process and run it in-line; False if owned elsewhere.
+
+        The claim is the one-owner assignment file, so two data owner processes
+        (the approve and email_approve daemons), or a worker, never run the same
+        job twice. The claim is released when the job never started -- a copy
+        error, or a job sent back to pending -- so a later cycle can retry it. A
+        job that started is terminal (done or failed) and keeps its claim, so a
+        job with side effects never re-runs.
+        """
+        if not self._claim_for_inline_run(
+            ref, share_outputs_with_submitter, share_logs_with_submitter
+        ):
+            # Another data owner process already owns this job.
+            return False
+        try:
+            self.run_job(
+                ref,
+                stream_output,
+                timeout,
+                share_logs_with_submitter,
+                share_outputs_with_submitter,
+                approved_peers,
+                share_requested_files,
+            )
+        finally:
+            never_started = self._get_job_state(ref).status in (
+                JobStatus.APPROVED,
+                JobStatus.PENDING,
+            )
+            if never_started:
+                self.manager.delete_assignment(ref)
+        return True
+
     def run_job_by_name(
         self,
         job_name: str,
@@ -986,8 +1024,11 @@ class SyftJobRunner:
     ) -> None:
         """Run one approved job, found by name; raises if it is not approved.
 
-        Resolves the job's ref from its name and submitter, then runs it with
-        run_job(). Takes the same options as ``process_approved_jobs``.
+        Resolves the job's ref from its name and submitter, then claims and runs
+        it. The claim is the same one-owner rule the in-line loop uses, so the
+        email_approve daemon (which runs jobs by name) and the approve daemon
+        never run the same job twice. Takes the same options as
+        ``process_approved_jobs``.
         """
         ref = self._find_jobref_from_name(job_name, ds_email)
         status = self._get_job_state(ref).status
@@ -995,7 +1036,7 @@ class SyftJobRunner:
             raise ValueError(
                 f"Job '{job_name}' from {ds_email} is {status.value}, not approved"
             )
-        self.run_job(
+        self._claim_and_run_inline(
             ref,
             stream_output,
             timeout,

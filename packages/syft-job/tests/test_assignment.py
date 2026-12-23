@@ -86,6 +86,42 @@ def test_process_approved_runs_and_records_assignment(tmp_path: Path):
     assert assignment.assigned_by == "inline"
 
 
+def test_run_job_by_name_records_assignment(tmp_path: Path):
+    do_client, do_runner, ref = _approved_job(tmp_path)
+    assert do_runner.manager.read_assignment(ref) is None
+
+    do_runner.run_job_by_name("test.job", DS_EMAIL, stream_output=False, timeout=60)
+
+    # Running by name now claims too, so the approve and email_approve daemons
+    # cannot both run the job.
+    assert do_client.jobs[0].status == "done"
+    assert do_runner.manager.read_assignment(ref) is not None
+
+
+def test_run_job_by_name_skips_already_claimed_job(tmp_path: Path):
+    do_client, do_runner, ref = _approved_job(tmp_path)
+    # Another data owner process (or a worker) already owns the job.
+    do_runner.manager.create_assignment(ref, _inline_assignment())
+
+    do_runner.run_job_by_name("test.job", DS_EMAIL, stream_output=False, timeout=60)
+
+    # The job never ran: still approved, and the first owner's claim is intact.
+    assert do_client.jobs[0].status == "approved"
+    assert do_runner.manager.read_assignment(ref) is not None
+
+
+def test_claim_released_when_job_never_starts(tmp_path: Path, monkeypatch):
+    do_client, do_runner, ref = _approved_job(tmp_path)
+    # A local copy error leaves the job approved without running it.
+    monkeypatch.setattr(do_runner, "_execute_job_and_policies", lambda *a, **k: False)
+
+    do_runner.process_approved_jobs(stream_output=False, timeout=60)
+
+    # The claim is released, so the next cycle can retry the still-approved job.
+    assert do_client.jobs[0].status == "approved"
+    assert do_runner.manager.read_assignment(ref) is None
+
+
 def test_rerun_clears_assignment(tmp_path: Path):
     do_client, do_runner, ref = _approved_job(tmp_path)
     do_runner.process_approved_jobs(stream_output=False, timeout=60)
