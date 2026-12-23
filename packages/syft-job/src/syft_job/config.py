@@ -36,6 +36,29 @@ def execution_mode_from_env() -> ExecutionMode:
     return value.lower()  # type: ignore[return-value]
 
 
+# Which approved jobs a worker runs when execution_mode is "workers": "claim"
+# (workers race to claim any unassigned approved job), or "assign" (the main
+# node's dispatcher assigns each job to a worker).
+JOB_SELECTION_ENV = "SYFT_JOB_SELECTION"
+JobSelection = Literal["claim", "assign"]
+
+
+def job_selection_from_env() -> JobSelection:
+    """Read JOB_SELECTION_ENV. Unset means "claim".
+
+    Raises:
+        ValueError: If the value is not "claim" or "assign".
+    """
+    value = os.environ.get(JOB_SELECTION_ENV)
+    if value is None:
+        return "claim"
+    if value.lower() not in ("claim", "assign"):
+        raise ValueError(
+            f"{JOB_SELECTION_ENV} must be 'claim' or 'assign', got {value!r}"
+        )
+    return value.lower()  # type: ignore[return-value]
+
+
 def output_permission_files_allowed() -> bool:
     """Read ALLOW_OUTPUT_PERMISSION_FILES_ENV. Unset means False.
 
@@ -79,6 +102,14 @@ class SyftJobConfig(BaseModel):
         description=(
             "Where the main node runs approved jobs: 'inline' (default) in its "
             "own process, or 'workers' handed off to syft-workers processes"
+        ),
+    )
+    job_selection: JobSelection = Field(
+        default_factory=job_selection_from_env,
+        description=(
+            "When execution_mode is 'workers', how workers get jobs: 'claim' "
+            "(default, workers race to claim) or 'assign' (the dispatcher "
+            "assigns each job to a worker)"
         ),
     )
 

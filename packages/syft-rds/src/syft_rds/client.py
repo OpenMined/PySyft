@@ -131,14 +131,17 @@ def _build_do_job_runner(
 
     When ``job_config.execution_mode == "workers"``, the runner hands its
     approved jobs to a syft-workers dispatcher instead of running them in its
-    own process; ``"inline"`` (the default) runs them in-process as before.
+    own process; ``"inline"`` (the default) runs them in-process as before. The
+    dispatcher uses ``job_config.job_selection`` to pick claim or assign mode.
     """
     if not has_do_role:
         return None
     runner = SyftJobRunner.from_config(job_config)
     if job_config.execution_mode == "workers":
         runner.dispatcher = JobDispatcher.for_syftbox(
-            job_config.syftbox_folder, runner.manager
+            job_config.syftbox_folder,
+            runner.manager,
+            job_selection=job_config.job_selection,
         )
     return runner
 
