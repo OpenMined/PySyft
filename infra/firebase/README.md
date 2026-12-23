@@ -27,8 +27,8 @@ through the relay, and its log says which path each connection uses.
 
 No server or VM of your own takes part.
 
-OpenMined runs a project, and gives its project ID and web API key to its
-users. An org that wants its own project sets it up as below.
+OpenMined runs a project, and syft uses it by default. An org that wants its
+own project sets it up as below.
 
 ## Set up a project
 
@@ -58,15 +58,17 @@ Python 3.12 with `uv`.
 
    `--force` sets a cleanup policy that deletes old images of the function.
 
-6. Give each user the project ID and the web API key, with your instructions
-   and never in versioned source. Both are in the project settings, on the
-   "General" tab. If the API key field is empty, add a web app to the
-   project.
+6. Give each user the project ID and the web API key. Both are in the project
+   settings, on the "General" tab. If the API key field is empty, add a web
+   app to the project. The web API key is no secret: it only identifies the
+   project. In the Google Cloud console, restrict the key to the Identity
+   Toolkit API and the Token Service API, the only APIs that syft calls with
+   it.
 
 ## Log in as a user
 
-Set the project ID and the web API key that the project owner gave you,
-before syft is imported:
+With OpenMined's project, a login needs no setting. For another project, set
+the project ID and the web API key that its owner gave you:
 
 ```bash
 export SYFT_FIREBASE_PROJECT_ID=<project-id>

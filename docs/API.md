@@ -61,8 +61,8 @@ do_client = login_do(
 )
 ```
 
-The two WebRTC modes read the Firebase project from the settings
-`SYFT_FIREBASE_PROJECT_ID` and `SYFT_FIREBASE_API_KEY`. The first login on a
+The two WebRTC modes use OpenMined's Firebase project. To use another project,
+set `SYFT_FIREBASE_PROJECT_ID` and `SYFT_FIREBASE_API_KEY`. The first login on a
 machine sends a sign-in link to the email; paste the link into the notebook.
 `infra/firebase/README.md` explains how to set up a project.
 

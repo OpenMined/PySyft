@@ -170,9 +170,8 @@ def _resolve_login_target(
 
     Raises:
         ValueError: ``mode`` is ``WEBRTC_ONLY``, and ``email`` is None or
-            ``token_path`` is set. Or ``mode`` uses WebRTC, and a Firebase
-            setting is missing. Or ``use_webrtc_turn_relay`` is True, and ``mode``
-            is ``DRIVE_ONLY``.
+            ``token_path`` is set. Or ``use_webrtc_turn_relay`` is True, and
+            ``mode`` is ``DRIVE_ONLY``.
     """
     if mode == TransportMode.DRIVE_ONLY and use_webrtc_turn_relay:
         raise ValueError(
@@ -221,21 +220,8 @@ def _webrtc_config_from_settings(use_turn_relay: bool) -> WebRTCConfig:
     """Return the Firebase project in the settings, with the TURN relay on if
     ``use_turn_relay``. Each login reads the settings again, so a setting made
     after syft was imported counts.
-
-    Raises:
-        ValueError: A Firebase setting is missing.
     """
     firebase_settings = SyftboxSettings()
-    if firebase_settings.firebase_project_id is None:
-        raise ValueError(
-            "Set SYFT_FIREBASE_PROJECT_ID to the Firebase project for WebRTC, then "
-            "log in again."
-        )
-    if firebase_settings.firebase_api_key is None:
-        raise ValueError(
-            "Set SYFT_FIREBASE_API_KEY to the web API key of the Firebase project, "
-            "then log in again."
-        )
     return WebRTCConfig(
         firebase_project_id=firebase_settings.firebase_project_id,
         firebase_api_key=firebase_settings.firebase_api_key,
@@ -325,9 +311,9 @@ def login_ds(
     """Log in as a DS, and return the client.
 
     Pass True to at most one transport mode. With none, the client uses
-    Google Drive only. The WebRTC modes read the Firebase project from
-    ``SYFT_FIREBASE_PROJECT_ID`` and ``SYFT_FIREBASE_API_KEY``. Their first
-    login on a machine sends a sign-in link to the email.
+    Google Drive only. The WebRTC modes use OpenMined's Firebase project, or
+    the project that ``SYFT_FIREBASE_PROJECT_ID`` and ``SYFT_FIREBASE_API_KEY``
+    name. Their first login on a machine sends a sign-in link to the email.
 
     Args:
         drive_only: Sync over Google Drive only.
@@ -374,9 +360,9 @@ def login_do(
     """Log in as a DO, and return the client.
 
     Pass True to at most one transport mode. With none, the client uses
-    Google Drive only. The WebRTC modes read the Firebase project from
-    ``SYFT_FIREBASE_PROJECT_ID`` and ``SYFT_FIREBASE_API_KEY``. Their first
-    login on a machine sends a sign-in link to the email.
+    Google Drive only. The WebRTC modes use OpenMined's Firebase project, or
+    the project that ``SYFT_FIREBASE_PROJECT_ID`` and ``SYFT_FIREBASE_API_KEY``
+    name. Their first login on a machine sends a sign-in link to the email.
 
     Args:
         drive_only: Sync over Google Drive only.

@@ -6,10 +6,14 @@ from pathlib import Path
 import pytest
 
 from syft.sync import login
+from syft.sync.config.config import (
+    OPENMINED_FIREBASE_API_KEY,
+    OPENMINED_FIREBASE_PROJECT_ID,
+)
 from syft.sync.connections.config import ConnectionRouterConfig
 from syft.sync.connections.webrtc.webrtc_config import WebRTCConfig
-from syft.sync.sync.collection_spec import CollectionSyncSpec
 from syft.sync.syftbox_manager import SyftboxManagerConfig
+from syft.sync.sync.collection_spec import CollectionSyncSpec
 
 EMAIL = "do@example.com"
 PROJECT_ID = "syft-test"
@@ -85,15 +89,18 @@ def test_use_webrtc_turn_relay_with_drive_only_raises():
         )
 
 
-def test_webrtc_login_without_firebase_project_raises(monkeypatch):
+def test_webrtc_login_uses_openmined_project_by_default(monkeypatch):
     monkeypatch.delenv("SYFT_FIREBASE_PROJECT_ID", raising=False)
-    monkeypatch.setenv("SYFT_FIREBASE_API_KEY", API_KEY)
+    monkeypatch.delenv("SYFT_FIREBASE_API_KEY", raising=False)
     monkeypatch.delenv("SYFT_FIREBASE_EMULATOR_HOST", raising=False)
 
-    with pytest.raises(ValueError, match="SYFT_FIREBASE_PROJECT_ID"):
-        login._resolve_login_target(
-            EMAIL, None, WEBRTC_ONLY, use_webrtc_turn_relay=False
-        )
+    target = login._resolve_login_target(
+        EMAIL, None, WEBRTC_ONLY, use_webrtc_turn_relay=False
+    )
+
+    webrtc_config = target.connection_router_config.p2p_con
+    assert webrtc_config.firebase_project_id == OPENMINED_FIREBASE_PROJECT_ID
+    assert webrtc_config.firebase_api_key == OPENMINED_FIREBASE_API_KEY
 
 
 def test_webrtc_login_with_token_path_raises(monkeypatch):
