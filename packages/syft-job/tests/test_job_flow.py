@@ -460,7 +460,9 @@ def test_streaming_timeout_with_partial_line(tmp_path: Path):
     (run_dir / "run.sh").write_text(f'#!/bin/bash\n"{sys.executable}" main.py\n')
 
     start = time.monotonic()
-    returncode = runner._execute_job_streaming(ref, timeout=1, run_dir=run_dir)
+    returncode = runner._execute_job(
+        ref, timeout=1, run_dir=run_dir, stream_output=True
+    )
     elapsed = time.monotonic() - start
 
     assert elapsed < 5, f"streaming read blocked for {elapsed:.1f}s"

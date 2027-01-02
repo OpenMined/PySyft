@@ -15,6 +15,7 @@ from . import __version__
 from .client import JobClient
 from .config import SyftJobConfig
 from .job import JobInfo
+from .job_output import LOG_ENCODING, JobLogCopier, copy_logs_until_exit
 from .job_storage import JobRef, JobStateNotFoundError, JobStorage
 from .models import JobState, JobStatus, JobSubmissionMetadata
 from .policies import (
@@ -70,6 +71,9 @@ def get_job_timeout_seconds() -> int:
 
 
 IS_IN_JOB_ENV_VAR = "SYFT_IS_IN_JOB"
+
+# Written at the end of both logs of a job that timed out.
+TIMEOUT_MARKER = "\n--- PROCESS TIMED OUT ---\n"
 
 
 def _format_timeout(seconds: int) -> str:
@@ -339,150 +343,59 @@ class SyftJobRunner:
             self.config.current_user_email, job_name, ds_email=user
         )
 
-    def _execute_job_streaming(self, ref: JobRef, timeout: int, run_dir: Path) -> int:
-        """Execute job with real-time streaming output.
+    def _execute_job(
+        self, ref: JobRef, timeout: int, run_dir: Path, stream_output: bool
+    ) -> int:
+        """Run run.sh from ``run_dir``, and write stdout and stderr to review/.
 
-        Runs run.sh from ``run_dir``, writes stdout/stderr to review/.
+        ``stream_output`` also prints both to the console while the job runs.
+        Returns the exit code, or -1 when the job timed out.
         """
-        run_script = run_dir / "run.sh"
-        job_name = ref.job_name
-
-        # Log prefix for streaming output
-        log_prefix = f"[{self.config.current_user_email}][{job_name}]"
-
-        # Make run.sh executable
-        os.chmod(run_script, 0o755)
-
-        # Prepare environment variables
-        env = os.environ.copy()
-        env["SYFTBOX_FOLDER"] = self.config.syftbox_folder_path_str
-        env["SYFTBOX_EMAIL"] = self.config.current_user_email
-        env[IS_IN_JOB_ENV_VAR] = "true"
-        env["PYTHONUNBUFFERED"] = "1"
-
         review_dir = self.manager.review_dir(ref)
         review_dir.mkdir(parents=True, exist_ok=True)
-        stdout_file = review_dir / "stdout.txt"
-        stderr_file = review_dir / "stderr.txt"
-
-        import selectors
-
+        prefix = f"[{self.config.current_user_email}][{ref.job_name}]"
         with (
-            open(stdout_file, "w") as stdout_f,
-            open(stderr_file, "w") as stderr_f,
+            open(review_dir / "stdout.txt", "w", encoding=LOG_ENCODING) as stdout_f,
+            open(review_dir / "stderr.txt", "w", encoding=LOG_ENCODING) as stderr_f,
+            self._start_job_process(run_dir) as process,
         ):
-            process = subprocess.Popen(
-                ["bash", str(run_script)],
-                cwd=run_dir,  # run.sh executes from the run copy where code/ lives
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                env=env,
-            )
-
-            # Selector readiness only guarantees that some bytes are available.
-            # Keep reads non-blocking so a partial line cannot stall timeout checks.
-            os.set_blocking(process.stdout.fileno(), False)
-            os.set_blocking(process.stderr.fileno(), False)
-
-            sel = selectors.DefaultSelector()
-            sel.register(process.stdout, selectors.EVENT_READ, data="stdout")
-            sel.register(process.stderr, selectors.EVENT_READ, data="stderr")
-
-            start_time = time.time()
-            timed_out = False
-
-            # Stream output while process is running
-            while process.poll() is None:
-                if time.time() - start_time > timeout:
+            try:
+                log_copiers = [
+                    JobLogCopier(process.stdout, stdout_f, prefix, stream_output),
+                    JobLogCopier(
+                        process.stderr, stderr_f, f"{prefix} STDERR:", stream_output
+                    ),
+                ]
+                exited = copy_logs_until_exit(process, log_copiers, timeout)
+            finally:
+                # Also when a log can't be written: no job runs on without a timeout.
+                if process.poll() is None:
                     _kill_process_tree(process.pid)
-                    process.wait()
-                    timed_out = True
-                    print(f" Job {job_name} timed out after {_format_timeout(timeout)}")
-                    stdout_f.write("\n--- PROCESS TIMED OUT ---\n")
-                    stderr_f.write("\n--- PROCESS TIMED OUT ---\n")
-                    break
+            for log_copier in log_copiers:
+                log_copier.copy_rest()
+            if exited:
+                return process.returncode
+            print(f" Job {ref.job_name} timed out after {_format_timeout(timeout)}")
+            stdout_f.write(TIMEOUT_MARKER)
+            stderr_f.write(TIMEOUT_MARKER)
+            return -1
 
-                for key, _ in sel.select(timeout=0.1):
-                    line = key.fileobj.readline()
-                    if line:
-                        if key.data == "stdout":
-                            print(f"{log_prefix} {line}", end="", flush=True)
-                            stdout_f.write(line)
-                        else:
-                            print(f"{log_prefix} STDERR: {line}", end="", flush=True)
-                            stderr_f.write(line)
-
-            sel.close()
-
-            # Process exited - drain any remaining data from pipes
-            remaining_stdout = process.stdout.read()
-            remaining_stderr = process.stderr.read()
-
-            if remaining_stdout:
-                for line in remaining_stdout.splitlines(keepends=True):
-                    print(f"{log_prefix} {line}", end="", flush=True)
-                    stdout_f.write(line)
-
-            if remaining_stderr:
-                for line in remaining_stderr.splitlines(keepends=True):
-                    print(f"{log_prefix} STDERR: {line}", end="", flush=True)
-                    stderr_f.write(line)
-
-            returncode = process.returncode if not timed_out else -1
-
-        return returncode
-
-    def _execute_job_captured(self, ref: JobRef, timeout: int, run_dir: Path) -> int:
-        """Execute job with captured output (non-streaming).
-
-        Runs run.sh from ``run_dir``, writes stdout/stderr to review/.
-        """
+    def _start_job_process(self, run_dir: Path) -> subprocess.Popen:
+        """Start run.sh in the run copy, where code/ lives."""
         run_script = run_dir / "run.sh"
-        job_name = ref.job_name
-
-        # Make run.sh executable
         os.chmod(run_script, 0o755)
-
-        # Prepare environment variables
         env = os.environ.copy()
         env["SYFTBOX_FOLDER"] = self.config.syftbox_folder_path_str
         env["SYFTBOX_EMAIL"] = self.config.current_user_email
         env[IS_IN_JOB_ENV_VAR] = "true"
         env["PYTHONUNBUFFERED"] = "1"
-
-        process = subprocess.Popen(
+        return subprocess.Popen(
             ["bash", str(run_script)],
             cwd=run_dir,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
             env=env,
         )
-
-        try:
-            stdout, stderr = process.communicate(timeout=timeout)
-            returncode = process.returncode
-        except subprocess.TimeoutExpired:
-            _kill_process_tree(process.pid)
-            stdout, stderr = process.communicate()
-            returncode = -1
-            stdout = (stdout or "") + "\n--- PROCESS TIMED OUT ---\n"
-            stderr = (stderr or "") + "\n--- PROCESS TIMED OUT ---\n"
-            print(f" Job {job_name} timed out after {_format_timeout(timeout)}")
-
-        review_dir = self.manager.review_dir(ref)
-        review_dir.mkdir(parents=True, exist_ok=True)
-
-        stdout_file = review_dir / "stdout.txt"
-        with open(stdout_file, "w") as f:
-            f.write(stdout)
-
-        stderr_file = review_dir / "stderr.txt"
-        with open(stderr_file, "w") as f:
-            f.write(stderr)
-
-        return returncode
 
     def _execute_job_and_policies(
         self,
@@ -627,10 +540,7 @@ class SyftJobRunner:
         try:
             if not self._run_input_policy(ref, run_dir, policies):
                 return
-            if stream_output:
-                returncode = self._execute_job_streaming(ref, timeout, run_dir)
-            else:
-                returncode = self._execute_job_captured(ref, timeout, run_dir)
+            returncode = self._execute_job(ref, timeout, run_dir, stream_output)
 
             returncode = self._run_output_policy(
                 ref, run_dir, policies, returncode, approved_peers
@@ -641,9 +551,6 @@ class SyftJobRunner:
             self._finalize(ref, returncode)
             self._report_result(ref, returncode)
 
-        except subprocess.TimeoutExpired:
-            print(f" Job {job_name} timed out after {_format_timeout(timeout)}")
-            self._finalize(ref, -1)
         except Exception as e:
             print(f" Error executing job {job_name}: {e}")
             self._finalize(ref, -1)
